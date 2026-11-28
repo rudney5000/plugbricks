@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import { doctor } from "../src/doctor.js";
 import { ROUTER_IMAGE } from "../src/drivers/common.js";
+import { ensureSecretsDir } from "../src/secrets.js";
 import { checkImageSettings, dockerConfigJson, dockerLoggedIn, mirrored, registryOf, splitImage } from "../src/registries.js";
 
 const pkg = fileURLToPath(new URL("../", import.meta.url));
@@ -32,8 +33,10 @@ const harbor = (p: Record<string, unknown>) => {
   p.images = { mirror: { "docker.io": "harbor.example.com/dockerhub", "ghcr.io": "harbor.example.com/ghcr" } };
 };
 const writeCredentials = (secret = "harbor", text = "username=robot$plugbricks\npassword=p@ss=word-1\n") => {
-  // .secrets/ is the person's only (generate refuses it otherwise): created as they would, with mode 700.
-  mkdirSync(join(root, ".secrets"), { recursive: true, mode: 0o700 });
+  // .secrets/ is the person's only, or generate refuses it: created by plugbricks itself, which restricts it with
+  // chmod 700, or on Windows with an ACL for the current user only (a mode given to mkdir means nothing there).
+  const dir = ensureSecretsDir(root);
+  expect(dir.ok).toBe(true);
   mkdirSync(join(root, ".secrets/registries"), { recursive: true });
   writeFileSync(join(root, `.secrets/registries/${secret}.env`), text);
 };
@@ -57,6 +60,10 @@ describe("splitImage and mirrored", () => {
     expect(mirrored(ROUTER_IMAGE, mirror)).toBe(ROUTER_IMAGE.replace("ghcr.io", "harbor.example.com/ghcr"));
     expect(mirrored("quay.io/keycloak/keycloak:26.0.0", mirror)).toBe("quay.io/keycloak/keycloak:26.0.0");
     expect(mirrored("postgres:16.4-alpine", undefined)).toBe("postgres:16.4-alpine");
+    // Many slashes at the end are trimmed at once, without the backtracking of a regular expression.
+    expect(mirrored("postgres:16.4-alpine", { "docker.io": "harbor.example.com/dockerhub" + "/".repeat(100_000) })).toBe(
+      "harbor.example.com/dockerhub/library/postgres:16.4-alpine",
+    );
   });
 
   it("refuses a router.image without a digest and a mirror prefix that names no registry", () => {

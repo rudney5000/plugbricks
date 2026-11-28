@@ -56,6 +56,16 @@ export function splitImage(image: string): { registry: string; path: string; res
   return { registry, path: parts.join("/"), rest };
 }
 
+/**
+ * A mirror's prefix without its trailing slashes. A loop, not a regular expression: /\/+$/ backtracks on a prefix
+ * made of many slashes (CodeQL, js/polynomial-redos), and platform.json is input.
+ */
+function trimSlashes(prefix: string): string {
+  let end = prefix.length;
+  while (end > 0 && prefix[end - 1] === "/") end--;
+  return prefix.slice(0, end);
+}
+
 /** The registry an image is pulled from: `postgres:16.4` is on docker.io. */
 export const registryOf = (image: string) => splitImage(image).registry;
 
@@ -64,7 +74,7 @@ export function mirrored(image: string, mirror: Record<string, string> | undefin
   if (!mirror) return image;
   const { registry, path, rest } = splitImage(image);
   const prefix = Object.hasOwn(mirror, registry) ? mirror[registry] : undefined;
-  return prefix === undefined ? image : `${prefix.replace(/\/+$/, "")}/${path}${rest}`;
+  return prefix === undefined ? image : `${trimSlashes(prefix)}/${path}${rest}`;
 }
 
 /** The router's image: router.image when platform.json gives one, else the pinned one; through the mirror either way. */
@@ -87,7 +97,7 @@ export function checkImageSettings(settings: ImageSettings): Issue[] {
     if (!pin.ok || !pin.ref.digest) out.push(issue("ROUTER_IMAGE_NOT_DIGEST", "platform.json#/router/image", { image }));
   }
   for (const [from, prefix] of Object.entries(settings.images?.mirror ?? {})) {
-    const target = splitImage(`${prefix.replace(/\/+$/, "")}/x:0.0`);
+    const target = splitImage(`${trimSlashes(prefix)}/x:0.0`);
     if (target.registry === DEFAULT_REGISTRY && !DOCKER_HUB_ALIASES.has(prefix.split("/")[0]))
       out.push(issue("IMAGE_MIRROR_INVALID", `platform.json#/images/mirror/${from}`, { registry: from, prefix }));
   }
