@@ -307,7 +307,7 @@ describe("plugbricks status --runtime", () => {
     expect(r.code, r.err).toBe(0);
     expect(f.calls.map((c) => [c.cmd, ...c.args].join(" "))).toEqual([
       `kubectl --kubeconfig ${kubeconfig} --context k3d-pbtest-x version --client`,
-      `kubectl --kubeconfig ${kubeconfig} --context k3d-pbtest-x --request-timeout=10s --namespace demo get deployments,pods,services --selector app.kubernetes.io/managed-by=plugbricks --output json`,
+      `kubectl --kubeconfig ${kubeconfig} --context k3d-pbtest-x --request-timeout=10s --namespace demo get deployments,pods,services --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --output json`,
     ]);
     for (const c of f.calls) {
       expect(c.timeoutMs).toBe(15_000);

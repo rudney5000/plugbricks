@@ -2771,17 +2771,46 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D52. Kubernetes with the rights of a namespace, not of the cluster
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E1.
-- **Context:** `up --runtime k8s` applies a Namespace named after the platform, then everything inside it. In a
+- **Status:** accepted and implemented (2026-11-29), with the recommendation put to the owner: in a namespace that is
+  given, every object carries the platform's name as a prefix. Proposed on 2026-11-28. Phase E1 of section 10 of
+  `docs/roadmap.md`.
+- **Context:** `up --runtime k8s` applied a Namespace named after the platform, then everything inside it. In a
   company a developer, or a CI account, is usually given one namespace and the rights to use it, not the right to
-  create namespaces; the first `kubectl apply` is then refused and nothing runs.
-- **Proposal.** `kubernetes.namespace` in `platform.json`, and `--namespace` for one run: an existing namespace that
-  plugbricks uses as it is, without creating, labelling or deleting it. `down` removes only what carries plugbricks'
-  labels (as it already does), and several platforms may share a namespace when their runtime names do not collide
-  (the check of the plan extended to the names already there). `doctor` asks `kubectl auth can-i` for each kind it will
-  apply, and says which right is missing.
-- **Questions for the owner.** When the namespace is given, keep the name of the platform as a prefix of every object
-  (safer when shared), or not (shorter names)?
+  create namespaces; the first `kubectl apply` was then refused and nothing ran. And `down` deleted everything with
+  plugbricks' label in the namespace, which in a shared one would have taken another platform's objects with it.
+- **Decision.**
+  - **`kubernetes.namespace`** in `platform.json`, and **`--namespace`** for one run (it wins over the file), with
+    `generate`, `up`, `down`, `status`, `admin`, `doctor`, `logs`, `exec` and `export`, and only with
+    `--runtime k8s`. A name Kubernetes would refuse is refused (`K8S_NAMESPACE_INVALID`, and the schema's pattern).
+    That namespace is used as it is: no `namespace.yaml` is rendered, applied or exported, and plugbricks never
+    creates, labels or deletes it. Without one, nothing changes: `up` creates a namespace named after the platform.
+  - **The prefix** (the owner's choice): in a namespace that is given, every runtime name starts with
+    `<platform>-`: Deployments, Services, PersistentVolumeClaims, ConfigMaps, the router and its ConfigMap, the
+    platform's Secret (`<platform>-plugbricks-secrets`) and the pull Secrets of D51. Two platforms never collide in a
+    shared namespace, whatever their bricks. The plan carries the prefix (`namespace` and `namePrefix`), so the
+    addresses follow the names: `${provider.host}`, the subgraphs the router calls, the oidc keys it fetches, the
+    `GRAPHQL_URL` of a web brick. The length limit of a name (63) is checked with the prefix. The brick label
+    (`plugbricks/brick`) and the containers inside a pod keep their names, except the router's container, named after
+    its Deployment; the `plugbricks/service` label is the prefixed name. Docker
+    Compose never gets the prefix: a Compose project is already its own.
+  - **Only this platform's objects**: `down`, the cleanups of `up` (a removed brick, the router when the last subgraph
+    goes) and `status --runtime` select `app.kubernetes.io/managed-by=plugbricks` and
+    `app.kubernetes.io/part-of=<platform>`, in every namespace, given or not. `status --runtime` reports the
+    namespace it read (`namespace`, a key added to version 1 of its schema, Kubernetes only).
+  - **`doctor`** asks `kubectl auth can-i`, in the namespace, for what `up` and `down` do: `get`, `create`, `patch` and
+    `delete` on Deployments, Services, ConfigMaps, Secrets and PersistentVolumeClaims, and `list` on Pods; without a
+    namespace that is given, also `create namespaces`, and when only that one is missing the fix is to ask for a
+    namespace and name it in `kubernetes.namespace`.
+- **Not done:** a check that another folder with the same platform name does not already use the namespace (the same
+  name gives the same prefix, as two Compose projects of the same name share their containers; `doctor` checks that
+  on Compose, D31). Moving a running platform into a given namespace is a `down`, the change, and an `up`: the
+  volumes of the old namespace stay there, under their old names.
+- **Tested:** `test/namespace.test.ts` (the rendered names, namespaces and addresses, `--namespace` over the file, the
+  refusals, `up`, `down`, `logs`, `exec` and `export` with a fake kubectl), the `doctor` test of the rights, and the
+  scenarios whose selectors now name the platform. Against a real cluster, in CI only (no cluster on this machine,
+  `test/e2e-k8s.test.ts`): a namespace created beforehand, an account bound to the `edit` role in it only (it may not
+  create namespaces), two platforms brought up in it with that account, `doctor` finding every right, and `down` of
+  one leaving the other running and the namespace in place.
 
 ## D53. Environments: one platform, its values for development, staging and production
 

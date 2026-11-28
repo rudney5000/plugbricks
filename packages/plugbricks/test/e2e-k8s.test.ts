@@ -1456,4 +1456,80 @@ describe("Kubernetes driver against a real k3d cluster", () => {
     },
     1_200_000,
   );
+
+  it.skipIf(!ready)(
+    `shares a namespace it is given between two platforms, with an account that has only the rights of that namespace (D52)${why}`,
+    () => {
+      // The namespace exists before plugbricks, as a company gives it, with an account bound to the "edit" role there only.
+      const ns = "pbtest-shared";
+      kc(["delete", "namespace", ns, "--ignore-not-found", "--wait=true"]);
+      namespaces.push(ns);
+      for (const args of [
+        ["create", "namespace", ns],
+        ["--namespace", ns, "create", "serviceaccount", "pbtest-limited"],
+        ["--namespace", ns, "create", "rolebinding", "pbtest-limited", "--clusterrole", "edit", `--serviceaccount=${ns}:pbtest-limited`],
+      ]) {
+        const r = kc(args);
+        expect(r.status, r.stderr).toBe(0);
+      }
+      const token = kc(["--namespace", ns, "create", "token", "pbtest-limited", "--duration", "1h"]);
+      expect(token.status, token.stderr).toBe(0);
+      const view = JSON.parse(kc(["config", "view", "--raw", "--minify", "--output", "json"]).stdout);
+      const limited = join(workRoot, "limited-kubeconfig.json");
+      mkdirSync(workRoot, { recursive: true });
+      writeFileSync(
+        limited,
+        JSON.stringify({
+          apiVersion: "v1",
+          kind: "Config",
+          clusters: [{ name: "pbtest", cluster: view.clusters[0].cluster }],
+          users: [{ name: "limited", user: { token: token.stdout.trim() } }],
+          contexts: [{ name: "pbtest-limited", context: { cluster: "pbtest", user: "limited" } }],
+        }),
+      );
+      // The account may not create a namespace: plugbricks must not need to.
+      const can = spawnSync("kubectl", ["--kubeconfig", limited, "--context", "pbtest-limited", "auth", "can-i", "create", "namespaces"], {
+        encoding: "utf8",
+      });
+      expect(can.stdout.trim()).toBe("no");
+
+      const asLimited = (work: string, args: string[]) => {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = main([...args, "--runtime", "k8s", "--context", "pbtest-limited", "--kubeconfig", limited], {
+          cwd: work,
+          stdout: (l) => out.push(l),
+          stderr: (l) => err.push(l),
+        });
+        return { code, out: out.join("\n"), err: err.join("\n") };
+      };
+      const works: string[] = [];
+      for (const name of ["pbtest-alpha", "pbtest-beta"]) {
+        const work = project(name, []);
+        expect(cli(work, ["init", "--name", name]).code).toBe(0);
+        expect(cli(work, ["add", "postgres"]).code).toBe(0);
+        const p = JSON.parse(readFileSync(join(work, "platform.json"), "utf8"));
+        p.kubernetes = { namespace: ns };
+        writeFileSync(join(work, "platform.json"), JSON.stringify(p, null, 2) + "\n");
+        const rights = asLimited(work, ["doctor"]);
+        expect(rights.out, rights.err).toMatch(/ok +namespace "pbtest-shared" \(given, used as it is\): every right up and down need/);
+        const up = asLimited(work, ["up"]);
+        expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+        works.push(work);
+      }
+      expect(names(ns, "deployment")).toEqual(["deployment.apps/pbtest-alpha-postgres-db", "deployment.apps/pbtest-beta-postgres-db"]);
+      expect(names(ns, "persistentvolumeclaim")).toEqual([
+        "persistentvolumeclaim/pbtest-alpha-postgres-db-data",
+        "persistentvolumeclaim/pbtest-beta-postgres-db-data",
+      ]);
+
+      // down of one platform leaves the other running, and the namespace where it was.
+      expect(asLimited(works[0], ["down"]).code).toBe(0);
+      expect(names(ns, "deployment")).toEqual(["deployment.apps/pbtest-beta-postgres-db"]);
+      expect(asLimited(works[1], ["down"]).code).toBe(0);
+      expect(names(ns, "deployment")).toEqual([]);
+      expect(kc(["get", "namespace", ns]).status).toBe(0);
+    },
+    900_000,
+  );
 });

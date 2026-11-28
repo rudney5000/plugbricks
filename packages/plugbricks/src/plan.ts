@@ -233,6 +233,16 @@ export interface PlanAuthorization {
 
 export interface Plan {
   platform: string;
+  /**
+   * Kubernetes: the namespace everything goes in. The platform's name by default, which `up` creates; or an existing
+   * one that platform.json (kubernetes.namespace) or --namespace names, which plugbricks never creates nor deletes (D52).
+   */
+  namespace: string;
+  /**
+   * Put before every runtime name (services, volumes, ConfigMaps, Secrets, the router): `<platform>-` when the
+   * namespace is given, since it may be shared (D52); empty otherwise, and always on Docker Compose.
+   */
+  namePrefix: string;
   services: PlanService[];
   authorization: PlanAuthorization[];
   router?: PlanRouter;
@@ -394,7 +404,10 @@ export function buildPlan(
   reservedVolumes: VolumeRef[] = [],
   /** webPort of each web brick, from platform.json (D17); a web brick without one is not published. */
   webPorts: Record<string, number> = {},
+  /** Kubernetes in a namespace that is given (D52): where, and the prefix of every runtime name. */
+  placement: { namespace?: string; prefix?: string } = {},
 ): Plan {
+  const P = placement.prefix ?? "";
   const names = new Names();
   const secrets = new Map<string, string>();
   const useSecret = (env: string, key: string) => {
@@ -459,7 +472,7 @@ export function buildPlan(
       const p = pm.provides![cap];
       const providerSvc = pm.services.find((s) => s.name === p.service)!;
       const vars = {
-        "provider.host": serviceName(provider, p.service),
+        "provider.host": P + serviceName(provider, p.service),
         "provider.port": String(providerSvc.port),
         "consumer.name": brick,
         "consumer.roles": roles?.defined.join(" ") ?? "",
@@ -474,7 +487,7 @@ export function buildPlan(
 
       let scriptsKey: string | undefined;
       if (p.provision.scripts !== undefined) {
-        scriptsKey = scriptsName(provider, cap);
+        scriptsKey = P + scriptsName(provider, cap);
         if (!scripts.has(scriptsKey)) {
           names.add("configmap", scriptsKey, `${provider}/provides/${cap}`, `provision scripts of ${provider} for ${cap}`);
           scripts.set(scriptsKey, {
@@ -490,7 +503,7 @@ export function buildPlan(
       const wait =
         locked.wait === "healthy"
           ? {
-              name: waitName(brick, cap),
+              name: P + waitName(brick, cap),
               image: p.ready.image ?? providerSvc.image,
               exec: p.ready.exec.map((a) => textOf(resolveValue(a, "readyExec", vars, secret))),
               intervalSeconds: p.ready.intervalSeconds ?? MANIFEST_DEFAULTS.readyIntervalSeconds,
@@ -502,7 +515,7 @@ export function buildPlan(
         names.add(`container/${brick}`, initContainerName("wait", cap), `wait/${cap}`, `init container of ${brick}`);
       }
       const provision = {
-        name: provisionName(brick, cap),
+        name: P + provisionName(brick, cap),
         image: p.provision.image,
         command: p.provision.command.map((a) => textOf(resolveValue(a, "provisionCommand", vars, secret))),
         env: sortedRecord(
@@ -533,7 +546,7 @@ export function buildPlan(
     }
 
     for (const s of m.services) {
-      const name = serviceName(brick, s.name);
+      const name = P + serviceName(brick, s.name);
       names.add("service", name, `${brick}/${s.name}`, `service ${s.name} of ${brick}`);
       names.add(`container/${brick}`, s.name, `service/${s.name}`, `container of ${brick}`);
       const env: Record<string, Value> = { ...injected };
@@ -548,7 +561,7 @@ export function buildPlan(
       }
       const vols = (s.volumes ?? []).map((v) => {
         const ref = { brick, service: s.name, name: v.name };
-        const vname = volumeName(ref);
+        const vname = P + volumeName(ref);
         names.add("volume", vname, `${brick}/${s.name}/${v.name}`, `volume ${v.name} of ${brick}/${s.name}`);
         volumes.push({ name: vname, brick, service: s.name, volume: v.name, retention: v.retention ?? MANIFEST_DEFAULTS.retention });
         return { volume: vname, mountPath: v.mountPath };
@@ -573,16 +586,18 @@ export function buildPlan(
   }
   // Volumes kept after a removal still own their name: a new brick must not attach them by accident.
   for (const v of [...lock.retainedVolumes, ...lock.pendingDeletion]) {
-    names.add("volume", volumeName(v), `${v.brick}/${v.service}/${v.name}`, `kept volume ${v.name} of ${v.brick}/${v.service}`, false);
+    names.add("volume", P + volumeName(v), `${v.brick}/${v.service}/${v.name}`, `kept volume ${v.name} of ${v.brick}/${v.service}`, false);
   }
   for (const v of reservedVolumes) {
-    names.add("volume", volumeName(v), `${v.brick}/${v.service}/${v.name}`, `volume of disabled ${v.brick}`, false);
+    names.add("volume", P + volumeName(v), `${v.brick}/${v.service}/${v.name}`, `volume of disabled ${v.brick}`, false);
   }
-  const planRouter = router ? buildRouter(manifests, services, router, names, webPorts) : undefined;
+  const planRouter = router ? buildRouter(manifests, services, router, names, webPorts, P) : undefined;
   if (names.issues.length) throw new PlugbricksError(names.issues);
 
   return {
     platform,
+    namespace: placement.namespace ?? platform,
+    namePrefix: P,
     services: services.sort((a, b) => a.name.localeCompare(b.name)),
     authorization: authorization.sort((a, b) => a.brick.localeCompare(b.brick)),
     ...(planRouter ? { router: planRouter } : {}),
@@ -628,6 +643,7 @@ function buildRouter(
   router: { port: number; readSchema: (brick: string, file: string) => string },
   names: Names,
   webPorts: Record<string, number>,
+  prefix: string,
 ): PlanRouter | undefined {
   const inputs: SubgraphInput[] = [];
   const subgraphs: PlanRouter["subgraphs"] = [];
@@ -668,15 +684,15 @@ function buildRouter(
     subgraphs.push({ service: service.name, brick, healthy: service.healthcheck !== undefined });
   }
   if (inputs.length === 0) return undefined;
-  names.add("service", ROUTER_NAME, "router", "the router");
-  names.add("configmap", `${ROUTER_NAME}-config`, "router", "the router configuration");
+  names.add("service", prefix + ROUTER_NAME, "router", "the router");
+  names.add("configmap", `${prefix}${ROUTER_NAME}-config`, "router", "the router configuration");
   const built = buildRouterConfigFile(inputs);
   if (!built.ok) throw new PlugbricksError(built.issues);
   // The token goes to the platform's own subgraphs, and to an external one only when its manifest asks (D33).
   const withToken = inputs.map((i) => i.brick).filter((b) => external.every((e) => e.brick !== b || e.forwardAuthorization));
   const auth = routerAuth(manifests, services, webPorts, { withToken, all: withToken.length === inputs.length });
   return {
-    name: ROUTER_NAME,
+    name: prefix + ROUTER_NAME,
     image: ROUTER_IMAGE,
     port: router.port,
     config: built.json,
@@ -775,7 +791,7 @@ function allowedOrigins(routerPort: number, services: PlanService[]): string[] {
 }
 
 /** The plan of an initialised project, from its lock and installed copies. */
-export function planProject(project: Project): Plan {
+export function planProject(project: Project, placement: { namespace?: string; prefix?: string } = {}): Plan {
   const installed = loadInstalledBricks(project);
   // A disabled brick is installed but not rendered; its volumes keep their names for when it returns.
   const manifests = new Map([...installed].filter(([brick]) => isBrickEnabled(project.platform, brick)));
@@ -798,6 +814,7 @@ export function planProject(project: Project): Plan {
     Object.fromEntries(
       Object.entries(project.platform.bricks).flatMap(([brick, b]) => (b.webPort !== undefined ? [[brick, b.webPort]] : [])),
     ),
+    placement,
   );
   // The mirror, the router's image and the registries' credentials (D51).
   return applyImageSettings(plan, project.platform);

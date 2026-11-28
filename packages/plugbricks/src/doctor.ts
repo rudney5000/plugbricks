@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, type Project } from "./platform.js";
-import { defaultExec, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
+import { defaultExec, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
 import { isRestrictedToCurrentUser, type RestrictOptions } from "./secrets.js";
 import { formatMessage } from "./messages.js";
 import { PLATFORM_DEFAULTS } from "./schemas.js";
@@ -35,6 +35,7 @@ export interface Check {
     | "images"
     | "registries"
     | "router-image"
+    | "rights"
     | "kubectl"
     | "context"
     | "cluster";
@@ -269,6 +270,8 @@ function k8sChecks(project: Project | undefined, exec: Exec, root: string, targe
   }
   checks.push(ok("cluster", "the cluster answers"));
 
+  if (project) checks.push(rightsCheck(project, exec, root, flags, target));
+
   if (project) {
     // A cluster pulls with the pull Secrets plugbricks renders (D51): their credentials must be in .secrets/registries/.
     const hosts = registriesOf(project);
@@ -299,6 +302,65 @@ function k8sChecks(project: Project | undefined, exec: Exec, root: string, targe
     }
   }
   return checks;
+}
+
+/**
+ * What up and down do in the namespace, as `kubectl auth can-i` reads it: apply (get, create, patch) and delete the
+ * kinds plugbricks renders, read pods for a rollout, and, without a namespace that is given, create the namespace.
+ */
+export const K8S_RIGHTS: [verb: string, resource: string][] = [
+  ...["deployments.apps", "services", "configmaps", "secrets", "persistentvolumeclaims"].flatMap((r) =>
+    ["get", "create", "patch", "delete"].map((v): [string, string] => [v, r]),
+  ),
+  ["list", "pods"],
+];
+
+/** The rights up and down need (D52), each asked of `kubectl auth can-i`; the missing ones by name. */
+function rightsCheck(project: Project, exec: Exec, root: string, flags: string[], target: K8sTarget | undefined): Check {
+  let placement: { namespace: string; prefix: string };
+  try {
+    placement = k8sPlacement(project, target);
+  } catch (e) {
+    if (!(e instanceof PlugbricksError)) throw e;
+    return problem("rights", e.issues[0].message, "name a valid namespace in kubernetes.namespace of platform.json, or with --namespace");
+  }
+  const given = placement.prefix !== "";
+  const asked: [verb: string, resource: string, namespaced: boolean][] = [
+    ...(given ? [] : [["create", "namespaces", false] as [string, string, boolean]]),
+    ...K8S_RIGHTS.map(([v, r]): [string, string, boolean] => [v, r, true]),
+  ];
+  const missing: string[] = [];
+  const unknown: string[] = [];
+  for (const [verb, resource, namespaced] of asked) {
+    const r = exec("kubectl", [...flags, "auth", "can-i", verb, resource, ...(namespaced ? ["--namespace", placement.namespace] : [])], {
+      cwd: root,
+      timeoutMs: 15_000,
+    });
+    // kubectl prints yes or no; it exits 0 for yes and 1 for no.
+    const answer = r.stdout.trim().split("\n")[0];
+    if (answer === "yes") continue;
+    if (answer === "no") missing.push(`${verb} ${resource}`);
+    else unknown.push(`${verb} ${resource}`);
+  }
+  const where = `namespace "${placement.namespace}"${given ? " (given, used as it is)" : ""}`;
+  if (missing.length) {
+    const namespaceOnly = missing.length === 1 && missing[0] === "create namespaces";
+    return problem(
+      "rights",
+      `in ${where}, this account may not: ${missing.join(", ")}`,
+      namespaceOnly
+        ? "ask for a namespace and name it in kubernetes.namespace of platform.json (or with --namespace): plugbricks then needs only the rights of that namespace"
+        : `ask the cluster's administrator for these rights in ${placement.namespace} (a Role bound to this account)`,
+    );
+  }
+  if (unknown.length) {
+    return warning(
+      "rights",
+      `kubectl auth can-i did not answer for: ${unknown.join(", ")}`,
+      "check the rights by hand: kubectl auth can-i --list",
+    );
+  }
+  return ok("rights", `${where}: every right up and down need`);
 }
 
 /** Every check, in order; a check that depends on a failed one is left out rather than reported twice. */

@@ -87,6 +87,8 @@ export interface LiveRouter {
 export interface LiveStatus {
   version: typeof LIVE_STATUS_VERSION;
   platform: string;
+  /** Kubernetes only: the namespace it was read from (D52). */
+  namespace?: string;
   runtime: "compose" | "k8s";
   /** The kubectl context it was read from; null on Compose. */
   context: string | null;
@@ -521,6 +523,7 @@ export function buildLiveStatus(input: LiveInput): LiveStatus {
   return {
     version: LIVE_STATUS_VERSION,
     platform: plan.platform,
+    ...(input.runtime === "k8s" ? { namespace: plan.namespace } : {}),
     runtime: input.runtime,
     context: input.context,
     state: degraded ? "degraded" : "healthy",
@@ -586,7 +589,10 @@ function table(rows: string[][]): string[] {
 export function liveStatusText(s: LiveStatus): string[] {
   const enabled = [...s.bricks.flatMap((b) => b.services), ...(s.router ? [s.router] : [])];
   const ok = enabled.filter((x) => !DEGRADED_STATES.includes(x.state)).length;
-  const where = s.runtime === "k8s" ? `Kubernetes, context ${s.context}, namespace ${s.platform}` : `Docker Compose, project ${s.platform}`;
+  const where =
+    s.runtime === "k8s"
+      ? `Kubernetes, context ${s.context}, namespace ${s.namespace ?? s.platform}`
+      : `Docker Compose, project ${s.platform}`;
   const yesNo = (b: boolean) => (b ? "yes" : "no");
   const rows: string[][] = [["BRICK", "SERVICE", "ENABLED", "DEPLOYED", "STATE", "RESTARTS", "INSTANCE", "REASON"]];
   for (const b of s.bricks) {

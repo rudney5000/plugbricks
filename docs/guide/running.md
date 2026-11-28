@@ -24,6 +24,19 @@ ports, another platform of the same name, the images to build, the logins to you
 `--kubeconfig <file>` for a file other than kubectl's default. The cluster pulls the images itself: import an image you
 built into a local cluster (`k3d image import`, `kind load docker-image`), or push it to a registry the cluster reads.
 
+By default `up` creates a namespace named after the platform, which needs the right to create namespaces. In a
+company you are usually given one namespace instead: name it in `platform.json`, or with `--namespace` for one run
+([D52](../decisions.md)).
+
+```json
+{ "kubernetes": { "namespace": "team-a" } }
+```
+
+plugbricks then uses it as it is: it never creates, labels or deletes it, and needs only the rights of that
+namespace. The namespace may be shared, so every object gets the platform's name as a prefix (`shop-postgres-db`,
+`shop-router`), and `down` removes only this platform's objects. `doctor` asks `kubectl auth can-i` for every right
+`up` and `down` need, and names the missing ones.
+
 ## Your own registry: Harbor, GitLab, Artifactory
 
 Three optional fields of `platform.json` ([D51](../decisions.md)); without them, nothing changes.

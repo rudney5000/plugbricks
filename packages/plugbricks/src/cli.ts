@@ -93,6 +93,8 @@ Options:
                          the current context is never used)
   --kubeconfig <file>    With --context: the kubeconfig file that defines it (default: kubectl's own)
   --allow-context <name> Lets --context name a protected cluster ("platform", "k3d-platform")
+  --namespace <name>     With --runtime k8s: an existing namespace for this run, instead of kubernetes.namespace of
+                         platform.json; it is used as it is, never created (D52)
   --issuer <url>         With admin: the OIDC issuer to sign in with (default: the platform's own oidc provider)
   --client-id <id>       With admin: the OIDC client of the admin (required without --dev); a confidential client's
                          secret is read from PLUGBRICKS_OIDC_CLIENT_SECRET
@@ -179,6 +181,7 @@ export function main(argv: string[], io: Io): number {
           context: { type: "string" },
           kubeconfig: { type: "string" },
           "allow-context": { type: "string" },
+          namespace: { type: "string" },
           "prune-volumes": { type: "boolean" },
           yes: { type: "boolean", short: "y" },
           kind: { type: "string" },
@@ -249,6 +252,10 @@ export function main(argv: string[], io: Io): number {
       optionFor(opt, "up", "down", "status", "admin", "doctor", "logs", "exec");
       if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: `--${opt} only applies with --runtime k8s` });
     }
+    if (values.namespace !== undefined) {
+      optionFor("namespace", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export");
+      if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: "--namespace only applies with --runtime k8s" });
+    }
     if (values["allow-context"] !== undefined && values["allow-context"] !== values.context) {
       throw usage("USAGE_INVALID_OPTION", "", { detail: "--allow-context must name the same context as --context" });
     }
@@ -257,6 +264,7 @@ export function main(argv: string[], io: Io): number {
       // Like a brick path, relative to where the user typed the command, not to --dir.
       kubeconfig: values.kubeconfig === undefined ? undefined : resolve(io.cwd, values.kubeconfig),
       allowContext: values["allow-context"],
+      namespace: values.namespace,
     };
     const deps: RuntimeDeps = { ...io.runtime, k8s, log: (l) => io.stdout(l) };
 
@@ -455,7 +463,10 @@ export function main(argv: string[], io: Io): number {
           only(1, "a folder");
           // Changes nothing of the platform (D34): no lock, no secret created. The folder is relative to where the
           // command was typed, like a brick path.
-          const r = exportPlatform(root, runtime, resolve(io.cwd, args[0]), { withSecrets: values["with-secrets"] });
+          const r = exportPlatform(root, runtime, resolve(io.cwd, args[0]), {
+            withSecrets: values["with-secrets"],
+            namespace: values.namespace,
+          });
           io.stdout(`Exported ${runtime} files for ${r.plan.platform} to ${r.dir}:`);
           for (const f of r.files) io.stdout(`  ${f}`);
           if (r.withSecrets) io.stdout("The secret values are in this folder: a .gitignore keeps them out of git; do not share it.");

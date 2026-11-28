@@ -174,7 +174,9 @@ export function applyImageSettings(plan: Plan, settings: ImageSettings): Plan {
 /** The pull secrets a pod needs: those of the registries its images are on. */
 export function pullSecretsFor(images: string[], plan: Plan): string[] {
   const hosts = new Set(images.map(registryOf));
-  return [...new Set((plan.registries ?? []).filter((r) => hosts.has(r.host)).map((r) => pullSecretName(r.secret)))].sort();
+  return [
+    ...new Set((plan.registries ?? []).filter((r) => hosts.has(r.host)).map((r) => plan.namePrefix + pullSecretName(r.secret))),
+  ].sort();
 }
 
 export interface RegistryCredentials {

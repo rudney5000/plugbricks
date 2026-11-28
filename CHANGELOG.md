@@ -69,6 +69,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   and `imagePullSecrets` on Kubernetes, the machine's `docker login` on Compose), `images.mirror` per source registry
   for a Harbor proxy cache or a GitLab dependency proxy, `images.onlyListedRegistries`, and `router.image` pinned by
   digest; `doctor` checks the logins and the credentials (D51).
+- Kubernetes in a namespace you are given: `kubernetes.namespace` in `platform.json` or `--namespace`, used as it is
+  and never created; every object gets the platform's name as a prefix, so the namespace may be shared, and `down`
+  removes only this platform's objects; `doctor` checks the rights with `kubectl auth can-i` (D52).
 
 ### Writing a service
 

@@ -74,6 +74,18 @@
         }
       }
     },
+    "kubernetes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the platform runs on Kubernetes.",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "description": "An existing namespace to use as it is (D52): plugbricks never creates, labels or deletes it, and needs only the rights of that namespace. It may be shared: every runtime name then starts with \"<name>-\" (the platform's name), and down removes only this platform's objects. Without it, up creates a namespace named after the platform. --namespace overrides it for one run."
+        }
+      }
+    },
     "bricks": {
       "type": "object",
       "description": "Installed bricks, keyed by the name in their plugin.json.",
