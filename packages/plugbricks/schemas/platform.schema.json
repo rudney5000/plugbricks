@@ -26,6 +26,63 @@
           "maximum": 65535,
           "default": 4000,
           "description": "Docker Compose: the port the router is published on, on 127.0.0.1 only. Kubernetes: the port of its ClusterIP Service. 1024 to 65535 (the router never runs as root)."
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The router's image instead of the one plugbricks pins (D51): a mirrored or a company-built Cosmo router. Only with a sha256 digest (name:version@sha256:...); doctor warns when its version is not the pinned one. images.mirror applies to it too."
+        }
+      }
+    },
+    "registries": {
+      "type": "object",
+      "description": "The registries the platform's images are pulled from with credentials (D51), keyed by host (with its port). The credentials are never here: they are in .secrets/registries/<secret>.env, as a username= line and a password= line. Kubernetes: one kubernetes.io/dockerconfigjson Secret per registry, and imagePullSecrets on every pod that pulls from it. Docker Compose: the machine's own docker login, which doctor checks.",
+      "propertyNames": {
+        "$ref": "#/$defs/registryHost"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "secret": {
+            "$ref": "#/$defs/brickName",
+            "description": "Name of the credentials: .secrets/registries/<secret>.env. Without it, the registry is only listed (for images.onlyListedRegistries) and pulled without credentials."
+          }
+        }
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where third-party images are pulled from (D51).",
+      "properties": {
+        "mirror": {
+          "type": "object",
+          "description": "Per source registry (docker.io, ghcr.io, quay.io...), the prefix that replaces it at render time, as a Harbor proxy cache or a GitLab dependency proxy expects: docker.io/library/postgres:16.4-alpine becomes harbor.example.com/dockerhub/library/postgres:16.4-alpine with \"docker.io\": \"harbor.example.com/dockerhub\". An image without a registry is on docker.io, and an official one gets its library/ namespace. The tag and the digest are kept: the mirror must serve the same bytes.",
+          "propertyNames": {
+            "$ref": "#/$defs/registryHost"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*/?$"
+          }
+        },
+        "onlyListedRegistries": {
+          "type": "boolean",
+          "default": false,
+          "description": "Refuse an image whose registry, once mirrored, is not a key of registries: add and generate say which image and why. For a company whose machines may pull from its own registry only."
+        }
+      }
+    },
+    "kubernetes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the platform runs on Kubernetes.",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "description": "An existing namespace to use as it is (D52): plugbricks never creates, labels or deletes it, and needs only the rights of that namespace. It may be shared: every runtime name then starts with \"<name>-\" (the platform's name), and down removes only this platform's objects. Without it, up creates a namespace named after the platform. --namespace overrides it for one run."
         }
       }
     },
@@ -64,6 +121,10 @@
     "brickName": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+    },
+    "registryHost": {
+      "type": "string",
+      "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$"
     }
   }
 }

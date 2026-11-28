@@ -155,7 +155,35 @@ describe("doctor on Kubernetes", () => {
   const healthyKubectl: [string, Partial<ExecResult>][] = [
     ["config get-contexts", { stdout: "k3d-dev\nother\n" }],
     ["get --raw /readyz", { stdout: "ok" }],
+    ["auth can-i", { stdout: "yes\n" }],
   ];
+
+  it("asks kubectl auth can-i for each right up and down need, and names the missing ones (D52)", () => {
+    const asked: string[] = [];
+    const exec: Exec = (cmd, args, o) => {
+      const line = [cmd, ...args].join(" ");
+      if (line.includes("auth can-i")) asked.push(args.slice(args.indexOf("can-i") + 1).join(" "));
+      const no = line.includes("can-i create namespaces");
+      return line.includes("auth can-i")
+        ? ({ status: no ? 1 : 0, stdout: no ? "no\n" : "yes\n", stderr: "" } as ExecResult)
+        : fake(healthyKubectl)(cmd, args, o);
+    };
+    // Without a namespace that is given, up creates one: an account that may not is told to ask for one.
+    const own = byId(run({ exec, k8s }, "k8s"), "rights");
+    expect(own).toMatchObject({ state: "problem", detail: expect.stringContaining("create namespaces") });
+    expect(own?.fix).toContain("kubernetes.namespace");
+    expect(asked[0]).toBe("create namespaces");
+    expect(asked).toContain("delete secrets --namespace demo");
+    // In a namespace that is given, plugbricks never creates one, and asks only for the rights in it.
+    asked.length = 0;
+    expect(byId(run({ exec, k8s: { ...k8s, namespace: "team-a" } }, "k8s"), "rights")).toMatchObject({
+      state: "ok",
+      detail: expect.stringContaining('namespace "team-a" (given'),
+    });
+    expect(asked).not.toContain("create namespaces");
+    expect(asked).toHaveLength(21);
+    expect(asked.every((a) => a.endsWith("--namespace team-a"))).toBe(true);
+  });
 
   it("passes a named context that answers, and warns about an image the cluster must be given", () => {
     const checks = run({ exec: fake(healthyKubectl), k8s }, "k8s");
@@ -166,6 +194,7 @@ describe("doctor on Kubernetes", () => {
       "kubectl:ok",
       "context:ok",
       "cluster:ok",
+      "rights:ok",
       "images:warning",
     ]);
     expect(byId(checks, "images")!.fix).toContain("k3d image import");

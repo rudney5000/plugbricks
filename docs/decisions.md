@@ -2715,43 +2715,102 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D51. Private registries: credentials on Kubernetes, a mirror for third-party images, the router's image
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E1 of section 10 of `docs/roadmap.md`.
+- **Status:** accepted and implemented (2026-11-29), with the two recommendations put to the owner: a mirror prefix
+  per source registry, and the refusal of unlisted registries as an option, off by default. Proposed on 2026-11-28.
+  Phase E1 of section 10 of `docs/roadmap.md`.
 - **Context:** a company keeps its images in its own registry (Harbor, GitLab, Artifactory), often as the only one its
-  machines and clusters may reach. A manifest may already name any registry (`harbor.example.com/library/postgres:16.4`)
+  machines and clusters may reach. A manifest could already name any registry (`harbor.example.com/library/postgres:16.4`)
   as long as the image is pinned, and on Docker Compose the pull uses the credentials of the machine (`docker login`).
-  Three things stop it on the way: the Kubernetes driver renders no `imagePullSecrets`, so a private image cannot be
-  pulled by a cluster that does not already hold the credentials; the example bricks pull from Docker Hub
+  Three things stopped it on the way: the Kubernetes driver rendered no `imagePullSecrets`, so a private image could
+  not be pulled by a cluster that did not already hold the credentials; the example bricks pull from Docker Hub
   (`postgres`, `busybox`, `curlimages/curl`, `rabbitmq`, `nats`, `redis`, `chrislusf/seaweedfs`), which limits anonymous
-  pulls per address and which a closed network does not reach; and the router's image is a constant of the code
+  pulls per address and which a closed network does not reach; and the router's image was a constant of the code
   (`ROUTER_IMAGE` in `src/drivers/common.ts`, `ghcr.io/wundergraph/cosmo/router` pinned by digest).
-- **Proposal.**
-  - `registries` in `platform.json`: `{ "harbor.example.com": { "secret": "harbor" } }`. The credentials come from
-    `.secrets/` (or from D54's vault), never from `platform.json`. Kubernetes: one `kubernetes.io/dockerconfigjson`
-    Secret per registry and `imagePullSecrets` on every pod whose image is on it. Compose: nothing rendered; `doctor`
-    checks that the machine is logged in to each registry the images use.
-  - `images.mirror` in `platform.json`: a prefix that replaces the registry of every third-party image at render time
-    (`docker.io/library/postgres:16.4-alpine` becomes `harbor.example.com/dockerhub/library/postgres:16.4-alpine`), as
-    a Harbor proxy cache expects. The digest, when there is one, is kept: the mirror must serve the same bytes.
-  - `router.image` in `platform.json`, for a mirrored or a company-built router: accepted only with a digest, and
-    `doctor` warns when its version is not the pinned one (D9 checked one version).
-- **Questions for the owner.** One mirror prefix for all, or one per source registry? Should `add` refuse an image of a
-  registry that `platform.json` does not list (a company that allows only its own)?
-- **Verify before code:** the exact path a Harbor proxy cache gives to Docker Hub's official images (`library/`), and
-  that a digest pulled through it is the upstream one.
+- **Decision.** Three optional fields of `platform.json`; without them, nothing changes in what is rendered.
+  - **`registries`**: `{ "harbor.example.com": { "secret": "harbor" } }`, keyed by host (with its port). The
+    credentials are never in `platform.json`: they are in `.secrets/registries/<secret>.env`, a `username=` line and a
+    `password=` line, the value being everything after the first `=` (a Harbor robot account is named `robot$...`, a
+    GitLab token has dashes; `secrets.env` takes letters and digits only, so they have their own file). Kubernetes:
+    one `kubernetes.io/dockerconfigjson` Secret per secret name, `plugbricks-registry-<secret>`, in
+    `.secrets/k8s-secret.yaml` beside the platform's Secret, and `imagePullSecrets` on every pod with an image on that
+    registry (its containers and its init containers), the router's too. One secret may serve several registries (one
+    account on a registry and on its mirror): its Secret then holds them all. Compose: nothing rendered; the machine's
+    `docker login` pulls. A registry without `secret` is only listed, for `onlyListedRegistries`.
+  - **`images.mirror`**: per source registry, the prefix that replaces it at render time:
+    `{ "docker.io": "harbor.example.com/dockerhub", "ghcr.io": "harbor.example.com/ghcr" }`. One prefix per source
+    registry (the owner's choice) is what a Harbor proxy cache project and a GitLab dependency proxy are: each proxies
+    one upstream. An image without a registry is on `docker.io` (and `index.docker.io`, `registry-1.docker.io` are
+    read as `docker.io`); an official one gets its `library/` namespace, which Harbor needs in the path ("to pull
+    official images, include the library namespace", Harbor's "Configure Proxy Cache"). So `postgres:16.4-alpine`
+    becomes `harbor.example.com/dockerhub/library/postgres:16.4-alpine`. The path, the tag and the digest are kept:
+    the mirror must serve the same bytes. The mirror applies to every image of the plan: services, wait and provision
+    tasks, the router and its wait for oidc; and to the images `doctor` and `export` list. A prefix that names no
+    registry host (`dockerhub` alone) is refused, `IMAGE_MIRROR_INVALID`.
+  - **`images.onlyListedRegistries`** (`false` by default, the owner's choice): an image whose registry, once
+    mirrored, is not a key of `registries` is refused, `IMAGE_REGISTRY_NOT_LISTED`, naming the image, what uses it and
+    the fix (a mirror for its registry, or listing it). `add` checks the new brick's images (and writes nothing);
+    `generate`, `up` and `export` check the whole plan, the router included.
+  - **`router.image`**: the router's image instead of the pinned one, for a mirrored or a company-built router;
+    accepted only with a sha256 digest (`ROUTER_IMAGE_NOT_DIGEST`), since D9 checked one version and only a digest
+    says it is that one. The mirror applies to it too. `doctor` warns when its tag is not the pinned version.
+  - **`doctor`**: on Compose, that the Docker client is logged in to each registry with a `secret` that the images use
+    (an `auths` or `credHelpers` entry of its `config.json`, `$DOCKER_CONFIG` honoured; the fix is `docker login
+    <host>`); on Kubernetes, that each one's credentials file is there and complete. `generate --runtime k8s` refuses
+    without them, `REGISTRY_CREDENTIALS_MISSING`, naming the file to write.
+  - **`export`** (D34): the pull Secrets go with the other secrets: in `secret.example.yaml` with `CHANGE-ME`
+    placeholders, and with their values only with `--with-secrets`.
+- **Tested:** `test/registries.test.ts` (the reading of an image as a registry reads it, the mirror, the rendered
+  Compose and Kubernetes files, the pull Secret only on the pods of its registry, the refusals, export, doctor with a
+  fake docker and kubectl). On the real Docker, on 2026-11-29: a `registry:2.8.3` run as a pull-through cache of
+  Docker Hub on `127.0.0.1:5001`, `images.mirror` `{ "docker.io": "localhost:5001" }`, and `up` of a platform with
+  `postgres`: the container ran `localhost:5001/library/postgres:16.4-alpine`, healthy, and the image's digest
+  (`sha256:5660c2cb...`) was the one Docker Hub gives for `postgres:16.4-alpine`. Not tried: a real Harbor and a real
+  cluster pulling with the Secret (no cluster on this machine); the Secret is the format `kubectl create secret
+  docker-registry` writes.
+- **Left for later:** the credentials from a vault (D54); the example bricks keep Docker Hub, which a mirror covers.
 
 ## D52. Kubernetes with the rights of a namespace, not of the cluster
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E1.
-- **Context:** `up --runtime k8s` applies a Namespace named after the platform, then everything inside it. In a
+- **Status:** accepted and implemented (2026-11-29), with the recommendation put to the owner: in a namespace that is
+  given, every object carries the platform's name as a prefix. Proposed on 2026-11-28. Phase E1 of section 10 of
+  `docs/roadmap.md`.
+- **Context:** `up --runtime k8s` applied a Namespace named after the platform, then everything inside it. In a
   company a developer, or a CI account, is usually given one namespace and the rights to use it, not the right to
-  create namespaces; the first `kubectl apply` is then refused and nothing runs.
-- **Proposal.** `kubernetes.namespace` in `platform.json`, and `--namespace` for one run: an existing namespace that
-  plugbricks uses as it is, without creating, labelling or deleting it. `down` removes only what carries plugbricks'
-  labels (as it already does), and several platforms may share a namespace when their runtime names do not collide
-  (the check of the plan extended to the names already there). `doctor` asks `kubectl auth can-i` for each kind it will
-  apply, and says which right is missing.
-- **Questions for the owner.** When the namespace is given, keep the name of the platform as a prefix of every object
-  (safer when shared), or not (shorter names)?
+  create namespaces; the first `kubectl apply` was then refused and nothing ran. And `down` deleted everything with
+  plugbricks' label in the namespace, which in a shared one would have taken another platform's objects with it.
+- **Decision.**
+  - **`kubernetes.namespace`** in `platform.json`, and **`--namespace`** for one run (it wins over the file), with
+    `generate`, `up`, `down`, `status`, `admin`, `doctor`, `logs`, `exec` and `export`, and only with
+    `--runtime k8s`. A name Kubernetes would refuse is refused (`K8S_NAMESPACE_INVALID`, and the schema's pattern).
+    That namespace is used as it is: no `namespace.yaml` is rendered, applied or exported, and plugbricks never
+    creates, labels or deletes it. Without one, nothing changes: `up` creates a namespace named after the platform.
+  - **The prefix** (the owner's choice): in a namespace that is given, every runtime name starts with
+    `<platform>-`: Deployments, Services, PersistentVolumeClaims, ConfigMaps, the router and its ConfigMap, the
+    platform's Secret (`<platform>-plugbricks-secrets`) and the pull Secrets of D51. Two platforms never collide in a
+    shared namespace, whatever their bricks. The plan carries the prefix (`namespace` and `namePrefix`), so the
+    addresses follow the names: `${provider.host}`, the subgraphs the router calls, the oidc keys it fetches, the
+    `GRAPHQL_URL` of a web brick. The length limit of a name (63) is checked with the prefix. The brick label
+    (`plugbricks/brick`) and the containers inside a pod keep their names, except the router's container, named after
+    its Deployment; the `plugbricks/service` label is the prefixed name. Docker
+    Compose never gets the prefix: a Compose project is already its own.
+  - **Only this platform's objects**: `down`, the cleanups of `up` (a removed brick, the router when the last subgraph
+    goes) and `status --runtime` select `app.kubernetes.io/managed-by=plugbricks` and
+    `app.kubernetes.io/part-of=<platform>`, in every namespace, given or not. `status --runtime` reports the
+    namespace it read (`namespace`, a key added to version 1 of its schema, Kubernetes only).
+  - **`doctor`** asks `kubectl auth can-i`, in the namespace, for what `up` and `down` do: `get`, `create`, `patch` and
+    `delete` on Deployments, Services, ConfigMaps, Secrets and PersistentVolumeClaims, and `list` on Pods; without a
+    namespace that is given, also `create namespaces`, and when only that one is missing the fix is to ask for a
+    namespace and name it in `kubernetes.namespace`.
+- **Not done:** a check that another folder with the same platform name does not already use the namespace (the same
+  name gives the same prefix, as two Compose projects of the same name share their containers; `doctor` checks that
+  on Compose, D31). Moving a running platform into a given namespace is a `down`, the change, and an `up`: the
+  volumes of the old namespace stay there, under their old names.
+- **Tested:** `test/namespace.test.ts` (the rendered names, namespaces and addresses, `--namespace` over the file, the
+  refusals, `up`, `down`, `logs`, `exec` and `export` with a fake kubectl), the `doctor` test of the rights, and the
+  scenarios whose selectors now name the platform. Against a real cluster, in CI only (no cluster on this machine,
+  `test/e2e-k8s.test.ts`): a namespace created beforehand, an account bound to the `edit` role in it only (it may not
+  create namespaces), two platforms brought up in it with that account, `doctor` finding every right, and `down` of
+  one leaving the other running and the namespace in place.
 
 ## D53. Environments: one platform, its values for development, staging and production
 

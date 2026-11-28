@@ -8,6 +8,7 @@ import {
   COMPONENT_LABEL,
   DISPOSABLE_KINDS,
   K8S_NAMESPACE_FILE,
+  namespaceGiven,
   K8S_RESOURCES_FILE,
   K8S_SECRET_FILE,
   MANAGED_BY,
@@ -22,13 +23,13 @@ import {
   composeLiveInput,
   DOCKER_INSPECT_TEMPLATE,
   k8sLiveInput,
-  MANAGED_SELECTOR,
   parseComposePs,
   type ComposeRow,
   type LiveStatus,
 } from "./live.js";
 import { initContainerName, loadInstalledBricks, planProject, serviceName, volumeName, type Plan } from "./plan.js";
-import { confirmPruned, isBrickEnabled, PlugbricksError, readProject, volumesToPrune, type VolumeRef } from "./platform.js";
+import { confirmPruned, isBrickEnabled, PlugbricksError, readProject, volumesToPrune, type Project, type VolumeRef } from "./platform.js";
+import { registryConfigs } from "./registries.js";
 import { ensureSecrets, SECRETS_DIR, SECRETS_FILE, writePrivateFile, type RestrictOptions } from "./secrets.js";
 
 export const RUNTIMES = ["compose", "k8s"] as const;
@@ -88,6 +89,23 @@ export interface K8sTarget {
   kubeconfig?: string;
   /** Names a protected context on purpose; must equal `context` to have any effect. */
   allowContext?: string;
+  /** An existing namespace for this run (--namespace), instead of kubernetes.namespace of platform.json (D52). */
+  namespace?: string;
+}
+
+/** DNS-1123 label: what Kubernetes accepts as a namespace name. */
+const NAMESPACE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * Where a platform goes on Kubernetes (D52): --namespace, else kubernetes.namespace of platform.json, else a namespace
+ * named after the platform, which up creates. A namespace that is given exists already and may be shared: every
+ * runtime name then starts with "<platform>-", and plugbricks never creates, labels or deletes the namespace.
+ */
+export function k8sPlacement(project: Project, target?: K8sTarget): { namespace: string; prefix: string } {
+  const given = target?.namespace ?? project.platform.kubernetes?.namespace;
+  if (given === undefined) return { namespace: project.platform.name, prefix: "" };
+  if (!NAMESPACE.test(given)) throw new PlugbricksError([issue("K8S_NAMESPACE_INVALID", "", { namespace: given })]);
+  return { namespace: given, prefix: `${project.platform.name}-` };
 }
 
 /**
@@ -123,7 +141,8 @@ function listFiles(dir: string, rel = ""): string[] {
  */
 export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {}): GenerateResult {
   const project = readProject(root);
-  const plan = planProject(project);
+  // The namespace and the prefix of the names are Kubernetes' only (D52): Compose has its project name.
+  const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, deps.k8s) : {});
   const files = runtime === "compose" ? renderCompose(plan) : renderK8s(plan);
 
   const secrets = ensureSecrets(
@@ -134,7 +153,9 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
   if (!secrets.ok) throw new PlugbricksError([secrets.issue]);
   const out = [COMPOSE_ENV_FILE];
   if (runtime === "k8s") {
-    writePrivateFile(join(project.root, K8S_SECRET_FILE), renderK8sSecret(plan, secrets.result.values));
+    // The credentials of the registries are read only here, where Kubernetes needs them (D51).
+    const registries = registryConfigs(project.root, plan);
+    writePrivateFile(join(project.root, K8S_SECRET_FILE), renderK8sSecret(plan, secrets.result.values, undefined, registries));
     out.push(K8S_SECRET_FILE);
   }
 
@@ -324,7 +345,13 @@ function kubectl(deps: RuntimeDeps, root: string, target: string[], args: string
   return run(deps, root, "kubectl", [...target, ...args], timeoutMs);
 }
 
-const kubectlBase = (plan: Plan) => ["--namespace", plan.platform];
+const kubectlBase = (plan: Plan) => ["--namespace", plan.namespace];
+
+/**
+ * Everything plugbricks created for this platform: its label, and the platform's own (part-of), since a namespace that
+ * is given may hold other platforms and other objects (D52).
+ */
+export const platformSelector = (platform: string) => `${MANAGED_BY}=plugbricks,app.kubernetes.io/part-of=${platform}`;
 
 /** The wait init containers of one Deployment: a service's waits on capabilities, or the router's wait for its oidc provider (D19). */
 function k8sWaits(
@@ -434,8 +461,8 @@ function waitForRollout(deps: RuntimeDeps, root: string, target: string[], plan:
 export function removedBricksSelector(plan: Plan): string {
   const installed = [...new Set(plan.services.map((s) => s.brick))].sort();
   return installed.length
-    ? `${MANAGED_BY}=plugbricks,${BRICK_LABEL},${BRICK_LABEL} notin (${installed.join(",")})`
-    : `${MANAGED_BY}=plugbricks,${BRICK_LABEL}`;
+    ? `${platformSelector(plan.platform)},${BRICK_LABEL},${BRICK_LABEL} notin (${installed.join(",")})`
+    : `${platformSelector(plan.platform)},${BRICK_LABEL}`;
 }
 
 /** How long `docker compose up --wait` may take: the longest chain of waits, plus time to pull images and start. */
@@ -533,6 +560,8 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
   } else {
     requireKubectl(deps, dir, target);
     for (const f of [K8S_NAMESPACE_FILE, K8S_SECRET_FILE, K8S_RESOURCES_FILE]) {
+      // A namespace that is given is not created (D52): generate wrote no namespace.yaml.
+      if (f === K8S_NAMESPACE_FILE && namespaceGiven(plan)) continue;
       // kubectl refuses a file with no object in it.
       if (f === K8S_RESOURCES_FILE && plan.services.length === 0 && !plan.router) continue;
       const args = ["apply", "--filename", f];
@@ -549,7 +578,7 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
         "delete",
         DISPOSABLE_KINDS,
         "--selector",
-        `${MANAGED_BY}=plugbricks,${COMPONENT_LABEL}=${ROUTER_NAME}`,
+        `${platformSelector(plan.platform)},${COMPONENT_LABEL}=${ROUTER_NAME}`,
         "--ignore-not-found",
       ];
       const gone = kubectl(deps, dir, target, router);
@@ -565,7 +594,8 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
   const problems: Issue[] = [];
   if (opts.pruneVolumes) {
     for (const v of candidates) {
-      const name = volumeName(v);
+      // The PersistentVolumeClaim carries the prefix of a given namespace (D52); Compose's volumes never do.
+      const name = plan.namePrefix + volumeName(v);
       const args =
         runtime === "compose"
           ? ["volume", "rm", composeVolumeName(plan.platform, name)]
@@ -597,7 +627,9 @@ export function down(root: string, runtime: Runtime, deps: RuntimeDeps = {}): vo
     if (r.status !== 0) throw new PlugbricksError([failed("docker", args, r)]);
   } else {
     requireKubectl(deps, project.root, target);
-    const args = ["--namespace", platform, "delete", DISPOSABLE_KINDS, "--selector", `${MANAGED_BY}=plugbricks`, "--ignore-not-found"];
+    // This platform's objects only: a namespace that is given may hold others (D52).
+    const { namespace } = k8sPlacement(project, deps.k8s);
+    const args = ["--namespace", namespace, "delete", DISPOSABLE_KINDS, "--selector", platformSelector(platform), "--ignore-not-found"];
     const r = kubectl(deps, project.root, target, args);
     if (r.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
   }
@@ -716,7 +748,7 @@ function* statusSteps(root: string, runtime: Runtime, problems: Issue[], deps: R
   // First, as for up and down: a refused cluster is refused before anything runs.
   const target = runtime === "k8s" ? k8sTargetFlags(deps.k8s) : [];
   const project = readProject(root);
-  const plan = planProject(project);
+  const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, deps.k8s) : {});
   const dir = project.root;
   // Labels per installed brick, for the report; the lock is the source of truth. A disabled brick is
   // still reported, with its services from the installed copy.
@@ -728,7 +760,7 @@ function* statusSteps(root: string, runtime: Runtime, problems: Issue[], deps: R
       name: brick,
       tags: locked.tags ?? [],
       services: (installed.get(brick)?.services ?? []).map((service) => ({
-        name: serviceName(brick, service.name),
+        name: plan.namePrefix + serviceName(brick, service.name),
         service: service.name,
       })),
     }));
@@ -777,7 +809,7 @@ function* statusSteps(root: string, runtime: Runtime, problems: Issue[], deps: R
     "get",
     "deployments,pods,services",
     "--selector",
-    MANAGED_SELECTOR,
+    platformSelector(plan.platform),
     "--output",
     "json",
   ];

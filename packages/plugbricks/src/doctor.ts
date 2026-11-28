@@ -4,16 +4,41 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, type Project } from "./platform.js";
-import { defaultExec, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
+import { defaultExec, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
 import { isRestrictedToCurrentUser, type RestrictOptions } from "./secrets.js";
 import { formatMessage } from "./messages.js";
 import { PLATFORM_DEFAULTS } from "./schemas.js";
+import { ROUTER_IMAGE } from "./drivers/common.js";
+import {
+  dockerLoggedIn,
+  imageTag,
+  mirrored,
+  readRegistryCredentials,
+  REGISTRY_CREDENTIALS_DIR,
+  registryCredentialsFile,
+  registryOf,
+  routerImage,
+} from "./registries.js";
 
 export type CheckState = "ok" | "warning" | "problem";
 
 export interface Check {
   /** Stable identifier of what is checked: tools match on it, never on the text. */
-  id: "node" | "platform" | "secrets" | "docker" | "compose" | "ports" | "project-name" | "images" | "kubectl" | "context" | "cluster";
+  id:
+    | "node"
+    | "platform"
+    | "secrets"
+    | "docker"
+    | "compose"
+    | "ports"
+    | "project-name"
+    | "images"
+    | "registries"
+    | "router-image"
+    | "rights"
+    | "kubectl"
+    | "context"
+    | "cluster";
   state: CheckState;
   detail: string;
   /** What to do, for a warning or a problem. */
@@ -28,6 +53,8 @@ export interface DoctorDeps {
   nodeVersion?: string;
   k8s?: K8sTarget;
   restrict?: RestrictOptions;
+  /** Whether the machine's Docker client is logged in to a registry (D51); tests pass their own. */
+  loggedIn?: (host: string) => boolean;
 }
 
 const ok = (id: Check["id"], detail: string): Check => ({ id, state: "ok", detail });
@@ -59,7 +86,7 @@ function nodeCheck(version: string): Check {
     : problem("node", `Node ${version}, and plugbricks needs ${engines}`, `install Node ${engines.replace(/^>=\s*/, "")} or later`);
 }
 
-/** The images of the enabled bricks, with the brick that names them. */
+/** The images of the enabled bricks, through the mirror of platform.json (D51), with the brick that names them. */
 function imagesOf(project: Project): { brick: string; image: string }[] {
   const out: { brick: string; image: string }[] = [];
   for (const brick of Object.keys(project.lock.bricks).sort()) {
@@ -67,9 +94,15 @@ function imagesOf(project: Project): { brick: string; image: string }[] {
     const file = join(project.root, BRICKS_DIR, brick, "plugin.json");
     if (!existsSync(file)) continue;
     const m = JSON.parse(readFileSync(file, "utf8")) as { services: { image: string }[] };
-    for (const s of m.services) out.push({ brick, image: s.image });
+    for (const s of m.services) out.push({ brick, image: mirrored(s.image, project.platform.images?.mirror) });
   }
   return out;
+}
+
+/** The registries with credentials that the platform pulls from: the bricks' images and the router's (D51). */
+function registriesOf(project: Project): string[] {
+  const images = [...imagesOf(project).map(({ image }) => image), ...(project.lock.federation ? [routerImage(project.platform)] : [])];
+  return [...new Set(images.map(registryOf))].filter((h) => project.platform.registries?.[h]?.secret !== undefined).sort();
 }
 
 /** The command `create` printed for a brick whose code is in services/<brick> (D28), or undefined. */
@@ -78,7 +111,13 @@ function buildCommand(project: Project, brick: string, image: string): string | 
   return `docker build -t ${image} -f services/${brick}/Dockerfile .`;
 }
 
-function composeChecks(project: Project | undefined, exec: Exec, root: string, portFree: (port: number) => boolean): Check[] {
+function composeChecks(
+  project: Project | undefined,
+  exec: Exec,
+  root: string,
+  portFree: (port: number) => boolean,
+  loggedIn: (host: string) => boolean,
+): Check[] {
   const checks: Check[] = [];
   const run = (args: string[]) => exec("docker", args, { cwd: root, timeoutMs: 15_000 });
 
@@ -156,6 +195,21 @@ function composeChecks(project: Project | undefined, exec: Exec, root: string, p
         ),
   );
 
+  // Registries with credentials (D51): Compose pulls with the machine's own docker login.
+  const hosts = registriesOf(project);
+  if (hosts.length) {
+    const out = hosts.filter((h) => !loggedIn(h));
+    checks.push(
+      out.length
+        ? problem(
+            "registries",
+            `Docker is not logged in to ${out.join(", ")}, which the images are pulled from`,
+            out.map((h) => `docker login ${h}`).join("; then "),
+          )
+        : ok("registries", `Docker is logged in to ${hosts.join(", ")}`),
+    );
+  }
+
   // Images: on the machine, or pulled by up. One that create wrote the code of and that is not built yet is a warning.
   const images = imagesOf(project);
   const missing = images.filter(({ image }) => run(["image", "inspect", "--format", "{{.Id}}", image]).status !== 0);
@@ -216,7 +270,25 @@ function k8sChecks(project: Project | undefined, exec: Exec, root: string, targe
   }
   checks.push(ok("cluster", "the cluster answers"));
 
+  if (project) checks.push(rightsCheck(project, exec, root, flags, target));
+
   if (project) {
+    // A cluster pulls with the pull Secrets plugbricks renders (D51): their credentials must be in .secrets/registries/.
+    const hosts = registriesOf(project);
+    const missing = hosts.flatMap((h) => {
+      const r = readRegistryCredentials(project.root, h, project.platform.registries![h].secret!);
+      return r.ok ? [] : [{ h, file: registryCredentialsFile(project.platform.registries![h].secret!) }];
+    });
+    if (hosts.length)
+      checks.push(
+        missing.length
+          ? problem(
+              "registries",
+              `no credentials for ${missing.map((m) => m.h).join(", ")}`,
+              missing.map((m) => `write a username= line and a password= line in ${m.file}`).join("; "),
+            )
+          : ok("registries", `credentials for ${hosts.sort().join(", ")} in ${REGISTRY_CREDENTIALS_DIR}/`),
+      );
     // A cluster pulls its images itself: one built on this machine must be imported or pushed (D28).
     const local = imagesOf(project).flatMap(({ brick, image }) => (buildCommand(project, brick, image) ? [image] : []));
     if (local.length) {
@@ -230,6 +302,65 @@ function k8sChecks(project: Project | undefined, exec: Exec, root: string, targe
     }
   }
   return checks;
+}
+
+/**
+ * What up and down do in the namespace, as `kubectl auth can-i` reads it: apply (get, create, patch) and delete the
+ * kinds plugbricks renders, read pods for a rollout, and, without a namespace that is given, create the namespace.
+ */
+export const K8S_RIGHTS: [verb: string, resource: string][] = [
+  ...["deployments.apps", "services", "configmaps", "secrets", "persistentvolumeclaims"].flatMap((r) =>
+    ["get", "create", "patch", "delete"].map((v): [string, string] => [v, r]),
+  ),
+  ["list", "pods"],
+];
+
+/** The rights up and down need (D52), each asked of `kubectl auth can-i`; the missing ones by name. */
+function rightsCheck(project: Project, exec: Exec, root: string, flags: string[], target: K8sTarget | undefined): Check {
+  let placement: { namespace: string; prefix: string };
+  try {
+    placement = k8sPlacement(project, target);
+  } catch (e) {
+    if (!(e instanceof PlugbricksError)) throw e;
+    return problem("rights", e.issues[0].message, "name a valid namespace in kubernetes.namespace of platform.json, or with --namespace");
+  }
+  const given = placement.prefix !== "";
+  const asked: [verb: string, resource: string, namespaced: boolean][] = [
+    ...(given ? [] : [["create", "namespaces", false] as [string, string, boolean]]),
+    ...K8S_RIGHTS.map(([v, r]): [string, string, boolean] => [v, r, true]),
+  ];
+  const missing: string[] = [];
+  const unknown: string[] = [];
+  for (const [verb, resource, namespaced] of asked) {
+    const r = exec("kubectl", [...flags, "auth", "can-i", verb, resource, ...(namespaced ? ["--namespace", placement.namespace] : [])], {
+      cwd: root,
+      timeoutMs: 15_000,
+    });
+    // kubectl prints yes or no; it exits 0 for yes and 1 for no.
+    const answer = r.stdout.trim().split("\n")[0];
+    if (answer === "yes") continue;
+    if (answer === "no") missing.push(`${verb} ${resource}`);
+    else unknown.push(`${verb} ${resource}`);
+  }
+  const where = `namespace "${placement.namespace}"${given ? " (given, used as it is)" : ""}`;
+  if (missing.length) {
+    const namespaceOnly = missing.length === 1 && missing[0] === "create namespaces";
+    return problem(
+      "rights",
+      `in ${where}, this account may not: ${missing.join(", ")}`,
+      namespaceOnly
+        ? "ask for a namespace and name it in kubernetes.namespace of platform.json (or with --namespace): plugbricks then needs only the rights of that namespace"
+        : `ask the cluster's administrator for these rights in ${placement.namespace} (a Role bound to this account)`,
+    );
+  }
+  if (unknown.length) {
+    return warning(
+      "rights",
+      `kubectl auth can-i did not answer for: ${unknown.join(", ")}`,
+      "check the rights by hand: kubectl auth can-i --list",
+    );
+  }
+  return ok("rights", `${where}: every right up and down need`);
 }
 
 /** Every check, in order; a check that depends on a failed one is left out rather than reported twice. */
@@ -273,7 +404,23 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
     }
   }
 
+  // router.image (D51): accepted with a digest only, and the version plugbricks checked is the pinned one.
+  const own = project?.platform.router?.image;
+  if (own !== undefined) {
+    const pinned = imageTag(ROUTER_IMAGE);
+    checks.push(
+      imageTag(own) === pinned
+        ? ok("router-image", `router.image is the router ${pinned}, the version plugbricks checked`)
+        : warning(
+            "router-image",
+            `router.image names the router ${imageTag(own) ?? "(no version)"}, and plugbricks checked ${pinned}: its configuration and environment may not work with it`,
+            `use the router ${pinned} (${ROUTER_IMAGE.split("@")[0]}), mirrored or rebuilt`,
+          ),
+    );
+  }
+
   const portFree = deps.portFree ?? defaultPortFree;
-  checks.push(...(runtime === "k8s" ? k8sChecks(project, exec, root, deps.k8s) : composeChecks(project, exec, root, portFree)));
+  const loggedIn = deps.loggedIn ?? ((h: string) => dockerLoggedIn(h));
+  checks.push(...(runtime === "k8s" ? k8sChecks(project, exec, root, deps.k8s) : composeChecks(project, exec, root, portFree, loggedIn)));
   return checks;
 }

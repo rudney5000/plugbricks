@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { ROUTER_NAME } from "./drivers/common.js";
 import { issue } from "./issues.js";
 import { BRICKS_DIR, isBrickEnabled, PlugbricksError, readProject } from "./platform.js";
-import { defaultExec, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
+import { defaultExec, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
 
 /** Runs a command with the terminal's input and output, and returns its exit code. */
 export type Attach = (cmd: string, args: string[], opts: { cwd: string }) => number;
@@ -96,6 +96,16 @@ export interface LogsOptions {
   tail?: number;
 }
 
+/**
+ * Kubernetes: the namespace, and the Deployment and container as rendered there. In a namespace that is given they
+ * carry the platform's prefix, the router's container too, since it is named after its Deployment (D52).
+ */
+function inCluster(root: string, target: Target, k8s: K8sTarget | undefined): { namespace: string; deployment: string; container: string } {
+  const { namespace, prefix } = k8sPlacement(readProject(root), k8s);
+  const router = target.name === ROUTER_NAME && target.container === ROUTER_NAME;
+  return { namespace, deployment: prefix + target.name, container: router ? prefix + ROUTER_NAME : target.container };
+}
+
 export function logs(root: string, runtime: Runtime, brick: string, opts: LogsOptions, deps: AttachDeps = {}): number {
   const flags = runtime === "k8s" ? k8sTargetFlags(deps.k8s) : [];
   const { platform, root: dir, target } = resolveTarget(root, brick, opts.service);
@@ -103,9 +113,10 @@ export function logs(root: string, runtime: Runtime, brick: string, opts: LogsOp
   const tail = opts.tail !== undefined ? ["--tail", String(opts.tail)] : [];
   const follow = opts.follow ? ["--follow"] : [];
   if (runtime === "k8s") {
+    const k = inCluster(dir, target, deps.k8s);
     return attach(
       "kubectl",
-      [...flags, "--namespace", platform, "logs", `deployment/${target.name}`, "--container", target.container, ...follow, ...tail],
+      [...flags, "--namespace", k.namespace, "logs", `deployment/${k.deployment}`, "--container", k.container, ...follow, ...tail],
       { cwd: dir },
     );
   }
@@ -129,9 +140,10 @@ export function execIn(root: string, runtime: Runtime, brick: string, opts: Exec
   const command = opts.command.length ? opts.command : ["sh"];
   const io = opts.tty ? ["-i", "-t"] : ["-i"];
   if (runtime === "k8s") {
+    const k = inCluster(dir, target, deps.k8s);
     return attach(
       "kubectl",
-      [...flags, "--namespace", platform, "exec", ...io, `deployment/${target.name}`, "--container", target.container, "--", ...command],
+      [...flags, "--namespace", k.namespace, "exec", ...io, `deployment/${k.deployment}`, "--container", k.container, "--", ...command],
       { cwd: dir },
     );
   }

@@ -10,6 +10,7 @@ import {
 } from "../plan.js";
 import { isText, PlugbricksError } from "../platform.js";
 import { toYaml, toYamlDocuments, type Yaml } from "../yaml.js";
+import { pullSecretName, pullSecretsFor } from "../registries.js";
 import {
   escapeDollars,
   PROVISION_MOUNT,
@@ -65,21 +66,29 @@ function labels(plan: Plan, brick?: string): Record<string, string> {
 
 const routerMeta = (plan: Plan, name: string) => ({
   name,
-  namespace: plan.platform,
+  namespace: plan.namespace,
   labels: { ...labels(plan), [COMPONENT_LABEL]: ROUTER_NAME },
 });
 
-const meta = (plan: Plan, name: string, brick?: string) => ({ name, namespace: plan.platform, labels: labels(plan, brick) });
+const meta = (plan: Plan, name: string, brick?: string) => ({ name, namespace: plan.namespace, labels: labels(plan, brick) });
+
+/** Whether the namespace is one platform.json or --namespace names, which exists already and may be shared (D52). */
+export const namespaceGiven = (plan: Plan) => plan.namePrefix !== "";
+
+/** The Secret of the platform's secrets, with the prefix of a given namespace (D52). */
+export const secretName = (plan: Plan) => plan.namePrefix + K8S_SECRET_NAME;
+/** The router's ConfigMap, with the prefix of a given namespace (D52). */
+export const routerConfigMap = (plan: Plan) => `${plan.router?.name ?? plan.namePrefix + ROUTER_NAME}-config`;
 
 /**
  * Container env. Each secret becomes its own variable read from the Secret, listed first; a value
  * that contains a secret refers to it as `$(PB_X)`, which Kubernetes expands because the
  * variable is defined earlier in the list. Literal `$` are doubled.
  */
-function envList(values: Record<string, Value>): Yaml[] | undefined {
+function envList(values: Record<string, Value>, secret: string): Yaml[] | undefined {
   const secrets = [...new Set(Object.values(values).flatMap((v) => v.flatMap((p) => (typeof p === "string" ? [] : [p.secret]))))].sort();
   const out: Yaml[] = [
-    ...secrets.map((s) => ({ name: s, valueFrom: { secretKeyRef: { name: K8S_SECRET_NAME, key: s } } })),
+    ...secrets.map((s) => ({ name: s, valueFrom: { secretKeyRef: { name: secret, key: s } } })),
     ...Object.keys(values).map((k) => ({
       name: k,
       value: values[k].map((p) => (typeof p === "string" ? escapeDollars(p) : `$(${p.secret})`)).join(""),
@@ -89,6 +98,12 @@ function envList(values: Record<string, Value>): Yaml[] | undefined {
 }
 
 const scriptsVolume = (capability: string) => `scripts-${capability}`;
+
+/** imagePullSecrets of a pod: the Secrets of the registries its images are on (D51), or nothing. */
+function imagePullSecrets(images: string[], plan: Plan): Yaml[] | undefined {
+  const names = pullSecretsFor(images, plan);
+  return names.length ? names.map((name) => ({ name })) : undefined;
+}
 
 function initContainers(s: PlanService, plan: Plan): { containers: Yaml[]; volumes: Yaml[] } {
   const containers: Yaml[] = [];
@@ -112,7 +127,7 @@ function initContainers(s: PlanService, plan: Plan): { containers: Yaml[]; volum
       name: initContainerName("provision", cap),
       image: r.provision.image,
       command: r.provision.command.map(escapeDollars),
-      env: envList(r.provision.env),
+      env: envList(r.provision.env, secretName(plan)),
       volumeMounts: r.provision.scripts ? [{ name: scriptsVolume(cap), mountPath: PROVISION_MOUNT, readOnly: true }] : undefined,
     });
     if (r.provision.scripts) {
@@ -188,6 +203,7 @@ function deployment(s: PlanService, plan: Plan): Yaml {
       template: {
         metadata: { labels: podLabels },
         spec: {
+          imagePullSecrets: imagePullSecrets([s.image, ...init.containers.map((c) => (c as { image: string }).image)], plan),
           initContainers: init.containers.length ? init.containers : undefined,
           containers: [
             {
@@ -196,7 +212,7 @@ function deployment(s: PlanService, plan: Plan): Yaml {
               // Kubernetes "args": what the image's entrypoint receives (D41). "$$" is a literal "$".
               args: s.args?.map(escapeDollars),
               ports: [{ containerPort: s.port }, ...s.extraPorts.map((p) => ({ containerPort: p.port }))],
-              env: envList(serviceEnv(s, plan, `http://${ROUTER_NAME}:${plan.router?.port}/graphql`)),
+              env: envList(serviceEnv(s, plan, `http://${plan.router?.name}:${plan.router?.port}/graphql`), secretName(plan)),
               // Readiness only, never liveness: a slow dependency must not get the pod killed.
               readinessProbe: s.healthcheck ? probe(s, false) : undefined,
               startupProbe: s.healthcheck && s.healthcheck.startPeriodSeconds > 0 ? probe(s, true) : undefined,
@@ -225,7 +241,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
     {
       apiVersion: "v1",
       kind: "ConfigMap",
-      metadata: routerMeta(plan, ROUTER_CONFIGMAP),
+      metadata: routerMeta(plan, routerConfigMap(plan)),
       // Mounted as /config: router.yaml is there too when the router checks tokens (D19).
       data: { [ROUTER_CONFIG_FILE]: r.config, ...(r.auth ? { [ROUTER_AUTH_FILE]: r.auth.yaml } : {}) },
     },
@@ -257,6 +273,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
           },
           spec: {
             securityContext: { seccompProfile: { type: "RuntimeDefault" } },
+            imagePullSecrets: imagePullSecrets([r.image, ...(r.auth ? [r.auth.wait.image] : [])], plan),
             // The router cannot start without its oidc provider's keys (D19): wait for the provider first, with its
             // ready command in its own image, as a consumer of the capability would.
             initContainers: r.auth
@@ -303,7 +320,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
                 volumeMounts: [{ name: "config", mountPath: ROUTER_CONFIG_DIR, readOnly: true }],
               },
             ],
-            volumes: [{ name: "config", configMap: { name: ROUTER_CONFIGMAP, defaultMode: 0o444 } }],
+            volumes: [{ name: "config", configMap: { name: routerConfigMap(plan), defaultMode: 0o444 } }],
           },
         },
       },
@@ -344,26 +361,39 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
     ...(plan.router ? routerDocs(plan.router, plan) : []),
   ];
   return {
-    [K8S_NAMESPACE_FILE]: header + toYaml(namespace),
+    // A namespace that is given exists already: plugbricks neither creates nor labels it (D52).
+    ...(namespaceGiven(plan) ? {} : { [K8S_NAMESPACE_FILE]: header + toYaml(namespace) }),
     [K8S_RESOURCES_FILE]: header + (docs.length ? toYamlDocuments(docs) : "# No brick installed.\n"),
     ...(plan.router ? { [K8S_ROUTER_CONFIG_FILE]: plan.router.config } : {}),
   };
 }
 
-/** The Secret with every secret the plan uses. Written to .secrets/, never to .generated/. */
+/**
+ * The Secret with every secret the plan uses, then one kubernetes.io/dockerconfigjson Secret per registry the plan
+ * pulls from with credentials (D51), from `registries`: the `.dockerconfigjson` text of each, by its secret name.
+ * Written to .secrets/, never to .generated/.
+ */
 export function renderK8sSecret(
   plan: Plan,
   values: Map<string, string>,
   header = "# Generated by plugbricks. Holds secret values: never commit or share this file.\n",
+  registries: Map<string, string> = new Map(),
 ): string {
-  return (
-    header +
-    toYaml({
+  const docs: Yaml[] = [
+    {
       apiVersion: "v1",
       kind: "Secret",
-      metadata: meta(plan, K8S_SECRET_NAME),
+      metadata: meta(plan, secretName(plan)),
       type: "Opaque",
       stringData: Object.fromEntries(plan.secrets.map((s) => [s.env, values.get(s.env)!])),
-    })
-  );
+    },
+    ...[...new Set((plan.registries ?? []).map((r) => r.secret))].map((secret) => ({
+      apiVersion: "v1",
+      kind: "Secret",
+      metadata: meta(plan, plan.namePrefix + pullSecretName(secret)),
+      type: "kubernetes.io/dockerconfigjson",
+      stringData: { ".dockerconfigjson": registries.get(secret)! },
+    })),
+  ];
+  return header + (docs.length === 1 ? toYaml(docs[0]) : toYamlDocuments(docs));
 }

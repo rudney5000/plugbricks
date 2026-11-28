@@ -12,7 +12,11 @@
     },
     "platform": {
       "type": "string",
-      "description": "Platform name: the Compose project, or the Kubernetes namespace."
+      "description": "Platform name: the Compose project, or, on Kubernetes, the namespace unless one is given (see namespace)."
+    },
+    "namespace": {
+      "type": "string",
+      "description": "Kubernetes only: the namespace the state was read from, the platform's name or the one platform.json or --namespace gives (D52). Absent on Docker Compose."
     },
     "runtime": {
       "enum": ["compose", "k8s"]

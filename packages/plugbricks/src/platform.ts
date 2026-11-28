@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path, { basename, dirname, join, resolve, sep } from "node:path";
-import { ROUTER_IMAGE } from "./drivers/common.js";
+import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { dependencyScopes } from "./authorization.js";
 import { composeSubgraphs, composerVersion, type FederationLock, type SubgraphInput } from "./federation.js";
 import { writeFileAtomic } from "./fsutil.js";
@@ -47,8 +47,14 @@ export function isValidPlatformName(name: string): boolean {
 export interface Platform {
   $schema?: string;
   name: string;
-  /** Absent in files written before the router existed: the default port applies. */
-  router?: { port?: number };
+  /** Absent in files written before the router existed: the default port applies. image: the router's own (D51). */
+  router?: { port?: number; image?: string };
+  /** The registries pulled from with credentials, and the name of each one's credentials in .secrets/registries/ (D51). */
+  registries?: Record<string, { secret?: string }>;
+  /** Kubernetes: an existing namespace to use as it is, and the prefix "<name>-" on every runtime name (D52). */
+  kubernetes?: { namespace?: string };
+  /** A mirror per source registry, and whether only the listed registries are allowed (D51). */
+  images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };
   /** webPort: the loopback port of a web brick's pages (D17), written by add. */
   bricks: Record<string, { source: string; enabled?: boolean; webPort?: number }>;
 }
@@ -367,6 +373,8 @@ export function readProject(root: string): Project {
   }
   checkVolumeLists(l);
   checkWebPorts(p);
+  const imageIssues = checkImageSettings(p);
+  if (imageIssues.length) throw new PlugbricksError(imageIssues);
   return { root: dir, platform: p, lock: l };
 }
 
@@ -648,6 +656,20 @@ export function contractRefresh(root: string, brick: string): ContractRefresh {
 
 // ---------- add ----------
 
+/** images.onlyListedRegistries (D51): every image of the brick, once mirrored, is on a registry of platform.json. */
+function checkBrickRegistries(project: Project, m: BrickManifest): void {
+  const mirror = project.platform.images?.mirror;
+  const images = [
+    ...m.services.map((s) => ({ image: s.image, where: `the service ${s.name} of ${m.name}` })),
+    ...Object.entries(m.provides ?? {}).flatMap(([cap, p]) => [
+      ...(p.ready.image ? [{ image: p.ready.image, where: `the ready command of ${cap} of ${m.name}` }] : []),
+      { image: p.provision.image, where: `the provision of ${cap} of ${m.name}` },
+    ]),
+  ].map((i) => ({ ...i, image: mirrored(i.image, mirror) }));
+  const refused = unlistedImages(images, project.platform);
+  if (refused.length) throw new PlugbricksError(refused);
+}
+
 /**
  * Builds the plan the platform would have with `name` added and keeps only its naming problems.
  * Installed copies that cannot be read are left out: "status" and "generate" report them.
@@ -863,6 +885,8 @@ export function addBrick(root: string, brickPath: string, options: { byName?: st
   // Runtime names (services, tasks, volumes, secrets) must stay unique with the installed bricks,
   // or "generate" could never succeed. Checked on the plan the platform would have after this add.
   checkRuntimeNames(project, m.name, raw as BrickManifest, entry);
+  // A company that pulls from its own registries only refuses an image that none of them serves (D51).
+  checkBrickRegistries(project, raw as BrickManifest);
   // The subgraphs must compose with the installed ones, and what `extends` promises must exist.
   const federation = checkFederation(
     project,
@@ -1120,7 +1144,9 @@ export function platformStatus(root: string): StatusResult {
     capabilities: lock.capabilities,
     retainedVolumes: lock.retainedVolumes,
     pendingDeletion: lock.pendingDeletion,
-    ...(federation ? { federation, router: { port: platform.router?.port ?? PLATFORM_DEFAULTS.routerPort, image: ROUTER_IMAGE } } : {}),
+    ...(federation
+      ? { federation, router: { port: platform.router?.port ?? PLATFORM_DEFAULTS.routerPort, image: routerImage(platform) } }
+      : {}),
     problems,
   };
 }
