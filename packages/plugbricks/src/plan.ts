@@ -19,6 +19,7 @@ import {
 import { MANIFEST_DEFAULTS, PLATFORM_DEFAULTS } from "./schemas.js";
 import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./templates.js";
 import { toYaml } from "./yaml.js";
+import { applyImageSettings } from "./registries.js";
 
 /**
  * The plan: everything a driver needs, independent of the runtime. Built from platform.lock and
@@ -239,6 +240,11 @@ export interface Plan {
   scripts: PlanScripts[];
   volumes: PlanVolume[];
   secrets: PlanSecret[];
+  /**
+   * The registries with credentials that the plan's images are on (D51, platform.json registries): Kubernetes gets
+   * one pull Secret per registry and imagePullSecrets on the pods that pull from it. Absent or empty: none.
+   */
+  registries?: { host: string; secret: string }[];
 }
 
 // ---------- names ----------
@@ -776,7 +782,7 @@ export function planProject(project: Project): Plan {
   const reservedVolumes = Object.entries(project.lock.bricks)
     .filter(([brick]) => !isBrickEnabled(project.platform, brick))
     .flatMap(([brick, locked]) => locked.volumes.map((v) => ({ brick, service: v.service, name: v.name })));
-  return buildPlan(
+  const plan = buildPlan(
     project.platform.name,
     project.lock,
     manifests,
@@ -793,4 +799,6 @@ export function planProject(project: Project): Plan {
       Object.entries(project.platform.bricks).flatMap(([brick, b]) => (b.webPort !== undefined ? [[brick, b.webPort]] : [])),
     ),
   );
+  // The mirror, the router's image and the registries' credentials (D51).
+  return applyImageSettings(plan, project.platform);
 }

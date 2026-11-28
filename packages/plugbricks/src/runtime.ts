@@ -29,6 +29,7 @@ import {
 } from "./live.js";
 import { initContainerName, loadInstalledBricks, planProject, serviceName, volumeName, type Plan } from "./plan.js";
 import { confirmPruned, isBrickEnabled, PlugbricksError, readProject, volumesToPrune, type VolumeRef } from "./platform.js";
+import { registryConfigs } from "./registries.js";
 import { ensureSecrets, SECRETS_DIR, SECRETS_FILE, writePrivateFile, type RestrictOptions } from "./secrets.js";
 
 export const RUNTIMES = ["compose", "k8s"] as const;
@@ -134,7 +135,9 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
   if (!secrets.ok) throw new PlugbricksError([secrets.issue]);
   const out = [COMPOSE_ENV_FILE];
   if (runtime === "k8s") {
-    writePrivateFile(join(project.root, K8S_SECRET_FILE), renderK8sSecret(plan, secrets.result.values));
+    // The credentials of the registries are read only here, where Kubernetes needs them (D51).
+    const registries = registryConfigs(project.root, plan);
+    writePrivateFile(join(project.root, K8S_SECRET_FILE), renderK8sSecret(plan, secrets.result.values, undefined, registries));
     out.push(K8S_SECRET_FILE);
   }
 

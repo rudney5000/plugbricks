@@ -22,6 +22,14 @@ export const MESSAGES = {
   IMAGE_INVALID: 'image reference "{image}" is not valid: {reason}',
   IMAGE_NOT_PINNED: 'image "{image}" must be pinned to a version or a digest',
   IMAGE_FLOATING_TAG: 'image "{image}" uses floating tag "{tag}"; pin an exact version such as 1.2.3 or a sha256 digest',
+  ROUTER_IMAGE_NOT_DIGEST:
+    'router.image "{image}" must be pinned by a sha256 digest (name:version@sha256:...): plugbricks checked one router version, and only a digest says it is that one',
+  IMAGE_MIRROR_INVALID:
+    'the mirror of {registry} is "{prefix}", which names no registry: write the host of the mirror first, such as harbor.example.com/dockerhub',
+  IMAGE_REGISTRY_NOT_LISTED:
+    'image "{image}" ({where}) is on {registry}, and images.onlyListedRegistries allows only the registries of platform.json ({listed}): add a mirror for {registry} in images.mirror, or list it in registries',
+  REGISTRY_CREDENTIALS_MISSING:
+    'the credentials of the registry {registry} ("secret": "{secret}") are not in {file}: write a username= line and a password= line there (a robot account or a token that can pull)',
   READY_NOT_TARGETING_PROVIDER:
     'ready command of capability "{capability}" must target ${provider.host}, otherwise it probes the waiting container itself',
   TEMPLATE_UNKNOWN: '"{template}" is not a template this field accepts; allowed here: {allowed}',

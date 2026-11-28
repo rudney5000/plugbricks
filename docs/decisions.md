@@ -2715,29 +2715,59 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D51. Private registries: credentials on Kubernetes, a mirror for third-party images, the router's image
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E1 of section 10 of `docs/roadmap.md`.
+- **Status:** accepted and implemented (2026-11-29), with the two recommendations put to the owner: a mirror prefix
+  per source registry, and the refusal of unlisted registries as an option, off by default. Proposed on 2026-11-28.
+  Phase E1 of section 10 of `docs/roadmap.md`.
 - **Context:** a company keeps its images in its own registry (Harbor, GitLab, Artifactory), often as the only one its
-  machines and clusters may reach. A manifest may already name any registry (`harbor.example.com/library/postgres:16.4`)
+  machines and clusters may reach. A manifest could already name any registry (`harbor.example.com/library/postgres:16.4`)
   as long as the image is pinned, and on Docker Compose the pull uses the credentials of the machine (`docker login`).
-  Three things stop it on the way: the Kubernetes driver renders no `imagePullSecrets`, so a private image cannot be
-  pulled by a cluster that does not already hold the credentials; the example bricks pull from Docker Hub
+  Three things stopped it on the way: the Kubernetes driver rendered no `imagePullSecrets`, so a private image could
+  not be pulled by a cluster that did not already hold the credentials; the example bricks pull from Docker Hub
   (`postgres`, `busybox`, `curlimages/curl`, `rabbitmq`, `nats`, `redis`, `chrislusf/seaweedfs`), which limits anonymous
-  pulls per address and which a closed network does not reach; and the router's image is a constant of the code
+  pulls per address and which a closed network does not reach; and the router's image was a constant of the code
   (`ROUTER_IMAGE` in `src/drivers/common.ts`, `ghcr.io/wundergraph/cosmo/router` pinned by digest).
-- **Proposal.**
-  - `registries` in `platform.json`: `{ "harbor.example.com": { "secret": "harbor" } }`. The credentials come from
-    `.secrets/` (or from D54's vault), never from `platform.json`. Kubernetes: one `kubernetes.io/dockerconfigjson`
-    Secret per registry and `imagePullSecrets` on every pod whose image is on it. Compose: nothing rendered; `doctor`
-    checks that the machine is logged in to each registry the images use.
-  - `images.mirror` in `platform.json`: a prefix that replaces the registry of every third-party image at render time
-    (`docker.io/library/postgres:16.4-alpine` becomes `harbor.example.com/dockerhub/library/postgres:16.4-alpine`), as
-    a Harbor proxy cache expects. The digest, when there is one, is kept: the mirror must serve the same bytes.
-  - `router.image` in `platform.json`, for a mirrored or a company-built router: accepted only with a digest, and
-    `doctor` warns when its version is not the pinned one (D9 checked one version).
-- **Questions for the owner.** One mirror prefix for all, or one per source registry? Should `add` refuse an image of a
-  registry that `platform.json` does not list (a company that allows only its own)?
-- **Verify before code:** the exact path a Harbor proxy cache gives to Docker Hub's official images (`library/`), and
-  that a digest pulled through it is the upstream one.
+- **Decision.** Three optional fields of `platform.json`; without them, nothing changes in what is rendered.
+  - **`registries`**: `{ "harbor.example.com": { "secret": "harbor" } }`, keyed by host (with its port). The
+    credentials are never in `platform.json`: they are in `.secrets/registries/<secret>.env`, a `username=` line and a
+    `password=` line, the value being everything after the first `=` (a Harbor robot account is named `robot$...`, a
+    GitLab token has dashes; `secrets.env` takes letters and digits only, so they have their own file). Kubernetes:
+    one `kubernetes.io/dockerconfigjson` Secret per secret name, `plugbricks-registry-<secret>`, in
+    `.secrets/k8s-secret.yaml` beside the platform's Secret, and `imagePullSecrets` on every pod with an image on that
+    registry (its containers and its init containers), the router's too. One secret may serve several registries (one
+    account on a registry and on its mirror): its Secret then holds them all. Compose: nothing rendered; the machine's
+    `docker login` pulls. A registry without `secret` is only listed, for `onlyListedRegistries`.
+  - **`images.mirror`**: per source registry, the prefix that replaces it at render time:
+    `{ "docker.io": "harbor.example.com/dockerhub", "ghcr.io": "harbor.example.com/ghcr" }`. One prefix per source
+    registry (the owner's choice) is what a Harbor proxy cache project and a GitLab dependency proxy are: each proxies
+    one upstream. An image without a registry is on `docker.io` (and `index.docker.io`, `registry-1.docker.io` are
+    read as `docker.io`); an official one gets its `library/` namespace, which Harbor needs in the path ("to pull
+    official images, include the library namespace", Harbor's "Configure Proxy Cache"). So `postgres:16.4-alpine`
+    becomes `harbor.example.com/dockerhub/library/postgres:16.4-alpine`. The path, the tag and the digest are kept:
+    the mirror must serve the same bytes. The mirror applies to every image of the plan: services, wait and provision
+    tasks, the router and its wait for oidc; and to the images `doctor` and `export` list. A prefix that names no
+    registry host (`dockerhub` alone) is refused, `IMAGE_MIRROR_INVALID`.
+  - **`images.onlyListedRegistries`** (`false` by default, the owner's choice): an image whose registry, once
+    mirrored, is not a key of `registries` is refused, `IMAGE_REGISTRY_NOT_LISTED`, naming the image, what uses it and
+    the fix (a mirror for its registry, or listing it). `add` checks the new brick's images (and writes nothing);
+    `generate`, `up` and `export` check the whole plan, the router included.
+  - **`router.image`**: the router's image instead of the pinned one, for a mirrored or a company-built router;
+    accepted only with a sha256 digest (`ROUTER_IMAGE_NOT_DIGEST`), since D9 checked one version and only a digest
+    says it is that one. The mirror applies to it too. `doctor` warns when its tag is not the pinned version.
+  - **`doctor`**: on Compose, that the Docker client is logged in to each registry with a `secret` that the images use
+    (an `auths` or `credHelpers` entry of its `config.json`, `$DOCKER_CONFIG` honoured; the fix is `docker login
+    <host>`); on Kubernetes, that each one's credentials file is there and complete. `generate --runtime k8s` refuses
+    without them, `REGISTRY_CREDENTIALS_MISSING`, naming the file to write.
+  - **`export`** (D34): the pull Secrets go with the other secrets: in `secret.example.yaml` with `CHANGE-ME`
+    placeholders, and with their values only with `--with-secrets`.
+- **Tested:** `test/registries.test.ts` (the reading of an image as a registry reads it, the mirror, the rendered
+  Compose and Kubernetes files, the pull Secret only on the pods of its registry, the refusals, export, doctor with a
+  fake docker and kubectl). On the real Docker, on 2026-11-29: a `registry:2.8.3` run as a pull-through cache of
+  Docker Hub on `127.0.0.1:5001`, `images.mirror` `{ "docker.io": "localhost:5001" }`, and `up` of a platform with
+  `postgres`: the container ran `localhost:5001/library/postgres:16.4-alpine`, healthy, and the image's digest
+  (`sha256:5660c2cb...`) was the one Docker Hub gives for `postgres:16.4-alpine`. Not tried: a real Harbor and a real
+  cluster pulling with the Secret (no cluster on this machine); the Secret is the format `kubectl create secret
+  docker-registry` writes.
+- **Left for later:** the credentials from a vault (D54); the example bricks keep Docker Hub, which a mirror covers.
 
 ## D52. Kubernetes with the rights of a namespace, not of the cluster
 

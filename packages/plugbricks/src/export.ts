@@ -5,6 +5,7 @@ import { renderK8s, renderK8sSecret, K8S_NAMESPACE_FILE, K8S_RESOURCES_FILE, K8S
 import { writeFileAtomic } from "./fsutil.js";
 import { issue } from "./issues.js";
 import { planProject, type Plan } from "./plan.js";
+import { registryConfigs } from "./registries.js";
 import { PlugbricksError, readProject } from "./platform.js";
 import { COMPOSE_ENV_FILE, type Runtime } from "./runtime.js";
 import { readSecrets, writePrivateFile } from "./secrets.js";
@@ -129,9 +130,18 @@ export function exportPlatform(root: string, runtime: Runtime, out: string, opts
     const files = renderK8s(plan, { exported: true });
     put(K8S_NAMESPACE_FILE.slice(".generated/k8s/".length), files[K8S_NAMESPACE_FILE]);
     put(K8S_RESOURCES_FILE.slice(".generated/k8s/".length), files[K8S_RESOURCES_FILE]);
-    if (names.length) {
+    // The pull Secrets of the registries (D51) go with the other secrets: their values with --with-secrets only.
+    if (names.length || plan.registries?.length) {
       if (opts.withSecrets) {
-        putPrivate("secret.yaml", renderK8sSecret(plan, values, "# Secrets of this platform. Never commit or share this file.\n"));
+        putPrivate(
+          "secret.yaml",
+          renderK8sSecret(
+            plan,
+            values,
+            "# Secrets of this platform. Never commit or share this file.\n",
+            registryConfigs(project.root, plan),
+          ),
+        );
       } else {
         const example = new Map(names.map((n) => [n, EXAMPLE_SECRET_VALUE]));
         put(
@@ -140,14 +150,17 @@ export function exportPlatform(root: string, runtime: Runtime, out: string, opts
             plan,
             example,
             `# Copy to secret.yaml and replace every ${EXAMPLE_SECRET_VALUE} by a secret value before you apply it.\n`,
+            registryConfigs(project.root, plan, EXAMPLE_SECRET_VALUE),
           ),
         );
       }
     }
   }
-  if (opts.withSecrets && names.length) put(".gitignore", "# Holds secret values.\n.env\nsecret.yaml\n");
-  put("README.md", exportReadme(plan, runtime, { withSecrets: !!opts.withSecrets, hasSecrets: names.length > 0 }));
-  return { runtime, plan, dir, files: written.sort(), withSecrets: !!opts.withSecrets && names.length > 0, images: imagesOf(plan) };
+  // On Kubernetes, the pull Secrets of the registries are secrets too (D51); Compose pulls with the machine's docker login.
+  const hasSecrets = names.length > 0 || (runtime === "k8s" && !!plan.registries?.length);
+  if (opts.withSecrets && hasSecrets) put(".gitignore", "# Holds secret values.\n.env\nsecret.yaml\n");
+  put("README.md", exportReadme(plan, runtime, { withSecrets: !!opts.withSecrets, hasSecrets }));
+  return { runtime, plan, dir, files: written.sort(), withSecrets: !!opts.withSecrets && hasSecrets, images: imagesOf(plan) };
 }
 
 /** The README of the exported folder: what it holds and the commands that run it, without plugbricks. */

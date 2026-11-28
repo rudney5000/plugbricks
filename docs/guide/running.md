@@ -13,7 +13,7 @@ npx plugbricks up --prune-volumes                       # deletes only the volum
 `up` returns once every service runs and passes its healthcheck (Compose `--wait`, Kubernetes `rollout status`). It starts, for each consumer and capability, a wait step (the provider's `ready` command, up to `timeoutSeconds`), then the provider's provision task, then the consumer. A wait that gives up is reported as `WAIT_TIMEOUT`. When at least one brick serves a subgraph, plugbricks also starts the Cosmo router in front of them (`generate` builds its configuration from the subgraphs; it is not a brick). It is the only thing published on the host: with Compose on `127.0.0.1:<router.port>`, with Kubernetes as a ClusterIP Service (no Ingress, no NodePort). `status` shows its port and its image, pinned by digest. See the [decisions](../decisions.md).
 
 `doctor` checks, without changing anything, what `up` needs: Node, Docker and Compose or kubectl and the cluster, the
-ports, another platform of the same name, the images to build.
+ports, another platform of the same name, the images to build, the logins to your registries.
 
 `logs <brick>` and `exec <brick> -- <command>` reach a brick's service, or the router, on both runtimes
 ([Writing a service](./services.md)).
@@ -23,6 +23,40 @@ ports, another platform of the same name, the images to build.
 `--context` names the cluster and is always required: the current kubectl context is never used. Add
 `--kubeconfig <file>` for a file other than kubectl's default. The cluster pulls the images itself: import an image you
 built into a local cluster (`k3d image import`, `kind load docker-image`), or push it to a registry the cluster reads.
+
+## Your own registry: Harbor, GitLab, Artifactory
+
+Three optional fields of `platform.json` ([D51](../decisions.md)); without them, nothing changes.
+
+```json
+{
+  "registries": { "harbor.example.com": { "secret": "harbor" } },
+  "images": {
+    "mirror": { "docker.io": "harbor.example.com/dockerhub", "ghcr.io": "harbor.example.com/ghcr" },
+    "onlyListedRegistries": true
+  },
+  "router": { "port": 4000, "image": "harbor.example.com/platform/cosmo-router:0.372.0@sha256:..." }
+}
+```
+
+- **`images.mirror`**: per source registry, the prefix that replaces it, as a Harbor proxy cache project or a GitLab
+  dependency proxy expects. `postgres:16.4-alpine` becomes `harbor.example.com/dockerhub/library/postgres:16.4-alpine`
+  (an official Docker Hub image gets its `library/` namespace). The tag and the digest are kept. It applies to every
+  image, the router's included.
+- **`registries`**: the registries pulled from with credentials. The credentials are never in `platform.json`: write
+  them in `.secrets/registries/<secret>.env`, a robot account or a token that can pull:
+
+  ```bash
+  mkdir -p -m 700 .secrets && mkdir -p .secrets/registries
+  printf 'username=%s\npassword=%s\n' 'robot$plugbricks' '<token>' > .secrets/registries/harbor.env
+  ```
+
+  On Kubernetes, `up` applies one pull Secret per registry and puts it on every pod that pulls from it. On Docker
+  Compose, the machine pulls with its own login: run `docker login harbor.example.com` once. `doctor` checks both.
+- **`images.onlyListedRegistries`**: refuses, at `add` and at `up`, an image whose registry (after the mirror) is not
+  in `registries`. Off by default.
+- **`router.image`**: a mirrored or rebuilt Cosmo router, with a digest only; `doctor` warns when it is not the
+  version plugbricks checked.
 
 ## Leaving: `export`
 

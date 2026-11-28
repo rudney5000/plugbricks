@@ -223,14 +223,15 @@ come after step 3.
 
 What plugbricks needs so that a company runs it, not only a developer on a laptop. Written on 2026-11-28 from what the
 code does today (each decision says where it was checked): every item is a **proposed** decision, D51 to D64, with its
-recommendation and the questions that are the owner's. None is accepted yet, and none starts before its decision is.
+recommendation and the questions that are the owner's. None starts before its decision is accepted; D51 was accepted
+and implemented on 2026-11-29.
 
 Today plugbricks is good for starting, developing and demonstrating a federated platform: one command gives the
 services, the router, tokens and roles, and checks between them. What a company asks in addition, and what is missing:
 
 | Need | Today | Decision |
 | --- | --- | --- |
-| Pull from its own registry, through its mirror | any registry in a manifest; credentials only on Compose; Docker Hub and a fixed router image | D51 |
+| Pull from its own registry, through its mirror | done (D51, accepted and implemented on 2026-11-29): `registries`, `images.mirror`, `router.image` | D51 |
 | Run with the rights of one namespace | `up` creates the namespace | D52 |
 | Run behind its proxy and its certificate authority | no proxy variables, no extra authority | D63 |
 | One platform for development, staging and production | one set of values | D53 |
@@ -252,7 +253,7 @@ A phase starts when the decisions of the one before are accepted; inside a phase
 
 | Phase | What it gives | Decisions | Why in this order |
 | --- | --- | --- | --- |
-| **E1. Unblock** | It installs and pulls inside a company network | D51 registries, D52 namespace, D63 proxies and authorities | Small, and without them nothing else can be tried there |
+| **E1. Unblock** | It installs and pulls inside a company network | D51 registries (done), D52 namespace, D63 proxies and authorities | Small, and without them nothing else can be tried there |
 | **E2. Run in production** | A platform a company can put in front of users | D53 environments, D54 secrets, D55 external providers, D56 TLS and entry point, D57 Kubernetes, D59 backups | D53 first: the others are values per environment |
 | **E3. Operate it** | Seeing it run, and changing it safely | D58 observability, D60 schema evolution and the CI check | Needs E2's environments to be worth it |
 | **E4. Scale and trust** | Many teams, an audited supply chain, a stable product | D61 signatures and SBOM, D62 brick catalogue, D64 product contract | 1.0 (D64) closes the phase |

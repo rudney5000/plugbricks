@@ -65,6 +65,10 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   needs its role (D19, D20, D22).
 - `status`, and `status --runtime` for what the runtime really runs, read-only (D10). One changing command at a
   time per platform (D16).
+- Private registries, in `platform.json`: `registries` with their credentials in `.secrets/registries/` (pull Secrets
+  and `imagePullSecrets` on Kubernetes, the machine's `docker login` on Compose), `images.mirror` per source registry
+  for a Harbor proxy cache or a GitLab dependency proxy, `images.onlyListedRegistries`, and `router.image` pinned by
+  digest; `doctor` checks the logins and the credentials (D51).
 
 ### Writing a service
 
