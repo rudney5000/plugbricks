@@ -36,14 +36,17 @@ npm run hooks:install   # git hooks: staged-file checks before a commit, typeche
 ## Checks
 
 ```bash
-npm run quality         # what CI runs: format check, lint, typecheck, then every test
+npm run quality         # everything CI checks, in one command: format check, lint, typecheck, then every test
 npm run test:unit       # the tests without Docker: fast, and what the pre-push hook runs
 npm run format          # Prettier writes the formatting it checks
 ```
 
 - **End-to-end tests** (`packages/plugbricks/test/e2e-*.test.ts`) run real platforms on Docker Compose and are
-  skipped, with the reason in their title, when Docker is missing. The Kubernetes ones run on a throwaway k3d
-  cluster in CI (job "kubernetes (k3d)"); the comment at the top of `e2e-k8s.test.ts` says how to run them locally.
+  skipped, with the reason in their title, when Docker is missing. They are in several files (`e2e-compose-*`,
+  `e2e-oidc`, `e2e-k8s-*`) that CI runs as jobs side by side; a test file that no job of the workflow runs fails
+  `test/ci-workflow.test.ts`. The Kubernetes ones run on a throwaway k3d cluster per file in CI (the jobs
+  "k3d (...)", summed up by "kubernetes (k3d)"); the comment at the top of `e2e-k8s-core.test.ts` says how to run
+  them locally.
 - **CLI scenarios** are folders in `packages/plugbricks/test/fixtures/cli/<name>/`: a `scenario.json` with the
   commands and what they must print, and optionally golden files in `expected/`. After a change that alters the
   golden files on purpose, `PLUGBRICKS_UPDATE_GOLDEN=1 npx vitest run test/cli.test.ts` (in `packages/plugbricks`)
