@@ -1,0 +1,564 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { get, through, until } from "./helpers/graphql.js";
+import { exampleImage } from "./helpers/images.js";
+import {
+  buildExampleApis,
+  cli,
+  containersOf,
+  folderHash,
+  pkg,
+  project,
+  ready,
+  removeProjectsAfterAll,
+  routerContainer,
+  routerPort,
+  routerReady,
+  why,
+} from "./helpers/compose-e2e.js";
+
+// Runs the Compose driver against the real Docker, first part (the examples, the router, the web brick): provisioning,
+// secret injection, WAIT_TIMEOUT, down, the router in front of orders and shipping. The Docker end-to-end tests are in
+// three files so that CI can run them side by side (.github/workflows/ci.yml); each file has its own projects and ports.
+// Skipped, with the reason in the title, where no Linux Docker engine answers (macOS and Windows CI runners).
+
+removeProjectsAfterAll();
+
+describe("Docker Compose driver against a real Docker engine", () => {
+  it.skipIf(!ready)(
+    `provisions a database for the consumer and injects DATABASE_URL with its generated password${why}`,
+    () => {
+      const name = "pbtest-provision";
+      const work = project(name, ["shop"]);
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "postgres"],
+        ["add", "shop"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+
+      const up = cli(work, ["up"]);
+      expect(up.code, up.err).toBe(0);
+      const q = spawnSync(
+        "docker",
+        [
+          "compose",
+          "--project-name",
+          name,
+          "exec",
+          "-T",
+          "shop-api",
+          "sh",
+          "-c",
+          'psql "$DATABASE_URL" -Atc "select current_user, current_database()"; printf %s "$PRICE"',
+        ],
+        { encoding: "utf8" },
+      );
+      expect(q.status, q.stderr).toBe(0);
+      expect(q.stdout).toBe("shop|shop\ncosts $5");
+
+      // A second up changes no file, and the password in the env file is the one the role got.
+      const before = readFileSync(join(work, ".secrets/secrets.env"), "utf8");
+      expect(cli(work, ["up"]).code).toBe(0);
+      expect(readFileSync(join(work, ".secrets/secrets.env"), "utf8")).toBe(before);
+
+      const down = cli(work, ["down"]);
+      expect(down.code, down.err).toBe(0);
+      const vols = spawnSync("docker", ["volume", "ls", "--quiet", "--filter", `name=${name}_`], { encoding: "utf8" });
+      expect(vols.stdout.trim().split("\n")).toEqual([`${name}_postgres-db-data`]);
+    },
+    240_000,
+  );
+
+  it.skipIf(!ready)(
+    `runs the orders API on its own database: data kept across down/up, no access to another consumer's database${why}`,
+    () => {
+      const repo = fileURLToPath(new URL("../../../", import.meta.url));
+      const build = spawnSync("docker", ["build", "--quiet", "--tag", exampleImage("orders-api"), join(repo, "apis/orders-api")], {
+        encoding: "utf8",
+      });
+      expect(build.status, build.stderr).toBe(0);
+
+      const name = "pbtest-orders";
+      const work = project(name, ["shop"]);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+        ["add", "shop"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      routerPort(work, 14101);
+      const up = cli(work, ["up"]);
+      expect(up.code, up.err).toBe(0);
+
+      // Only the router is published on the host (4b-4 tests it): query the API by its network name from a throwaway container.
+      const gql = (query: string) => {
+        const r = spawnSync(
+          "docker",
+          [
+            "run",
+            "--rm",
+            "--network",
+            `${name}_default`,
+            "node:22.23.5-alpine",
+            "wget",
+            "-qO-",
+            "--header",
+            "content-type: application/json",
+            "--post-data",
+            JSON.stringify({ query }),
+            "http://orders-api-app:4000/graphql",
+          ],
+          { encoding: "utf8" },
+        );
+        expect(r.status, r.stderr).toBe(0);
+        return JSON.parse(r.stdout);
+      };
+      const created = gql("mutation { createOrder(total: 42.5) { id total status } }");
+      expect(created.data.createOrder).toMatchObject({ total: 42.5, status: "pending" });
+      const id = created.data.createOrder.id;
+
+      expect(cli(work, ["down"]).code).toBe(0);
+      expect(cli(work, ["up"]).code).toBe(0);
+      expect(gql(`{ order(id: "${id}") { id total } }`)).toEqual({ data: { order: { id, total: 42.5 } } });
+
+      // orders-api's role cannot even connect to shop's database (the provision task revokes PUBLIC).
+      const secrets = readFileSync(join(work, ".secrets/secrets.env"), "utf8");
+      const pw = /^PB_POSTGRES__ORDERS_API__CONSUMER_PASSWORD=(\w+)$/m.exec(secrets)![1];
+      const probe = spawnSync(
+        "docker",
+        [
+          "compose",
+          "--project-name",
+          name,
+          "exec",
+          "-T",
+          "shop-api",
+          "psql",
+          `postgres://orders-api:${pw}@postgres-db:5432/shop`,
+          "-Atc",
+          "select 1",
+        ],
+        { encoding: "utf8" },
+      );
+      expect(probe.status).not.toBe(0);
+      expect(probe.stderr).toMatch(/permission denied for database "shop"/);
+    },
+    600_000,
+  );
+
+  it.skipIf(!ready)(
+    `reports WAIT_TIMEOUT when a capability never becomes ready${why}`,
+    () => {
+      const name = "pbtest-timeout";
+      const work = project(name, ["never", "patient"]);
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "never"],
+        ["add", "patient"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const up = cli(work, ["up"]);
+      expect(up.code).toBe(1);
+      expect(up.err).toContain('error WAIT_TIMEOUT: "patient" gave up waiting for capability "slow" from "never" after 3s');
+    },
+    240_000,
+  );
+});
+
+// ---------- the router in front of orders and shipping ----------
+// Real requests through the router, on the loopback address it is published on, to the real orders and
+// shipping APIs and real PostgreSQL databases: never to an API directly. The three scenarios of
+// "the router in front of orders and shipping" SHARE ONE RUNNING PROJECT and run in order (an order is
+// created in the first and read in the second): it saves two builds and two `up` of the same stack, about
+// a minute. They are independent of every other project of this file, which has its own name and port.
+
+describe("the router in front of orders and shipping", () => {
+  const name = "pbtest-router";
+  const port = 14103;
+  let work = "";
+  let orderId = "";
+  let tracking = "";
+  let firstRouter: { id: string; hash: string };
+  const ask = (label: string, query: string, variables?: Record<string, unknown>) => through(port, label, query, variables);
+  const ORDER = "query($id: ID!) { order(id: $id) { id total status shipment { carrier trackingNumber status } } }";
+
+  it.skipIf(!ready)(
+    `serves one graph from two services: the order from orders-api and its shipment from shipping-api, in a single request${why}`,
+    async () => {
+      buildExampleApis();
+      work = project(name, []);
+      for (const brick of ["orders-api", "shipping-api"]) cpSync(join(pkg, "examples", brick), join(work, brick), { recursive: true });
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+        ["add", "shipping-api"],
+      ])
+        expect(cli(work, args).code, args.join(" ")).toBe(0);
+      routerPort(work, port);
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      await routerReady(port);
+      console.log(
+        `docker ps (project ${name}):\n${containersOf(name, "--format", "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}")}`,
+      );
+      firstRouter = routerContainer(name)!;
+      expect(firstRouter.hash).toMatch(/^[a-f0-9]{64}$/);
+
+      // The playground is off, the readiness endpoint answers.
+      expect(await get(port, "/")).toBe(404);
+      expect(await get(port, "/health/ready")).toBe(200);
+      // The router is the only thing published on the host, on the loopback address only.
+      expect(containersOf(name, "--format", "{{.Ports}}")).not.toMatch(/0\.0\.0\.0:|\[::\]:/);
+      expect(containersOf(name, "--format", "{{.Ports}}").match(/127\.0\.0\.1:\d+->/g)).toEqual([`127.0.0.1:${port}->`]);
+
+      // Each API has its own database and role, and cannot even connect to the other's (checked here, on the
+      // stack the requests below use; these assertions were a separate test that started the same stack again).
+      const psql = (sql: string) =>
+        spawnSync("docker", ["compose", "--project-name", name, "exec", "-T", "postgres-db", "psql", "-U", "postgres", "-Atc", sql], {
+          encoding: "utf8",
+        });
+      const databases = psql("SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1");
+      expect(databases.stdout.trim().split("\n"), databases.stderr).toEqual(["orders-api", "postgres", "shipping-api"]);
+      const roles = psql("SELECT rolname FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY 1");
+      expect(roles.stdout.trim().split("\n"), roles.stderr).toEqual(["orders-api", "postgres", "shipping-api"]);
+      const secrets = readFileSync(join(work, ".secrets/secrets.env"), "utf8");
+      const password = (consumer: string) =>
+        new RegExp(`^PB_POSTGRES__${consumer.toUpperCase().replace(/-/g, "_")}__CONSUMER_PASSWORD=(\\w+)$`, "m").exec(secrets)![1];
+      const connect = (role: string, database: string) =>
+        spawnSync(
+          "docker",
+          [
+            "run",
+            "--rm",
+            "--network",
+            `${name}_default`,
+            "postgres:16.4-alpine",
+            "psql",
+            `postgres://${role}:${password(role)}@postgres-db:5432/${database}`,
+            "-Atc",
+            "select current_user, current_database()",
+          ],
+          { encoding: "utf8" },
+        );
+      expect(connect("shipping-api", "shipping-api").stdout.trim()).toBe("shipping-api|shipping-api");
+      const denied = connect("shipping-api", "orders-api");
+      expect(denied.status).not.toBe(0);
+      expect(denied.stderr).toMatch(/permission denied for database "orders-api"/);
+      console.log(`shipping role on the orders database: ${denied.stderr.trim().split("\n")[0]}`);
+      expect(connect("orders-api", "shipping-api").stderr).toMatch(/permission denied for database "shipping-api"/);
+
+      // 1. An order, created through the router (the orders subgraph), asked for with its shipment before it is shipped.
+      const created = await ask("createOrder", "mutation { createOrder(total: 42.5) { id total status } }");
+      expect(created.body.errors).toBeUndefined();
+      orderId = created.body.data.createOrder.id;
+      expect(created.body.data.createOrder).toEqual({ id: orderId, total: 42.5, status: "pending" });
+      const before = await ask("order before shipping", ORDER, { id: orderId });
+      expect(before.body).toEqual({ data: { order: { id: orderId, total: 42.5, status: "pending", shipment: null } } });
+
+      // 2. Shipped through the router (the shipping subgraph), then the same query: one request, two services.
+      const shipped = await ask(
+        "shipOrder",
+        'mutation($id: ID!) { shipOrder(orderId: $id, carrier: "ups") { carrier trackingNumber status } }',
+        { id: orderId },
+      );
+      expect(shipped.body.errors).toBeUndefined();
+      tracking = shipped.body.data.shipOrder.trackingNumber;
+      expect(shipped.body.data.shipOrder).toEqual({
+        carrier: "ups",
+        trackingNumber: expect.stringMatching(/^TRK-[0-9A-F]{10}$/),
+        status: "SHIPPED",
+      });
+      const after = await ask("order after shipping", ORDER, { id: orderId });
+      // total and status exist only in orders; carrier, trackingNumber and the shipment status only in shipping.
+      expect(after.body).toEqual({
+        data: {
+          order: { id: orderId, total: 42.5, status: "pending", shipment: { carrier: "ups", trackingNumber: tracking, status: "SHIPPED" } },
+        },
+      });
+
+      // 3. A field that does not exist is a GraphQL validation error, and the router stays up.
+      const unknown = await ask("unknown field", 'query { order(id: "1") { nope } }');
+      expect(unknown.status).toBe(200); // the router reports GraphQL errors in the body, as the GraphQL over HTTP convention allows
+      expect(unknown.body.data).toBeUndefined();
+      expect(unknown.body.errors[0].message).toContain('Cannot query field "nope" on type "Order"');
+      expect(await get(port, "/health/ready")).toBe(200);
+
+      // Known limits (docs/decisions.md, D8), asserted so that the day one is fixed, this test says so: shipping
+      // cannot know which orders exist (it has its own database), so it ships an order id that orders never created,
+      // and that shipment is visible through the graph only by asking shipping directly, never through an Order.
+      const ghost = await ask(
+        "shipOrder for an order that does not exist",
+        'mutation { shipOrder(orderId: "999999", carrier: "ups") { carrier status } }',
+      );
+      expect(ghost.body.data.shipOrder).toEqual({ carrier: "ups", status: "SHIPPED" });
+      expect(
+        (await ask("shipment of the unknown order, asked directly", 'query { shipment(orderId: "999999") { carrier status } }')).body.data
+          .shipment,
+      ).toEqual({
+        carrier: "ups",
+        status: "SHIPPED",
+      });
+      expect((await ask("the unknown order itself", 'query { order(id: "999999") { id shipment { carrier } } }')).body).toEqual({
+        data: { order: null },
+      });
+    },
+    900_000,
+  );
+
+  it.skipIf(!ready)(
+    `accepts browser calls only from its allowed origins: a cross-site mutation is refused and runs nothing (D17)${why}`,
+    async () => {
+      const count = async () => (await ask("how many orders", "query { orders(limit: 500) { id } }")).body.data.orders.length;
+      const before = await count();
+      const mutation = JSON.stringify({ query: "mutation { createOrder(total: 1) { id } }" });
+      const cross = async (origin: string, contentType: string) =>
+        (
+          await fetch(`http://127.0.0.1:${port}/graphql`, {
+            method: "POST",
+            headers: { origin, "content-type": contentType },
+            body: mutation,
+          })
+        ).status;
+      const preflight = async (origin: string) => {
+        const res = await fetch(`http://127.0.0.1:${port}/graphql`, {
+          method: "OPTIONS",
+          headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type" },
+        });
+        return { status: res.status, allow: res.headers.get("access-control-allow-origin") };
+      };
+      // A request a browser sends without asking first (text/plain), and one it would preflight (JSON): both refused.
+      expect(await cross("http://evil.example", "text/plain")).toBe(403);
+      expect(await cross("http://evil.example", "application/json")).toBe(403);
+      expect((await preflight("http://evil.example")).status).toBe(403);
+      // Nothing was created by the refused requests.
+      expect(await count()).toBe(before);
+      // The router's own origin is the only one allowed while the platform has no web brick: a request from it
+      // runs. (A preflight from it gets 400: the router sees a same-origin request, which needs no preflight.)
+      const own = await fetch(`http://127.0.0.1:${port}/graphql`, {
+        method: "POST",
+        headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },
+        body: JSON.stringify({ query: "{ __typename }" }),
+      });
+      expect(own.status).toBe(200);
+      console.log(`cross-site mutation from http://evil.example: 403, orders before and after: ${before}`);
+    },
+    120_000,
+  );
+
+  it.skipIf(!ready)(
+    `follows the composition: remove shipping drops the field and recreates the router, add brings it back, remove orders is refused${why}`,
+    async () => {
+      // remove shipping, then up: the router is recreated with a configuration that has no shipment.
+      expect(cli(work, ["remove", "shipping-api"]).code).toBe(0);
+      const removed = cli(work, ["up"]);
+      expect(removed.code, `${removed.out}\n${removed.err}`).toBe(0);
+      const withoutShipping = routerContainer(name)!;
+      expect(withoutShipping.id).not.toBe(firstRouter.id);
+      expect(withoutShipping.hash).not.toBe(firstRouter.hash);
+      expect(containersOf(name, "--format", "{{.Names}}")).not.toContain("shipping-api-app");
+      await routerReady(port);
+      const gone = await ask("shipment after remove shipping", ORDER, { id: orderId });
+      expect(gone.body.data).toBeUndefined();
+      expect(gone.body.errors[0].message).toContain('Cannot query field "shipment" on type "Order"');
+      // orders alone still works, with the order it kept.
+      const alone = await ask("orders alone", "query($id: ID!) { order(id: $id) { id total status } }", { id: orderId });
+      expect(alone.body).toEqual({ data: { order: { id: orderId, total: 42.5, status: "pending" } } });
+
+      // add shipping again, then up: recreated again, not left stale; the same bricks give the same hash as at the start.
+      expect(cli(work, ["add", "shipping-api"]).code).toBe(0);
+      const added = cli(work, ["up"]);
+      expect(added.code, `${added.out}\n${added.err}`).toBe(0);
+      const again = routerContainer(name)!;
+      expect(again.id).not.toBe(withoutShipping.id);
+      expect(again.hash).not.toBe(withoutShipping.hash);
+      expect(again.hash).toBe(firstRouter.hash);
+      await routerReady(port);
+      // The shipment is back, and so is its data: the shipping database kept it.
+      const back = await ask("shipment after add shipping", ORDER, { id: orderId });
+      expect(back.body).toEqual({
+        data: {
+          order: { id: orderId, total: 42.5, status: "pending", shipment: { carrier: "ups", trackingNumber: tracking, status: "SHIPPED" } },
+        },
+      });
+
+      // orders cannot be removed while shipping extends its Order entity, and nothing changes: no file, no container.
+      const snapshot = folderHash(work);
+      const refused = cli(work, ["remove", "orders-api"]);
+      expect(refused.code).toBe(1);
+      expect(refused.err).toMatch(/^error EXTENDS_IN_USE: cannot remove "orders-api": its entities are still extended by "shipping-api"/m);
+      console.log(`remove orders: ${refused.err}`);
+      expect(folderHash(work)).toEqual(snapshot);
+      expect(routerContainer(name)!.id).toBe(again.id);
+      expect(await get(port, "/health/ready")).toBe(200);
+    },
+    900_000,
+  );
+
+  it.skipIf(!ready)(
+    `after down there is no router container, nothing is published and the volumes are kept; up brings the graph and its data back${why}`,
+    async () => {
+      const down = cli(work, ["down"]);
+      expect(down.code, down.err).toBe(0);
+      expect(containersOf(name, "--format", "{{.Names}}").trim()).toBe("");
+      expect(routerContainer(name)).toBeUndefined();
+      // Nothing listens on the published port any more.
+      await expect(get(port, "/health/ready")).rejects.toThrow();
+      // down never deletes what generate wrote, so the configuration is still there; and no volume is deleted (D3).
+      expect(readFileSync(join(work, ".generated/compose/router-config.json"), "utf8")).toContain('"subgraphs"');
+      const volumes = spawnSync("docker", ["volume", "ls", "--quiet", "--filter", `name=${name}_`], { encoding: "utf8" })
+        .stdout.trim()
+        .split("\n");
+      expect(volumes).toEqual([`${name}_postgres-db-data`]);
+      console.log(
+        `after down: containers=[${containersOf(name, "--format", "{{.Names}}").trim()}] volumes=[${volumes.join(", ")}] router-config.json kept`,
+      );
+
+      // up again brings the whole graph back, with the data of both databases.
+      const again = cli(work, ["up"]);
+      expect(again.code, `${again.out}\n${again.err}`).toBe(0);
+      await routerReady(port);
+      const back = await through(port, "order after down and up", ORDER, { id: orderId });
+      expect(back.body).toEqual({
+        data: {
+          order: { id: orderId, total: 42.5, status: "pending", shipment: { carrier: "ups", trackingNumber: tracking, status: "SHIPPED" } },
+        },
+      });
+    },
+    300_000,
+  );
+});
+
+describe("a web brick in front of the router (D17)", () => {
+  const name = "pbtest-web";
+  const routerAt = 14105;
+  const pageAt = 14106;
+  const page = (path = "/orders") => fetch(`http://127.0.0.1:${pageAt}${path}`);
+
+  it.skipIf(!ready)(
+    `serves its page on its own loopback port, reads the orders through the router, and keeps them when shipping is down${why}`,
+    async () => {
+      buildExampleApis();
+      const work = project(name, []);
+      for (const brick of ["orders-api", "shipping-api", "orders-web"])
+        cpSync(join(pkg, "examples", brick), join(work, brick), { recursive: true });
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+        ["add", "shipping-api"],
+        ["add", "orders-web"],
+      ])
+        expect(cli(work, args).code, args.join(" ")).toBe(0);
+      routerPort(work, routerAt);
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      expect(platform.bricks["orders-web"].webPort, "add gives the first free port from 8080").toBe(8080);
+      platform.bricks["orders-web"].webPort = pageAt;
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      await routerReady(routerAt);
+      console.log(`docker ps (project ${name}):\n${containersOf(name, "--format", "table {{.Names}}\t{{.Status}}\t{{.Ports}}")}`);
+
+      // Two things are published, both on the loopback address only: the router and the page.
+      const ports = containersOf(name, "--format", "{{.Ports}}");
+      expect(ports).not.toMatch(/0\.0\.0\.0:|\[::\]:/);
+      expect((ports.match(/127\.0\.0\.1:\d+->/g) ?? []).sort()).toEqual([`127.0.0.1:${pageAt}->`, `127.0.0.1:${routerAt}->`].sort());
+
+      // An order created and shipped through the router shows on the page, rendered by its server through GRAPHQL_URL.
+      const created = await through(routerAt, "createOrder", "mutation { createOrder(total: 42.5) { id } }");
+      const id = created.body.data.createOrder.id as string;
+      // Checked here, so that a failed mutation is reported as such and not, later, as a page without the shipment.
+      const shipped = await through(routerAt, "shipOrder", `mutation { shipOrder(orderId: "${id}", carrier: "dhl") { status } }`);
+      expect(shipped.body, "shipOrder through the router").toEqual({ data: { shipOrder: { status: "SHIPPED" } } });
+      await until("the page", async () => (await page("/health")).status === 200);
+      // The page's server calls the router, which calls shipping, at every request: one failed call right after `up`
+      // shows that one page with the shipment "Unavailable" (the k3d test met it, run #86). Read it until it shows the
+      // shipped order, and print the order's last row if it never does.
+      const rowOf = (text: string) => text.match(new RegExp(`<tr><td>#${id}</td>.*?</tr>`))?.[0] ?? "(order not listed)";
+      let html = "";
+      try {
+        await until("the page to show the shipped order", async () => {
+          html = await (await page()).text();
+          return html.includes(`#${id}`) && html.includes("dhl · SHIPPED");
+        });
+      } catch (e) {
+        console.log(`last row of order #${id} on the page: ${rowOf(html)}`);
+        throw e;
+      }
+      // The browser is told where the router is (PUBLIC_GRAPHQL_URL).
+      expect(html).toContain(`data-graphql="http://127.0.0.1:${routerAt}/graphql"`);
+
+      // What the browser does from the page: the router accepts the page's origins, and only them.
+      const pageOrigins = [`http://127.0.0.1:${pageAt}`, `http://localhost:${pageAt}`];
+      for (const origin of pageOrigins) {
+        const pre = await fetch(`http://127.0.0.1:${routerAt}/graphql`, {
+          method: "OPTIONS",
+          headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type" },
+        });
+        expect([pre.status, pre.headers.get("access-control-allow-origin")], origin).toEqual([204, origin]);
+      }
+      const fromPage = await fetch(`http://127.0.0.1:${routerAt}/graphql`, {
+        method: "POST",
+        headers: { origin: pageOrigins[0], "content-type": "application/json" },
+        body: JSON.stringify({ query: "{ orders(limit: 5) { id } }" }),
+      });
+      expect(fromPage.status).toBe(200);
+      const elsewhere = await fetch(`http://127.0.0.1:${routerAt}/graphql`, {
+        method: "POST",
+        headers: { origin: "http://evil.example", "content-type": "text/plain" },
+        body: JSON.stringify({ query: "mutation { createOrder(total: 1) { id } }" }),
+      });
+      expect(elsewhere.status).toBe(403);
+
+      // Shipping stops: the page still lists the orders and says the shipment is unavailable, as in the mockup.
+      const shipping = containersOf(name, "--filter", "name=shipping-api-app", "--format", "{{.Names}}").trim();
+      expect(spawnSync("docker", ["stop", shipping], { encoding: "utf8" }).status).toBe(0);
+      let degraded = "";
+      await until("the degraded page", async () => {
+        degraded = await (await page()).text();
+        return degraded.includes("Unavailable");
+      });
+      expect(degraded).toContain(`#${id}`);
+      expect(degraded).toContain("Shipping information is temporarily unavailable");
+      console.log(`page with shipping stopped: order #${id} listed, shipment "Unavailable"`);
+
+      const down = cli(work, ["down"]);
+      expect(down.code, `${down.out}\n${down.err}`).toBe(0);
+      expect(containersOf(name, "--format", "{{.Ports}}")).not.toContain("127.0.0.1");
+    },
+    900_000,
+  );
+});
+
+describe("a platform with no subgraph", () => {
+  it.skipIf(!ready)(
+    `gets no router container and publishes nothing${why}`,
+    () => {
+      const name = "pbtest-nosubgraph";
+      const work = project(name, []);
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "postgres"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const table = containersOf(name, "--format", "table {{.Names}}\t{{.Image}}\t{{.Ports}}");
+      console.log(`docker ps (project ${name}):\n${table}`);
+      expect(containersOf(name, "--format", "{{.Names}}")).not.toContain("router");
+      expect(routerContainer(name)).toBeUndefined();
+      // The database port exists inside the container only: no host mapping at all.
+      expect(table).not.toContain("->");
+      expect(existsSync(join(work, ".generated/compose/router-config.json"))).toBe(false);
+    },
+    300_000,
+  );
+});
