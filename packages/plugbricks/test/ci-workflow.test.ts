@@ -21,8 +21,9 @@ const listOf = (key: string): string[] => {
 
 describe("the CI workflow", () => {
   it("keeps the job names that main requires: quality, ubuntu-latest, macos-latest, windows-latest, kubernetes (k3d)", () => {
-    for (const name of ["quality", "ubuntu-latest", "kubernetes (k3d)"])
-      expect(workflow, name).toMatch(new RegExp(`^ {4}name: ${name.replace(/[()]/g, "\\$&")}$`, "m"));
+    // A job of the workflow, written `    name: <name>`: compared line by line, as text.
+    const lines = workflow.split("\n");
+    for (const name of ["quality", "ubuntu-latest", "kubernetes (k3d)"]) expect(lines, name).toContain(`    name: ${name}`);
     // macOS and Windows are one job over the two systems: the matrix names it.
     expect(workflow).toMatch(/^ {4}name: \$\{\{ matrix\.os \}\}$/m);
     expect(listOf("os").sort()).toEqual(["macos-latest", "windows-latest"]);
