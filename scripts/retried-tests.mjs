@@ -35,6 +35,13 @@ const escape = (s) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g
 export const warning = (r) =>
   `::warning title=${escape("Passed on a retry")}::${escape(`${r.file}: "${r.test}" failed once, then passed (${r.first})`)}`;
 
+/** A value in a cell of a Markdown table: the backslash first, then the bar that would end the cell, one line. */
+const cell = (s) =>
+  s
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/\s*\n\s*/g, " ");
+
 export function summary(list) {
   if (!list.length) return "";
   return [
@@ -44,7 +51,7 @@ export function summary(list) {
     "",
     "| Test | Attempts | First failure |",
     "| --- | --- | --- |",
-    ...list.map((r) => `| ${r.file}: ${r.test.replace(/\|/g, "\\|")} | ${r.attempts} | ${r.first.replace(/\|/g, "\\|")} |`),
+    ...list.map((r) => `| ${cell(`${r.file}: ${r.test}`)} | ${r.attempts} | ${cell(r.first)} |`),
     "",
   ].join("\n");
 }

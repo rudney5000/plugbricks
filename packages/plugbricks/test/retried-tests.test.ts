@@ -50,6 +50,8 @@ describe("retried", () => {
     expect(warning(r)).toContain("50%25 of%0Ait");
     expect(summary([])).toBe("");
     expect(summary([r])).toContain("| test/e2e-k8s-core.test.ts: a \\| b | 2 |");
+    // A backslash is escaped too, so that it cannot undo the escape of the bar after it.
+    expect(summary([{ ...r, test: "a\\|b", first: "x\ny" }])).toContain("| test/e2e-k8s-core.test.ts: a\\\\\\|b | 2 | x y |");
   });
 });
 
