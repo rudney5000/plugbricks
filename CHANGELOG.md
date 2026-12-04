@@ -79,6 +79,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   namespace, the company network, and the `enabled` and `webPort` of an installed brick), read with `--env <name>` or
   `PLUGBRICKS_ENV`. One platform and one lock; the commands that change `platform.json` refuse `--env`, and what was read
   with an overlay is never written back (D53).
+- A Secret that the company creates: `kubernetes.secret` in `platform.json` names a Secret of the namespace that the pods read;
+  plugbricks then generates no value and writes no Secret, `up` refuses to start while that Secret or one of its keys is
+  missing, and `plugbricks secrets list` names the keys (D54).
 
 ### Writing a service
 

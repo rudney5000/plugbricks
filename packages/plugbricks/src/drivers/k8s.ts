@@ -85,7 +85,7 @@ const meta = (plan: Plan, name: string, brick?: string) => ({ name, namespace: p
 export const namespaceGiven = (plan: Plan) => plan.namePrefix !== "";
 
 /** The Secret of the platform's secrets, with the prefix of a given namespace (D52). */
-export const secretName = (plan: Plan) => plan.namePrefix + K8S_SECRET_NAME;
+export const secretName = (plan: Plan) => plan.existingSecret ?? plan.namePrefix + K8S_SECRET_NAME;
 /** The router's ConfigMap, with the prefix of a given namespace (D52). */
 export const routerConfigMap = (plan: Plan) => `${plan.router?.name ?? plan.namePrefix + ROUTER_NAME}-config`;
 
@@ -446,13 +446,18 @@ export function renderK8sSecret(
   registries: Map<string, string> = new Map(),
 ): string {
   const docs: Yaml[] = [
-    {
-      apiVersion: "v1",
-      kind: "Secret",
-      metadata: meta(plan, secretName(plan)),
-      type: "Opaque",
-      stringData: Object.fromEntries(plan.secrets.map((s) => [s.env, values.get(s.env)!])),
-    },
+    // The company's own Secret (D54) is not ours to write: only the pull Secrets of the registries remain.
+    ...(plan.existingSecret !== undefined
+      ? []
+      : [
+          {
+            apiVersion: "v1",
+            kind: "Secret",
+            metadata: meta(plan, secretName(plan)),
+            type: "Opaque",
+            stringData: Object.fromEntries(plan.secrets.map((s) => [s.env, values.get(s.env)!])),
+          },
+        ]),
     ...[...new Set((plan.registries ?? []).map((r) => r.secret))].map((secret) => ({
       apiVersion: "v1",
       kind: "Secret",
@@ -461,5 +466,6 @@ export function renderK8sSecret(
       stringData: { ".dockerconfigjson": registries.get(secret)! },
     })),
   ];
+  if (docs.length === 0) return header;
   return header + (docs.length === 1 ? toYaml(docs[0]) : toYamlDocuments(docs));
 }

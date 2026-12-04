@@ -244,6 +244,11 @@ export interface Plan {
    * namespace is given, since it may be shared (D52); empty otherwise, and always on Docker Compose.
    */
   namePrefix: string;
+  /**
+   * Kubernetes: a Secret that the company creates and that holds every secret of the plan (D54, platform.json
+   * kubernetes.secret). plugbricks generates no value, renders no Secret for them and the pods read this one. Absent: its own.
+   */
+  existingSecret?: string;
   services: PlanService[];
   authorization: PlanAuthorization[];
   router?: PlanRouter;
@@ -818,7 +823,7 @@ function allowedOrigins(routerPort: number, services: PlanService[]): string[] {
 }
 
 /** The plan of an initialised project, from its lock and installed copies. */
-export function planProject(project: Project, placement: { namespace?: string; prefix?: string } = {}): Plan {
+export function planProject(project: Project, placement: { namespace?: string; prefix?: string; secret?: string } = {}): Plan {
   const installed = loadInstalledBricks(project);
   // A disabled brick is installed but not rendered; its volumes keep their names for when it returns.
   const manifests = new Map([...installed].filter(([brick]) => isBrickEnabled(project.platform, brick)));
@@ -844,5 +849,6 @@ export function planProject(project: Project, placement: { namespace?: string; p
     placement,
   );
   // The mirror, the router's image and the registries' credentials (D51), then the proxy and the authorities (D63).
-  return applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root);
+  const settled = applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root);
+  return placement.secret !== undefined ? { ...settled, existingSecret: placement.secret } : settled;
 }

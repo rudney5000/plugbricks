@@ -104,6 +104,29 @@ address, which is not set (it would send the health checks of the bricks, which 
 the proxy): a brick that needs it sets `http_proxy` in its own `environment`. Python 3.13 and later refuse an authority that
 lacks the `keyUsage` extension.
 
+## Secrets that your company creates
+
+By default plugbricks generates the passwords into `.secrets/` and, on Kubernetes, applies a Secret of its own. In production
+the Secret is usually created by the company's tools, from a vault ([D54](../decisions.md)):
+
+```json
+{ "kubernetes": { "namespace": "shop", "secret": "shop-secrets" } }
+```
+
+```bash
+npx plugbricks secrets list --runtime k8s      # the keys that Secret must hold, and what each is
+npx plugbricks up --runtime k8s --context my-cluster
+```
+
+- With `kubernetes.secret`, plugbricks **generates no value and writes no Secret**: the pods read the Secret you name, as it is.
+  Create it with External Secrets, a CSI driver, Sealed Secrets or `kubectl create secret generic`, with one key per line of
+  `secrets list` (the key is the name of the variable).
+- `up` looks at the names of the keys first (never a value) and **refuses to start** while the Secret does not exist or lacks a
+  key, instead of leaving the pods in `CreateContainerConfigError`.
+- An export holds none of the platform's secrets: its README says which Secret to create.
+- An environment may name its own Secret (`environments/production.json`, [D53](../decisions.md)); Docker Compose keeps the
+  file in `.secrets/`. Left for later: an `ExternalSecret` rendered by plugbricks, the rotation of a secret, and SOPS.
+
 ## One platform, several environments
 
 The same platform runs on a laptop, in a test cluster and in production, with other ports, registries, namespaces or proxies

@@ -101,11 +101,13 @@ const NAMESPACE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
  * named after the platform, which up creates. A namespace that is given exists already and may be shared: every
  * runtime name then starts with "<platform>-", and plugbricks never creates, labels or deletes the namespace.
  */
-export function k8sPlacement(project: Project, target?: K8sTarget): { namespace: string; prefix: string } {
+export function k8sPlacement(project: Project, target?: K8sTarget): { namespace: string; prefix: string; secret?: string } {
+  // A Secret the company creates (D54): named in platform.json, used as it is, never prefixed.
+  const secret = project.platform.kubernetes?.secret;
   const given = target?.namespace ?? project.platform.kubernetes?.namespace;
-  if (given === undefined) return { namespace: project.platform.name, prefix: "" };
+  if (given === undefined) return { namespace: project.platform.name, prefix: "", ...(secret !== undefined ? { secret } : {}) };
   if (!NAMESPACE.test(given)) throw new PlugbricksError([issue("K8S_NAMESPACE_INVALID", "", { namespace: given })]);
-  return { namespace: given, prefix: `${project.platform.name}-` };
+  return { namespace: given, prefix: `${project.platform.name}-`, ...(secret !== undefined ? { secret } : {}) };
 }
 
 /**
@@ -145,18 +147,30 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
   const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, deps.k8s) : {});
   const files = runtime === "compose" ? renderCompose(plan) : renderK8s(plan);
 
-  const secrets = ensureSecrets(
-    project.root,
-    plan.secrets.map((s) => s.env),
-    { ...deps.restrict, random: deps.random },
-  );
-  if (!secrets.ok) throw new PlugbricksError([secrets.issue]);
-  const out = [COMPOSE_ENV_FILE];
+  // A Secret that the company creates (D54): no value is generated, and none is written for Kubernetes.
+  const external = runtime === "k8s" && plan.existingSecret !== undefined;
+  const secrets = external
+    ? undefined
+    : ensureSecrets(
+        project.root,
+        plan.secrets.map((s) => s.env),
+        { ...deps.restrict, random: deps.random },
+      );
+  if (secrets && !secrets.ok) throw new PlugbricksError([secrets.issue]);
+  const out: string[] = secrets ? [COMPOSE_ENV_FILE] : [];
   if (runtime === "k8s") {
     // The credentials of the registries are read only here, where Kubernetes needs them (D51).
     const registries = registryConfigs(project.root, plan);
-    writePrivateFile(join(project.root, K8S_SECRET_FILE), renderK8sSecret(plan, secrets.result.values, undefined, registries));
-    out.push(K8S_SECRET_FILE);
+    if (!external || plan.registries?.length) {
+      writePrivateFile(
+        join(project.root, K8S_SECRET_FILE),
+        renderK8sSecret(plan, secrets?.ok ? secrets.result.values : new Map(), undefined, registries),
+      );
+      out.push(K8S_SECRET_FILE);
+    } else {
+      // A file left by a platform that generated its own: it must not be applied, nor linger with values in it.
+      rmSync(join(project.root, K8S_SECRET_FILE), { force: true });
+    }
   }
 
   writeFileAtomic(join(project.root, GENERATED_DIR, ".gitignore"), "# Written by plugbricks: rebuilt on demand, never committed.\n*\n");
@@ -166,7 +180,7 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
   for (const stale of listFiles(join(project.root, dir))) {
     if (!files[`${dir}/${stale}`]) rmSync(join(project.root, dir, stale), { force: true });
   }
-  return { runtime, plan, files: [...Object.keys(files), ...out].sort(), secretsCreated: secrets.result.created };
+  return { runtime, plan, files: [...Object.keys(files), ...out].sort(), secretsCreated: secrets?.ok ? secrets.result.created : [] };
 }
 
 // ---------- running tools ----------
@@ -440,6 +454,35 @@ export const ROLLOUT_SLICE_SECONDS = 15;
  * Kubernetes restarts a failed init container, so the rollout itself would only fail at that deadline. Any other
  * failure of `rollout status` is reported as it is, at once.
  */
+/**
+ * The Secret the company creates (D54) must exist in the namespace with every key the pods read, before anything is applied.
+ * Only the names of its keys are read, never a value.
+ */
+function checkExistingSecret(deps: RuntimeDeps, root: string, target: string[], plan: Plan): void {
+  const name = plan.existingSecret;
+  if (name === undefined || plan.secrets.length === 0) return;
+  const args = [...kubectlBase(plan), "get", "secret", name, "--output", 'go-template={{range $k, $v := .data}}{{$k}}{{"\\n"}}{{end}}'];
+  const r = kubectl(deps, root, target, args);
+  if (r.status !== 0) {
+    if (/NotFound|not found/i.test(r.stderr)) {
+      throw new PlugbricksError([issue("K8S_SECRET_NOT_FOUND", "", { secret: name, namespace: plan.namespace })]);
+    }
+    throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
+  }
+  const present = new Set(r.stdout.split("\n").filter(Boolean));
+  const missing = plan.secrets.map((s) => s.env).filter((env) => !present.has(env));
+  if (missing.length) {
+    throw new PlugbricksError([
+      issue("K8S_SECRET_KEYS_MISSING", "", {
+        secret: name,
+        namespace: plan.namespace,
+        count: String(missing.length),
+        names: missing.sort().join(", "),
+      }),
+    ]);
+  }
+}
+
 function waitForRollout(deps: RuntimeDeps, root: string, target: string[], plan: Plan, name: string): void {
   const total = rolloutTimeout(plan, name);
   // A service's waits, or the router's wait for its oidc provider: both are init containers that exit 124.
@@ -562,6 +605,10 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
     for (const f of [K8S_NAMESPACE_FILE, K8S_SECRET_FILE, K8S_RESOURCES_FILE]) {
       // A namespace that is given is not created (D52): generate wrote no namespace.yaml.
       if (f === K8S_NAMESPACE_FILE && namespaceGiven(plan)) continue;
+      // The company's own Secret (D54): nothing of ours to apply unless there are pull Secrets.
+      if (f === K8S_SECRET_FILE && plan.existingSecret !== undefined && !plan.registries?.length) continue;
+      // Before any pod is created: a Secret that is not there, or lacks a key, would leave them in CreateContainerConfigError.
+      if (f === K8S_RESOURCES_FILE) checkExistingSecret(deps, dir, target, plan);
       // kubectl refuses a file with no object in it.
       if (f === K8S_RESOURCES_FILE && plan.services.length === 0 && !plan.router) continue;
       const args = ["apply", "--filename", f];

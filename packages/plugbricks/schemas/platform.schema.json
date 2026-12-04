@@ -83,6 +83,11 @@
           "type": "string",
           "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
           "description": "An existing namespace to use as it is (D52): plugbricks never creates, labels or deletes it, and needs only the rights of that namespace. It may be shared: every runtime name then starts with \"<name>-\" (the platform's name), and down removes only this platform's objects. Without it, up creates a namespace named after the platform. --namespace overrides it for one run."
+        },
+        "secret": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$",
+          "description": "The name of a Secret that exists in the namespace and holds every secret of the platform, one key per variable (D54; plugbricks secrets list names them): the company creates it with its own tools (External Secrets, a CSI driver, Sealed Secrets, by hand). plugbricks then generates no value and writes and applies no Secret, and up refuses to start while the Secret or one of its keys is missing. Without it, plugbricks generates the values into .secrets/ and applies a Secret of its own."
         }
       }
     },
