@@ -32,7 +32,7 @@ rows of the small project are renamed onto the services of `demo`.
 
 No cluster was available when they were written. They follow the Kubernetes API (`apps/v1`
 Deployment, `v1` Pod and Service, the status fields `kubectl get deployments,pods,services
---output json` returns). The k3d test (`test/e2e-k8s.test.ts`, run in CI) checks
+--output json` returns). The k3d test (`test/e2e-k8s-*.test.ts`, run in CI) checks
 `status --runtime k8s` on a real cluster.
 
 Every pod spec has an environment variable whose value is `NEVER-PRINTED-env-value-7f3a`, and a

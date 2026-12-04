@@ -13,13 +13,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The checks the branch protection of main requires keep their names: `ubuntu-latest`, `macos-latest`, `windows-latest`,
+  # `quality` and `kubernetes (k3d)` (and CodeQL's, in its own workflow). The Linux tests and the Kubernetes tests are
+  # split into jobs that run side by side, so a job named like the old one sums them up: it passes when all of its parts
+  # do, and fails when one does not. test/ci-workflow.test.ts keeps those names, and every end-to-end test file in a job.
+
+  # macOS and Windows: every test, the end-to-end ones included (they skip themselves where no Linux Docker answers).
   test:
     name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       # Actions pinned by commit SHA; the comment gives the release it was resolved from.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,66 +62,14 @@ jobs:
 
       - run: npm test
 
-      # Example APIs: standalone packages with their own lockfile (not npm workspaces), so that a
-      # brick folder never contains node_modules. Their database tests need a Linux Docker engine
-      # and are skipped elsewhere, with the reason in the test title.
-      - name: Example API orders-api
-        working-directory: apis/orders-api
-        run: |
-          npm ci
-          npm run typecheck
-          npm test
+      - uses: ./.github/actions/example-apis
 
-      - name: Example API shipping-api
-        working-directory: apis/shipping-api
-        run: |
-          npm ci
-          npm run typecheck
-          npm test
-
-      - name: Example gRPC service catalog-grpc
-        working-directory: apis/catalog-grpc
-        run: |
-          npm ci
-          npm run typecheck
-          npm test
-
-      # The REST example (D36): the API has no dependency, so nothing to install; the adapter is tested against it.
-      - name: Example REST API stock-rest
-        working-directory: apis/stock-rest
-        run: npm test
-
-      - name: Example adapter stock-api
-        working-directory: apis/stock-api
-        run: |
-          npm ci
-          npm run typecheck
-          npm test
-
-      - name: Example API queue-consumer
-        working-directory: apis/queue-consumer
-        run: |
-          npm ci
-          npm run typecheck
-          npm test
-
-      - name: Example web brick orders-web
-        working-directory: apis/orders-web
-        run: |
-          npm ci
-          npm run typecheck
-          npm test
-
-  # The Kubernetes driver on a real cluster: a throwaway k3d cluster named pbtest-ci-*, driven only
-  # through an explicit kubeconfig file and context (the test refuses any context that does not
-  # start with "k3d-pbtest-"). Tools and the k3s image come from tools.json: every download is
-  # checked against its sha256 before it is installed, and the k3s image is pinned by digest.
-  k8s:
-    name: kubernetes (k3d)
+  # Linux, the tests that need no Docker: the unit tests of every package, and the example APIs (whose own database tests
+  # use Docker).
+  linux-unit:
+    name: unit tests (ubuntu)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      CLUSTER: pbtest-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,6 +77,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
+          # Exact Node 22 version, shared with local development; matches the dev container image.
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: |
@@ -132,6 +88,86 @@ jobs:
             apis/stock-api/package-lock.json
             apis/queue-consumer/package-lock.json
             apis/orders-web/package-lock.json
+
+      - run: node --version
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm run test:unit
+
+      - uses: ./.github/actions/example-apis
+
+  # Linux, the end-to-end tests on a real Docker engine, one file per job: the files are about the same length, so the
+  # slowest of them is the time of the whole.
+  linux-docker:
+    name: docker (${{ matrix.file }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [e2e-compose-core, e2e-compose-capabilities, e2e-compose-created, e2e-oidc]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+
+      # e2e-oidc starts the admin, which serves its built interface.
+      - run: npm run build -w plugbricks-admin
+
+      - name: End-to-end test
+        run: npm test -w plugbricks -- ${{ matrix.file }}
+
+  # What the old `ubuntu-latest` job was, as the branch protection knows it: all of the Linux tests passed.
+  ubuntu-latest:
+    name: ubuntu-latest
+    needs: [linux-unit, linux-docker]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Linux job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          node -e 'const bad = Object.entries(JSON.parse(process.env.NEEDS)).filter(([, n]) => n.result !== "success"); if (bad.length) { console.error("Not successful: " + bad.map(([name, n]) => name + " (" + n.result + ")").join(", ")); process.exit(1); }'
+
+  # The Kubernetes driver on a real cluster: a throwaway k3d cluster named pbtest-ci-*, driven only
+  # through an explicit kubeconfig file and context (the test refuses any context that does not
+  # start with "k3d-pbtest-"). Tools and the k3s image come from tools.json: every download is
+  # checked against its sha256 before it is installed, and the k3s image is pinned by digest.
+  # Three test files, each on a cluster of its own, side by side.
+  k8s:
+    name: k3d (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, identity, created]
+    env:
+      CLUSTER: pbtest-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
 
       - run: npm ci
 
@@ -156,7 +192,7 @@ jobs:
           echo "PLUGBRICKS_K8S_KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
 
       - name: Kubernetes end-to-end test
-        run: npm test -w plugbricks -- e2e-k8s
+        run: npm test -w plugbricks -- e2e-k8s-${{ matrix.shard }}
 
       - name: Cluster state after a failure
         if: failure()
@@ -168,10 +204,26 @@ jobs:
         if: always()
         run: k3d cluster delete "$CLUSTER"
 
-  # Code quality, on Linux only (the 3-OS matrix above runs the tests everywhere).
+  # What the old `kubernetes (k3d)` job was, as the branch protection knows it: all of the Kubernetes tests passed.
+  kubernetes:
+    name: kubernetes (k3d)
+    needs: [k8s]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Kubernetes job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          node -e 'const bad = Object.entries(JSON.parse(process.env.NEEDS)).filter(([, n]) => n.result !== "success"); if (bad.length) { console.error("Not successful: " + bad.map(([name, n]) => name + " (" + n.result + ")").join(", ")); process.exit(1); }'
+
+  # Code quality, on Linux only: formatting, lint, types, the unit tests, the audit and the coverage report.
   quality:
     name: quality
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -198,8 +250,12 @@ jobs:
       - name: Install wgc for the router cross-check
         run: npm run crosscheck:install
 
-      # Prettier, ESLint, typecheck and the tests: the same command as on a developer machine.
-      - run: npm run quality
+      # Prettier, ESLint, typecheck and the unit tests. The end-to-end tests (Docker, Kubernetes) are run by their own jobs
+      # above; `npm run quality` on a developer machine runs them too.
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:unit
 
       # The admin UI is not a test dependency, but its Vite/Tailwind build must stay green.
       - run: npm run build -w plugbricks-admin
