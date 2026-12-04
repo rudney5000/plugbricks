@@ -39,6 +39,16 @@ describe("the CI workflow", () => {
     expect(workflow).toContain("CLUSTER: pbtest-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}");
   });
 
+  it("retries a Kubernetes test once, names the tests that needed it, and retries nothing else", () => {
+    const k8s = /^ {2}k8s:\n(?: {4}.*\n| *\n)+/m.exec(workflow)?.[0] ?? "";
+    expect(k8s).toContain("--retry=1");
+    expect(k8s).toContain("node scripts/retried-tests.mjs");
+    // The step that names them runs whatever the tests did.
+    expect(/- name: Say which tests needed a retry\n {8}if: always\(\)/.test(k8s)).toBe(true);
+    // Nowhere else: a Docker or a unit test that needs a second try is a bug to see, not to absorb.
+    expect(workflow.split("--retry").length - 1, "--retry appears in the Kubernetes job only").toBe(1);
+  });
+
   it("makes the jobs that carry the old names wait for all of their parts, whatever happens to them", () => {
     for (const [job, needs] of [
       ["ubuntu-latest", "[linux-unit, linux-docker]"],
