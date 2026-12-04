@@ -10,6 +10,7 @@ import {
   BRICKS_DIR,
   brickIntegrity,
   isBrickEnabled,
+  isBrickExternal,
   listBrickFiles,
   PlugbricksError,
   type Lock,
@@ -155,6 +156,12 @@ export interface PlanSecret {
   env: string;
   /** What it is, for messages: "postgres/superuser_password" or "postgres/orders/consumer_password". */
   key: string;
+  /**
+   * Given by the company, never generated (D55): the value of a variable that a provider served elsewhere injects, such as a
+   * DATABASE_URL. It comes from .secrets/secrets.env or from the company's Secret (D54), and `generate` refuses to go on
+   * without it.
+   */
+  given?: true;
 }
 
 /** The Cosmo router, present only when at least one installed brick serves a subgraph. */
@@ -423,13 +430,17 @@ export function buildPlan(
   webPorts: Record<string, number> = {},
   /** Kubernetes in a namespace that is given (D52): where, and the prefix of every runtime name. */
   placement: { namespace?: string; prefix?: string } = {},
+  /** Bricks whose capabilities are served by a system of the company's, not run here (D55): no service, task or wait. */
+  externals: ReadonlySet<string> = new Set(),
 ): Plan {
   const P = placement.prefix ?? "";
   const names = new Names();
   const secrets = new Map<string, string>();
-  const useSecret = (env: string, key: string) => {
+  const givenSecrets = new Set<string>();
+  const useSecret = (env: string, key: string, given = false) => {
     names.add("secret", env, key, `secret ${key}`, false);
     secrets.set(env, key);
+    if (given) givenSecrets.add(env);
     return env;
   };
   /** Secret names a brick's own services use: those stay the brick's, even inside provision and inject. */
@@ -472,7 +483,28 @@ export function buildPlan(
   }
   if (providerOff.length) throw new PlugbricksError(providerOff);
 
+  // A brick served elsewhere (D55) must be one whose whole contract is variables to inject: a database, a cache, a bucket.
+  const notExternal: Issue[] = [];
+  for (const brick of [...externals].sort()) {
+    const m = manifests.get(brick);
+    if (!m) continue;
+    const reason =
+      Object.keys(m.provides ?? {}).length === 0
+        ? "it provides no capability, so there is nothing for a company's system to serve"
+        : m.subgraph
+          ? "it serves a subgraph (a subgraph that runs elsewhere is declared in its manifest, D33)"
+          : m.web
+            ? "it serves web pages"
+            : Object.hasOwn(m.provides ?? {}, "oidc")
+              ? 'it provides "oidc", whose roles and tokens plugbricks sets up in the provider itself (not supported yet)'
+              : undefined;
+    if (reason) notExternal.push(issue("EXTERNAL_NOT_SUPPORTED", "", { brick, reason }));
+  }
+  if (notExternal.length) throw new PlugbricksError(notExternal);
+
   for (const [brick, m] of [...manifests].sort(([a], [b]) => a.localeCompare(b))) {
+    // Served elsewhere (D55): no service, no volume, no task of its own; its consumers read what the company gives.
+    if (externals.has(brick)) continue;
     const own = (name: string) => useSecret(brickSecretEnv(brick, name), `${brick}/${name}`);
     const providers = wiredProviders(brick, m);
     const requires = [...providers.keys()];
@@ -502,6 +534,14 @@ export function buildPlan(
       const provider = providers.get(cap)!;
       const pm = manifests.get(provider)!;
       const p = pm.provides![cap];
+      if (externals.has(provider)) {
+        // Served elsewhere (D55): every variable the provider would inject is given whole, as a secret of the company's,
+        // under the name of the variable. No address to build, no role or database to create, nothing to wait for.
+        for (const k of Object.keys(p.inject)) {
+          injected[k] = [{ secret: useSecret(consumerSecretEnv(provider, brick, k), `${provider}/${brick}/${k}`, true) }];
+        }
+        continue;
+      }
       const providerSvc = pm.services.find((s) => s.name === p.service)!;
       const vars = {
         "provider.host": P + serviceName(provider, p.service),
@@ -609,7 +649,8 @@ export function buildPlan(
         env: sortedRecord(env),
         volumes: vols,
         ...(s.healthcheck ? { healthcheck: { ...MANIFEST_DEFAULTS.healthcheck, ...s.healthcheck } } : {}),
-        requires,
+        // What a provider served elsewhere gives has no task and no wait to depend on.
+        requires: requires.filter((cap) => !externals.has(providers.get(cap)!)),
         ...(m.web?.service === s.name && webPorts[brick] !== undefined
           ? { web: { port: webPorts[brick], path: m.web.path ?? MANIFEST_DEFAULTS.webPath } }
           : {}),
@@ -636,7 +677,9 @@ export function buildPlan(
     requirements: requirements.sort((a, b) => a.consumer.localeCompare(b.consumer) || a.capability.localeCompare(b.capability)),
     scripts: [...scripts.values()].sort((a, b) => a.name.localeCompare(b.name)),
     volumes: volumes.sort((a, b) => a.name.localeCompare(b.name)),
-    secrets: [...secrets].map(([env, key]) => ({ env, key })).sort((a, b) => a.env.localeCompare(b.env)),
+    secrets: [...secrets]
+      .map(([env, key]) => ({ env, key, ...(givenSecrets.has(env) ? { given: true as const } : {}) }))
+      .sort((a, b) => a.env.localeCompare(b.env)),
   };
 }
 
@@ -827,8 +870,12 @@ export function planProject(project: Project, placement: { namespace?: string; p
   const installed = loadInstalledBricks(project);
   // A disabled brick is installed but not rendered; its volumes keep their names for when it returns.
   const manifests = new Map([...installed].filter(([brick]) => isBrickEnabled(project.platform, brick)));
+  // A brick served elsewhere (D55) runs nothing here either: its volumes keep their names, as a disabled brick's do.
+  const externals = new Set(
+    Object.keys(project.platform.bricks).filter((b) => isBrickEnabled(project.platform, b) && isBrickExternal(project.platform, b)),
+  );
   const reservedVolumes = Object.entries(project.lock.bricks)
-    .filter(([brick]) => !isBrickEnabled(project.platform, brick))
+    .filter(([brick]) => !isBrickEnabled(project.platform, brick) || externals.has(brick))
     .flatMap(([brick, locked]) => locked.volumes.map((v) => ({ brick, service: v.service, name: v.name })));
   const plan = buildPlan(
     project.platform.name,
@@ -847,6 +894,7 @@ export function planProject(project: Project, placement: { namespace?: string; p
       Object.entries(project.platform.bricks).flatMap(([brick, b]) => (b.webPort !== undefined ? [[brick, b.webPort]] : [])),
     ),
     placement,
+    externals,
   );
   // The mirror, the router's image and the registries' credentials (D51), then the proxy and the authorities (D63).
   const settled = applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root);

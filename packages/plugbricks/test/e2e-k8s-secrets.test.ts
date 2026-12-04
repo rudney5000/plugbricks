@@ -1,10 +1,13 @@
-// A Secret that the company creates (D54, platform.json kubernetes.secret) on a real, throwaway k3d cluster: `up` refuses to
-// start while the Secret is missing or lacks a key, the pods read the company's values once it is complete, plugbricks creates
-// no Secret of its own, and `down` leaves the company's Secret where it is.
-import { readFileSync, writeFileSync } from "node:fs";
+// What the company brings, on a real, throwaway k3d cluster. A Secret that the company creates (D54, platform.json
+// kubernetes.secret): `up` refuses to start while the Secret is missing or lacks a key, the pods read the company's values once
+// it is complete, plugbricks creates no Secret of its own, and `down` leaves the company's Secret where it is. And a database
+// that the company runs (D55, bricks.<name>.external): the brick runs nothing, nothing is created on that server, and the API
+// that requires the capability reads and writes in it.
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { cleanUpAfterAll, cli, kc, names, project, ready, why } from "./helpers/k8s-e2e.js";
+import { through, until } from "./helpers/graphql.js";
+import { cleanUpAfterAll, cli, kc, loadImage, names, namespaces, pkg, project, ready, viaRouter, why } from "./helpers/k8s-e2e.js";
 
 cleanUpAfterAll();
 
@@ -66,5 +69,85 @@ describe("a Secret of the company's on Kubernetes (D54)", () => {
       console.log("k8s secrets: refused without the Secret and with a key missing; read the company's values; created none; kept it");
     },
     600_000,
+  );
+
+  it.skipIf(!ready)(
+    `serves orders from a database that the company runs: no postgres here, nothing created on it, the API reads and writes in it${why}`,
+    async () => {
+      loadImage("orders-api");
+      const ns = "pbtest-k8s-ext";
+      // The company's server: a plain PostgreSQL in a namespace of its own, with the role and the database its DBA made.
+      const dbns = "pbtest-k8s-extdb";
+      kc(["delete", "namespace", dbns, "--ignore-not-found", "--wait=true"]);
+      namespaces.push(dbns);
+      expect(kc(["create", "namespace", dbns]).status).toBe(0);
+      expect(kc(["--namespace", dbns, "create", "deployment", "corp-db", "--image=postgres:16.4-alpine"]).status).toBe(0);
+      expect(kc(["--namespace", dbns, "set", "env", "deployment/corp-db", "POSTGRES_PASSWORD=admin-pw"]).status).toBe(0);
+      expect(kc(["--namespace", dbns, "expose", "deployment", "corp-db", "--port=5432"]).status).toBe(0);
+      expect(kc(["--namespace", dbns, "rollout", "status", "deployment/corp-db", "--timeout=240s"]).status).toBe(0);
+      const psql = (...args: string[]) =>
+        kc(["--namespace", dbns, "exec", "deployment/corp-db", "--", "psql", "-U", "postgres", "-tA", ...args]);
+      await until("the company's database to accept connections", async () => psql("-c", "select 1").status === 0, 120_000);
+      for (const sql of ["CREATE ROLE orders LOGIN PASSWORD 'orders-pw'", "CREATE DATABASE orders OWNER orders"]) {
+        const r = psql("-c", sql);
+        expect(r.status, r.stderr).toBe(0);
+      }
+
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      platform.bricks.postgres.external = true;
+      platform.kubernetes = { secret: "company-secrets" };
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+
+      // The company says what the API receives: the whole address, under the name `secrets list` gives.
+      const listed = JSON.parse(cli(work, ["secrets", "list", "--runtime", "k8s", "--json"]).out) as {
+        secrets: { name: string; given: boolean }[];
+      };
+      expect(listed.secrets).toEqual([
+        { name: "PB_POSTGRES__ORDERS_API__DATABASE_URL", what: "postgres/orders-api/DATABASE_URL", given: true },
+      ]);
+      const address = `postgres://orders:orders-pw@corp-db.${dbns}.svc.cluster.local:5432/orders`;
+      expect(kc(["create", "namespace", ns]).status).toBe(0);
+      expect(
+        kc([
+          "--namespace",
+          ns,
+          "create",
+          "secret",
+          "generic",
+          "company-secrets",
+          `--from-literal=PB_POSTGRES__ORDERS_API__DATABASE_URL=${address}`,
+        ]).status,
+      ).toBe(0);
+
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      // Nothing of postgres runs here: no Deployment, no volume, and no Secret of plugbricks'.
+      expect(names(ns, "deployment")).toEqual(["deployment.apps/orders-api-app", "deployment.apps/router"]);
+      expect(names(ns, "persistentvolumeclaim")).toEqual([]);
+      expect(names(ns, "secret")).toEqual(["secret/company-secrets"]);
+
+      // The API wrote into the company's database: orders through the router, and tables in the server nobody here runs.
+      const answer = await viaRouter(ns, async (port) => {
+        const created = await through(port, "createOrder", "mutation { createOrder(total: 7.5) { id total status } }");
+        const id = created.body.data.createOrder.id;
+        return (await through(port, "order", "query($id: ID!) { order(id: $id) { id total status } }", { id })).body;
+      });
+      expect(answer.data.order).toMatchObject({ total: 7.5, status: "pending" });
+      const tables = psql("-d", "orders", "-c", "select count(*) from information_schema.tables where table_schema = 'public'");
+      expect(Number(tables.stdout.trim()), tables.stderr).toBeGreaterThan(0);
+
+      expect(cli(work, ["down"]).code).toBe(0);
+      console.log("k8s external: no postgres here; nothing created on the company's server; orders written in it through the router");
+    },
+    900_000,
   );
 });

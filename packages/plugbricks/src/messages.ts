@@ -45,7 +45,7 @@ export const MESSAGES = {
   ENVIRONMENT_NOT_FOUND: 'no environment "{name}": there is no environments/{name}.json (environments: {available})',
   ENVIRONMENT_FILE_INVALID: "environments/{name}.json cannot be used: {reason}",
   ENVIRONMENT_FIELD_NOT_ALLOWED:
-    'environments/{name}.json: "{field}" cannot differ between environments: an environment changes where and how the platform runs (router, registries, images, kubernetes, network, and the enabled and webPort of a brick), not what it is made of',
+    'environments/{name}.json: "{field}" cannot differ between environments: an environment changes where and how the platform runs (router, registries, images, kubernetes, network, and the enabled, external and webPort of a brick), not what it is made of',
   ENVIRONMENT_UNKNOWN_BRICK:
     'environments/{name}.json: "{brick}" is not an installed brick: an environment can switch an installed brick off or move its port, never add one (add it to the platform for every environment)',
   ENVIRONMENT_READ_ONLY:
@@ -78,7 +78,10 @@ export const MESSAGES = {
   PROVISION_SCRIPTS_TOO_LARGE:
     'the provision scripts of "{brick}" for "{capability}" take {size} bytes; a Kubernetes ConfigMap holds at most {max}',
   SECRETS_FILE_INVALID:
-    "{file} line {line} is not KEY=value with a letters-and-digits value; fix that line (never delete a secret still in use)",
+    "{file} line {line} is not PB_NAME=value, with a value that holds no space, quote, dollar sign, backtick or backslash; fix that line (never delete a secret still in use)",
+  EXTERNAL_NOT_SUPPORTED: 'brick "{brick}" cannot be served by a system of your own (external): {reason}',
+  EXTERNAL_SECRETS_MISSING:
+    '{count} secret(s) are given by you, not generated, because the brick that provides them is external, and are not in {where}: {names}; write one PB_NAME=value line each (the value is what the consumer receives, such as a postgres:// address); "plugbricks secrets list" names them',
   RUNTIME_TOOL_MISSING: '"{tool}" was not found; {hint}',
   RUNTIME_COMMAND_FAILED: '"{command}" exited with {status}{detail}',
   VOLUME_PRUNE_FAILED: "could not delete volume {volume} ({detail}); it stays in pendingDeletion",

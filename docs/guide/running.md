@@ -127,6 +127,33 @@ npx plugbricks up --runtime k8s --context my-cluster
 - An environment may name its own Secret (`environments/production.json`, [D53](../decisions.md)); Docker Compose keeps the
   file in `.secrets/`. Left for later: an `ExternalSecret` rendered by plugbricks, the rotation of a secret, and SOPS.
 
+## A database that your company runs
+
+The bricks `postgres`, `redis` or `seaweedfs` run a container, which suits a laptop. In production a company has its own managed
+PostgreSQL, Redis or S3 ([D55](../decisions.md)). Say that a brick is served elsewhere, in `platform.json` or, better, in an
+environment, so that development keeps its container:
+
+In `environments/production.json`:
+
+```json
+{ "bricks": { "postgres": { "external": true } } }
+```
+
+```bash
+npx plugbricks secrets list --env production    # what you must give, by name
+npx plugbricks up --runtime k8s --context my-cluster --env production
+```
+
+- With `external`, **nothing of that brick runs here and nothing is created on your server**: no container, no volume, no role,
+  no database. Your DBA prepares them.
+- Each brick that requires the capability receives the same variables as before (`DATABASE_URL`, for the database), but **you
+  give each one whole**: `secrets list` names them, such as `PB_POSTGRES__ORDERS_API__DATABASE_URL`, and the value is the
+  address your server expects (`postgres://orders:...@db.example.com:5432/orders`).
+- Give them in `.secrets/secrets.env` (one `PB_NAME=value` line each, with no space, quote or `$`), or, on Kubernetes, in the
+  Secret that you create ([above](#secrets-that-your-company-creates)). `generate` and `up` refuse to go on until they are there.
+- A brick that serves a subgraph or web pages, or provides `oidc`, cannot be external. Left for later: plugbricks creating the
+  role and the database itself, and an identity provider of your own.
+
 ## One platform, several environments
 
 The same platform runs on a laptop, in a test cluster and in production, with other ports, registries, namespaces or proxies

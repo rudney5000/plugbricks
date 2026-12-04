@@ -131,6 +131,7 @@ function printDeclared(io: Io, s: StatusResult): void {
   for (const b of s.bricks) {
     const parts = [
       ...(b.enabled ? [] : ["disabled"]),
+      ...(b.servedElsewhere ? ["served by a system of your own, nothing runs here"] : []),
       ...(b.webPort !== undefined ? [`pages on 127.0.0.1:${b.webPort}`] : []),
       ...(b.external !== undefined ? [`external subgraph at ${b.external}, not supervised`] : []),
       ...(b.provides.length ? [`provides ${b.provides.join(", ")}`] : []),
