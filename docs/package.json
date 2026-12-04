@@ -14,7 +14,7 @@
     "preview": "vitepress preview"
   },
   "devDependencies": {
-    "mermaid": "12.3.0",
+    "mermaid": "12.4.0",
     "vitepress": "1.6.4"
   },
   "//overrides": "vitepress 1.6.4 asks for vite 5, whose development server has open advisories fixed in vite 6.4; the site builds with it.",
