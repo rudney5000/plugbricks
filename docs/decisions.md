@@ -2895,20 +2895,45 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D55. External providers: a company's own database, object storage, cache or identity provider
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E2.
+- **Status:** accepted and implemented (2026-12-04), stage 1: the mode where the company gives everything. Left: the mode where
+  plugbricks creates the role and the database on the external server (provision), the `oidc` capability, and a `doctor`
+  check that the server answers. Proposed on 2026-11-28. Phase E2.
 - **Context:** a brick that provides a capability must run a service (`provides.<cap>.service` is required). A company
   already has its PostgreSQL (a managed database), its S3, its Redis, its Keycloak or another OIDC provider, and wants
   the bricks that require `database` to be wired to it, not to a container. D33 did this for a subgraph.
-- **Proposal.** `provides.<cap>.external` instead of `service`: a brick without services whose capability is served
-  elsewhere. Its `inject` takes the address and the credentials from secrets the person gives (`${secrets.…}` declared
-  as given, not generated) or from D54's vault. Two modes, chosen by the brick: **provision** (plugbricks runs the
-  provision task against the external server with an administrator's credentials, one database and role per consumer,
-  as today) or **given** (each consumer gets credentials written by hand, nothing is created). `up` does not wait for
-  the server; `doctor` checks that it answers, from inside the platform where the router's rule of D33 applies
-  (`host.docker.internal`, no loopback).
-- **Questions for the owner.** Must the administrator's credentials of the provision mode ever reach the machine that
-  runs `up` (they do today, for the brick's own server), or only a task in the cluster? One bucket per consumer on an
-  external S3, or one shared bucket with a prefix?
+- **Decision (owner's answers: the recommendations).** It is not a second brick without services, as the proposal had it, but
+  a setting of the brick that is already installed, so that an environment (D53) chooses: a container in development, the
+  company's system in production, with one brick and one lock.
+  - **`bricks.<name>.external: true`** in `platform.json` (or in an environment overlay). The brick's capabilities are
+    served elsewhere: **none of its services runs here, no volume, no provision task, and nothing to wait for** (`up` does
+    not wait for the server). Its volumes keep their names, as those of a disabled brick do.
+  - **Each variable a consumer would receive is given whole.** For every variable that `provides.<cap>.inject` names
+    (`DATABASE_URL`, for S3 the endpoint, the bucket and the keys), the consumer reads a secret named
+    `PB_<PROVIDER>__<CONSUMER>__<VARIABLE>` (for example `PB_POSTGRES__ORDERS_API__DATABASE_URL`), whose value the company
+    writes: a `postgres://` address with the role, the password and the database it made. Nothing assumes its names. The
+    consumer's environment is the same variable it always read.
+  - **The value is given, never generated.** `generate` refuses (`EXTERNAL_SECRETS_MISSING`) until a line `PB_NAME=value` is in
+    `.secrets/secrets.env`, or, with D54, until the company's Secret holds the key (`up` checks it). `secrets list` names them
+    apart from those plugbricks generates. A value may now hold `://@:?&=%` and the like in `secrets.env`; one that an env file,
+    a shell or YAML would read as something else (a space, a quote, `$`, a backtick, a backslash) is refused
+    (`SECRETS_FILE_INVALID`), without printing it. A value that plugbricks generates is still letters and digits.
+  - **What may be external.** A brick that provides at least one capability and serves no subgraph (D33 has its own way), no
+    web pages and no `oidc`: `EXTERNAL_NOT_SUPPORTED` otherwise, with the reason. A brick that is switched off is not checked.
+  - `status` says that nothing of such a brick runs here (`servedElsewhere` in `--json`).
+- **Why the provision mode is left.** Creating a role and a database on a managed server asks an administrator's credentials
+  that a company seldom gives a tool, and that would have to reach the machine that runs `up` (or a task in the cluster: the
+  open question of the proposal). The mode where the DBA prepares them needs none, so no administrator credential passes
+  through plugbricks. One bucket per consumer or a shared one is the DBA's choice here, and only matters if provision comes.
+- **Left.** Provision against an external server; `oidc` (the roles and the tokens of D22 are set up in the provider itself);
+  `doctor` checking that the server answers from inside the platform (the rule of D33: `host.docker.internal`, no loopback).
+- **Options considered.** `provides.<cap>.external` in the manifest, as proposed (two bricks for one capability, and no
+  switch by environment); the host and the port given and the rest by template (the company would have to name its roles and
+  databases as plugbricks does).
+- **Checked.** `test/external-provider.test.ts` (nothing rendered for the brick, the consumer's variable from the given secret,
+  the refusals, Compose and Kubernetes, with and without the company's Secret, by environment; two mutations each fail it) and
+  `test/e2e-k8s-secrets.test.ts` on a real k3d cluster: a PostgreSQL that runs in another namespace, with the role and the
+  database made by hand; `up` starts only the API and the router, creates no Secret and no volume, and an order created through
+  the router is written in that server.
 
 ## D56. The router in front of clients: TLS and an entry point
 

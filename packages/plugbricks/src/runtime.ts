@@ -153,10 +153,23 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
     ? undefined
     : ensureSecrets(
         project.root,
-        plan.secrets.map((s) => s.env),
+        // What the company gives (D55) is never generated.
+        plan.secrets.filter((s) => !s.given).map((s) => s.env),
         { ...deps.restrict, random: deps.random },
       );
   if (secrets && !secrets.ok) throw new PlugbricksError([secrets.issue]);
+  if (secrets?.ok) {
+    const missing = plan.secrets.filter((s) => s.given && !secrets.result.values.has(s.env)).map((s) => s.env);
+    if (missing.length) {
+      throw new PlugbricksError([
+        issue("EXTERNAL_SECRETS_MISSING", "", {
+          count: String(missing.length),
+          where: `${SECRETS_DIR}/${SECRETS_FILE}`,
+          names: missing.join(", "),
+        }),
+      ]);
+    }
+  }
   const out: string[] = secrets ? [COMPOSE_ENV_FILE] : [];
   if (runtime === "k8s") {
     // The credentials of the registries are read only here, where Kubernetes needs them (D51).

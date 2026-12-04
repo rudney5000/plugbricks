@@ -152,6 +152,11 @@
             "minimum": 1024,
             "maximum": 65535,
             "description": "Only for a brick whose manifest has web: the port its pages are published on. Docker Compose: 127.0.0.1:<webPort> only; Kubernetes: reached with kubectl port-forward on the same local port. Written by add (the first free port from 8080), and the router accepts browser calls from http://127.0.0.1:<webPort> and http://localhost:<webPort> (D17). Must differ from router.port and from every other webPort."
+          },
+          "external": {
+            "type": "boolean",
+            "default": false,
+            "description": "The capabilities of this brick are served by a system of your own, such as a managed PostgreSQL or an S3 (D55): none of its services runs here, nothing is created on that system, and each brick that requires one of its capabilities is given every variable it would receive (a DATABASE_URL, for example) as a secret you provide, under the name plugbricks secrets list gives. Only for a brick that provides a capability and serves no subgraph, no web pages and no oidc."
           }
         }
       }

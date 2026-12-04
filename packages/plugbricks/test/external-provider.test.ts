@@ -1,0 +1,182 @@
+// A capability served by a system of the company's (D55, platform.json bricks.<name>.external): the brick runs nothing here,
+// nothing is created on that system, and each brick that requires its capability is given every variable it would receive as a
+// secret that the company provides. No Docker and no cluster: what is rendered and what is refused; the real cluster is
+// e2e-k8s-secrets.test.ts.
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeEach, describe, expect, it } from "vitest";
+import { main } from "../src/cli.js";
+
+const pkg = fileURLToPath(new URL("../", import.meta.url));
+const work = join(pkg, ".test-work/external-provider");
+const root = join(work, "demo");
+const GIVEN = "PB_POSTGRES__ORDERS_API__DATABASE_URL";
+const URL_VALUE = "postgres://orders:s3cret@db.corp.example:5432/orders?sslmode=require";
+
+function cli(args: string[]) {
+  let out = "";
+  let err = "";
+  const code = main(args, {
+    cwd: root,
+    stdout: (s) => (out += s + "\n"),
+    stderr: (s) => (err += s + "\n"),
+    runtime: { random: () => "s3cr3t" },
+  });
+  return { code, out, err };
+}
+type PlatformJson = { bricks: Record<string, Record<string, unknown>>; kubernetes?: unknown };
+const setPlatform = (change: (p: PlatformJson) => void) => {
+  const p = JSON.parse(readFileSync(join(root, "platform.json"), "utf8")) as PlatformJson;
+  change(p);
+  writeFileSync(join(root, "platform.json"), JSON.stringify(p, null, 2) + "\n");
+};
+const external = (brick: string, value: boolean | undefined = true) =>
+  setPlatform((p) => {
+    if (value === undefined) delete p.bricks[brick].external;
+    else p.bricks[brick].external = value;
+  });
+const file = (path: string) => readFileSync(join(root, path), "utf8");
+const exists = (path: string) => existsSync(join(root, path));
+const compose = () => file(".generated/compose/compose.yaml");
+const resources = () => file(".generated/k8s/resources.yaml");
+/** Gives the company's value, the way a person does: a line in .secrets/secrets.env, which a first generate created. */
+const give = (name = GIVEN, value = URL_VALUE) =>
+  writeFileSync(join(root, ".secrets/secrets.env"), file(".secrets/secrets.env") + `${name}=${value}\n`);
+
+beforeEach(() => {
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(root, { recursive: true });
+  for (const b of ["postgres", "orders-api"]) cpSync(join(pkg, "examples", b), join(root, "bricks", b), { recursive: true });
+  expect(cli(["init", "--name", "demo"]).code).toBe(0);
+  expect(cli(["add", "postgres"]).code).toBe(0);
+  expect(cli(["add", "orders-api"]).code).toBe(0);
+});
+
+describe("generate with a provider served elsewhere", () => {
+  it("asks for the value, by name, and writes nothing to run until it has it", () => {
+    external("postgres");
+    const r = cli(["generate"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("EXTERNAL_SECRETS_MISSING");
+    expect(r.err).toContain(GIVEN);
+    expect(r.err).toContain(".secrets/secrets.env");
+    // Nothing is generated for it: the file holds no line of that name.
+    expect(file(".secrets/secrets.env")).not.toContain(GIVEN);
+    expect(exists(".generated/compose/compose.yaml")).toBe(false);
+  });
+
+  it("renders no service, volume or task for the brick, and gives the consumer what the company gave, whole", () => {
+    external("postgres");
+    expect(cli(["generate"]).code).toBe(1);
+    give();
+    const r = cli(["generate"]);
+    expect(r.code, r.err).toBe(0);
+    const text = compose();
+    expect(text).not.toContain("postgres-db");
+    expect(text).not.toContain("provision");
+    expect(text).not.toContain("pg_isready");
+    expect(text).toContain("orders-api-app:");
+    // The consumer reads the variable it always read, from the company's value.
+    expect(text).toMatch(new RegExp(`DATABASE_URL: "?\\$\\{${GIVEN}`));
+    // The superuser's password, which only the brick's own server used, is not generated any more.
+    expect(file(".secrets/secrets.env")).not.toContain("PB_POSTGRES__SUPERUSER_PASSWORD");
+    expect(file(".secrets/secrets.env")).toContain(`${GIVEN}=${URL_VALUE}`);
+  });
+
+  it("keeps a value that holds a postgres:// address, and refuses one that an env file would read as something else", () => {
+    external("postgres");
+    cli(["generate"]);
+    give(GIVEN, "postgres://orders:pa$$word@db.corp.example/orders");
+    const r = cli(["generate"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("SECRETS_FILE_INVALID");
+    expect(r.err).not.toContain("pa$$word");
+  });
+
+  it("renders Kubernetes with the value in the Secret, and with none of it when the company's Secret holds it (D54)", () => {
+    external("postgres");
+    expect(cli(["generate", "--runtime", "k8s"]).code).toBe(1);
+    give();
+    expect(cli(["generate", "--runtime", "k8s"]).code).toBe(0);
+    const text = resources();
+    expect(text).not.toContain("name: postgres-db");
+    expect(text).not.toContain("kind: PersistentVolumeClaim");
+    expect(text).not.toContain("provision");
+    expect(text).toContain(`key: ${GIVEN}`);
+    expect(file(".secrets/k8s-secret.yaml")).toContain(URL_VALUE);
+
+    setPlatform((p) => (p.kubernetes = { secret: "shop-secrets" }));
+    expect(cli(["generate", "--runtime", "k8s"]).code).toBe(0);
+    expect(exists(".secrets/k8s-secret.yaml")).toBe(false);
+    expect(resources()).toContain("name: shop-secrets");
+  });
+
+  it("changes nothing for a platform that is not external, and the consumer waits for its provider as before", () => {
+    expect(cli(["generate"]).code).toBe(0);
+    expect(compose()).toContain("postgres-db:");
+    expect(compose()).toContain("provision");
+    external("postgres", false);
+    expect(cli(["generate"]).code).toBe(0);
+    expect(compose()).toContain("postgres-db:");
+  });
+
+  it("is chosen by environment: a container in development, the company's system in production (D53)", () => {
+    mkdirSync(join(root, "environments"), { recursive: true });
+    writeFileSync(join(root, "environments/production.json"), JSON.stringify({ bricks: { postgres: { external: true } } }));
+    expect(cli(["generate"]).code).toBe(0);
+    expect(compose()).toContain("postgres-db:");
+    const production = cli(["generate", "--env", "production"]);
+    expect(production.code).toBe(1);
+    expect(production.err).toContain(GIVEN);
+    give();
+    expect(cli(["generate", "--env", "production"]).code).toBe(0);
+    expect(compose()).not.toContain("postgres-db");
+    // The overlay never reaches platform.json.
+    expect(JSON.parse(file("platform.json")).bricks.postgres.external).toBeUndefined();
+  });
+});
+
+describe("what is refused", () => {
+  it("a brick that serves a subgraph or pages, or provides no capability", () => {
+    external("orders-api");
+    const r = cli(["generate"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("EXTERNAL_NOT_SUPPORTED");
+    expect(r.err).toContain('"orders-api"');
+  });
+
+  it("is not an issue for a brick that is switched off", () => {
+    external("orders-api");
+    expect(cli(["disable", "orders-api"]).code).toBe(0);
+    expect(cli(["generate"]).code).toBe(0);
+  });
+
+  it("a value that is not a boolean", () => {
+    setPlatform((p) => (p.bricks.postgres.external = "yes"));
+    expect(cli(["status"]).err).toContain("PLATFORM_FILE_INVALID");
+  });
+});
+
+describe("what says it", () => {
+  it("secrets list gives the values the company must give apart from those plugbricks generates", () => {
+    external("postgres");
+    const r = cli(["secrets", "list"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("no secret generated by plugbricks");
+    expect(r.out).toContain("1 secret(s) given by you");
+    expect(r.out).toContain(`${GIVEN}  postgres/orders-api/DATABASE_URL`);
+    const json = JSON.parse(cli(["secrets", "list", "--json"]).out);
+    expect(json.secrets).toEqual([{ name: GIVEN, what: "postgres/orders-api/DATABASE_URL", given: true }]);
+    const k8s = cli(["secrets", "list", "--runtime", "k8s"]);
+    expect(k8s.out).toContain("given by you");
+  });
+
+  it("status says that nothing of the brick runs here", () => {
+    external("postgres");
+    expect(cli(["status"]).out).toContain("served by a system of your own, nothing runs here");
+    expect(JSON.parse(cli(["status", "--json"]).out).bricks.find((b: { name: string }) => b.name === "postgres").servedElsewhere).toBe(
+      true,
+    );
+  });
+});

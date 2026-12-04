@@ -60,7 +60,12 @@ export interface Platform {
   /** The way out of a company network (D63): a proxy and a bundle of certification authorities, given to every container. */
   network?: NetworkSettings;
   /** webPort: the loopback port of a web brick's pages (D17), written by add. */
-  bricks: Record<string, { source: string; enabled?: boolean; webPort?: number }>;
+  bricks: Record<string, { source: string; enabled?: boolean; webPort?: number; external?: boolean }>;
+}
+
+/** Whether a brick's capabilities are served by a system of the company's, not run here (D55). Only an own key is read. */
+export function isBrickExternal(platform: Platform, name: string): boolean {
+  return Object.hasOwn(platform.bricks, name) && platform.bricks[name].external === true;
 }
 
 /** A brick is deployed unless platform.json says otherwise; absent means enabled. Only an own key is read. */
@@ -1050,7 +1055,7 @@ export interface StatusResult {
   environment?: string;
   /** webPort: where a web brick's pages are published (D17), from platform.json. */
   /** external: the address of a subgraph that runs elsewhere (D33), read from the brick's copy. */
-  bricks: (LockedBrick & { name: string; enabled: boolean; webPort?: number; external?: string })[];
+  bricks: (LockedBrick & { name: string; enabled: boolean; webPort?: number; external?: string; servedElsewhere?: true })[];
   capabilities: Record<string, string>;
   retainedVolumes: VolumeRef[];
   pendingDeletion: VolumeRef[];
@@ -1158,6 +1163,8 @@ export function platformStatus(root: string): StatusResult {
         ...lock.bricks[name],
         ...(webPort !== undefined ? { webPort } : {}),
         ...(external !== undefined ? { external } : {}),
+        // D55: its capabilities are served by a system of the company's.
+        ...(isBrickExternal(platform, name) ? { servedElsewhere: true as const } : {}),
       };
     });
   const federation = federationStatus({ root: dir, platform, lock }, problems);

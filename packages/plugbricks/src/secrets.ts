@@ -170,7 +170,9 @@ export function ensureSecretsDir(root: string, opts: RestrictOptions = {}): { ok
   return { ok: true, dir };
 }
 
-const LINE = /^(PB_[A-Z0-9_]+)=([A-Za-z0-9]+)$/;
+// A value that plugbricks generated is letters and digits. One that the company gives (D55: a postgres:// address, the
+// endpoint of a bucket) may hold more, but nothing that an env file, a shell or YAML would read as something else.
+const LINE = /^(PB_[A-Z0-9_]+)=([^\s"'`$\\]+)$/;
 
 /** Reads secrets.env. Blank lines and lines starting with # are ignored; anything else must be KEY=value. */
 export function readSecrets(file: string): { ok: true; values: Map<string, string> } | { ok: false; issue: Issue } {
