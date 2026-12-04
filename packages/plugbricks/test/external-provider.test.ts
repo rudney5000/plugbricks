@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
+import { doctor } from "../src/doctor.js";
+import type { Exec, ExecResult } from "../src/runtime.js";
+import { schemaIssues, statusRuntimeSchema } from "../src/schemas.js";
 
 const pkg = fileURLToPath(new URL("../", import.meta.url));
 const work = join(pkg, ".test-work/external-provider");
@@ -178,5 +181,61 @@ describe("what says it", () => {
     expect(JSON.parse(cli(["status", "--json"]).out).bricks.find((b: { name: string }) => b.name === "postgres").servedElsewhere).toBe(
       true,
     );
+  });
+
+  it("status --runtime reports the brick as served elsewhere, with no service, and never as degraded", () => {
+    external("postgres");
+    expect(cli(["generate", "--runtime", "k8s"]).code).toBe(1);
+    give();
+    // A cluster that runs the API and the router, ready: nothing of postgres, and nothing missing for it.
+    const ready = (name: string) => ({
+      kind: "Deployment",
+      metadata: { name, labels: { "plugbricks/service": name } },
+      spec: { replicas: 1 },
+      status: { replicas: 1, readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1 },
+    });
+    const exec: Exec = (cmd, args) =>
+      ({
+        status: 0,
+        stdout: args.includes("get") ? JSON.stringify({ items: [ready("orders-api-app"), ready("router")] }) : "",
+        stderr: "",
+      }) as ExecResult;
+    const run = (args: string[]) => {
+      let out = "";
+      const code = main(args, { cwd: root, stdout: (s) => (out += s + "\n"), stderr: () => {}, runtime: { exec } });
+      return { code, out };
+    };
+    const json = run(["status", "--runtime", "k8s", "--context", "corp", "--json"]);
+    const live = JSON.parse(json.out);
+    expect(live.bricks.find((b: { name: string }) => b.name === "postgres")).toEqual({
+      name: "postgres",
+      enabled: true,
+      tags: expect.any(Array),
+      services: [],
+      servedElsewhere: true,
+    });
+    expect(schemaIssues(statusRuntimeSchema.validate, live, "#")).toEqual([]);
+    expect(run(["status", "--runtime", "k8s", "--context", "corp"]).out).toMatch(/postgres +- +yes +no .*served by a system of your own/);
+  });
+
+  it("doctor neither counts its images nor asks a docker login for its registry", () => {
+    setPlatform((p) => {
+      (p as Record<string, unknown>).registries = { "docker.io": { secret: "hub" } };
+    });
+    external("postgres");
+    const inspected: string[] = [];
+    const exec: Exec = (cmd, args) => {
+      const line = [cmd, ...args].join(" ");
+      if (line.includes("image inspect")) inspected.push(args[args.length - 1]);
+      return {
+        status: 0,
+        stdout: line.includes("docker version") ? "29.8.0 linux\n" : line.includes("compose version") ? "5.8.0\n" : "",
+        stderr: "",
+      } as ExecResult;
+    };
+    const checks = doctor(root, "compose", { exec, nodeVersion: "22.23.5", portFree: () => true, loggedIn: () => false });
+    expect(inspected.some((i) => i.includes("postgres"))).toBe(false);
+    // postgres:16.4-alpine is the only Docker Hub image; served elsewhere, nothing is pulled from there.
+    expect(checks.find((c) => c.id === "registries")).toBeUndefined();
   });
 });

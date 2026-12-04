@@ -61,6 +61,8 @@ export interface LiveBrick {
   /** Labels of the manifest, from the lock (empty when it declares none). */
   tags: string[];
   services: LiveService[];
+  /** Its capabilities are served by a system of the company's (D55): nothing of it runs here, and it has no service. */
+  servedElsewhere?: true;
 }
 
 export interface LiveRouter {
@@ -412,6 +414,8 @@ export interface LiveInput {
   tags?: Map<string, string[]>;
   /** Installed bricks that platform.json disables: still reported, never counted as degraded. */
   disabled?: { name: string; tags: string[]; services: { name: string; service: string }[] }[];
+  /** Enabled bricks served by a system of the company's (D55): reported, with no service, never counted as degraded. */
+  servedElsewhere?: { name: string; tags: string[] }[];
   problems: Issue[];
 }
 
@@ -451,6 +455,8 @@ export function buildLiveStatus(input: LiveInput): LiveStatus {
   // A disabled brick is installed but not rendered: report it as stopped, with its own reason, and
   // never let it make the platform degraded.
   const disabledBricks = new Map((input.disabled ?? []).map((d) => [d.name, d]));
+  const elsewhere = new Set((input.servedElsewhere ?? []).map((e) => e.name));
+  for (const e of input.servedElsewhere ?? []) if (!bricks.has(e.name)) bricks.set(e.name, []);
   for (const d of input.disabled ?? []) {
     if (bricks.has(d.name)) continue;
     bricks.set(
@@ -534,6 +540,7 @@ export function buildLiveStatus(input: LiveInput): LiveStatus {
         enabled: !disabledBricks.has(name),
         tags: input.tags?.get(name) ?? disabledBricks.get(name)?.tags ?? [],
         services: services.sort((a, b) => a.name.localeCompare(b.name)),
+        ...(elsewhere.has(name) ? { servedElsewhere: true as const } : {}),
       })),
     router,
     undeclared,
@@ -596,6 +603,8 @@ export function liveStatusText(s: LiveStatus): string[] {
   const yesNo = (b: boolean) => (b ? "yes" : "no");
   const rows: string[][] = [["BRICK", "SERVICE", "ENABLED", "DEPLOYED", "STATE", "RESTARTS", "INSTANCE", "REASON"]];
   for (const b of s.bricks) {
+    if (b.servedElsewhere && !b.services.length)
+      rows.push([b.name, "-", "yes", "no", "-", "-", "-", "served by a system of your own (D55)"]);
     for (const x of b.services) {
       rows.push([
         b.name,

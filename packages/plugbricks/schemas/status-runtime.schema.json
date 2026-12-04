@@ -55,6 +55,10 @@
             "items": {
               "$ref": "#/$defs/service"
             }
+          },
+          "servedElsewhere": {
+            "const": true,
+            "description": "Present when the brick's capabilities are served by a system of your own (D55, external in platform.json): nothing of it runs here, its services list is empty, and it never makes the platform degraded."
           }
         }
       }

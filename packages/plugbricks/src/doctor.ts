@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, type Project } from "./platform.js";
+import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, isBrickExternal, type Project } from "./platform.js";
 import { defaultExec, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
 import { isRestrictedToCurrentUser, type RestrictOptions } from "./secrets.js";
 import { formatMessage } from "./messages.js";
@@ -94,7 +94,8 @@ function nodeCheck(version: string): Check {
 function imagesOf(project: Project): { brick: string; image: string }[] {
   const out: { brick: string; image: string }[] = [];
   for (const brick of Object.keys(project.lock.bricks).sort()) {
-    if (!isBrickEnabled(project.platform, brick)) continue;
+    // A brick served by a system of the company's (D55) runs nothing here: none of its images is pulled.
+    if (!isBrickEnabled(project.platform, brick) || isBrickExternal(project.platform, brick)) continue;
     const file = join(project.root, BRICKS_DIR, brick, "plugin.json");
     if (!existsSync(file)) continue;
     const m = JSON.parse(readFileSync(file, "utf8")) as { services: { image: string }[] };

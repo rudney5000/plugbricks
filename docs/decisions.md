@@ -2919,7 +2919,10 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     (`SECRETS_FILE_INVALID`), without printing it. A value that plugbricks generates is still letters and digits.
   - **What may be external.** A brick that provides at least one capability and serves no subgraph (D33 has its own way), no
     web pages and no `oidc`: `EXTERNAL_NOT_SUPPORTED` otherwise, with the reason. A brick that is switched off is not checked.
-  - `status` says that nothing of such a brick runs here (`servedElsewhere` in `--json`).
+  - `status` says that nothing of such a brick runs here (`servedElsewhere` in `--json`), and so does `status --runtime`
+    (`servedElsewhere` on the brick, a key added to version 1 of its schema, with no service and never degraded). `doctor`
+    leaves its images out: nothing of it is pulled. Behind a proxy (D63), the company's server goes in `network.noProxy`:
+    its address is in a secret, which plugbricks does not read to build `NO_PROXY`.
 - **Why the provision mode is left.** Creating a role and a database on a managed server asks an administrator's credentials
   that a company seldom gives a tool, and that would have to reach the machine that runs `up` (or a task in the cluster: the
   open question of the proposal). The mode where the DBA prepares them needs none, so no administrator credential passes
