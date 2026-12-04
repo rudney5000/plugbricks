@@ -54,7 +54,7 @@ export interface Platform {
   /** The registries pulled from with credentials, and the name of each one's credentials in .secrets/registries/ (D51). */
   registries?: Record<string, { secret?: string }>;
   /** Kubernetes: an existing namespace to use as it is, and the prefix "<name>-" on every runtime name (D52). */
-  kubernetes?: { namespace?: string };
+  kubernetes?: { namespace?: string; secret?: string };
   /** A mirror per source registry, and whether only the listed registries are allowed (D51). */
   images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };
   /** The way out of a company network (D63): a proxy and a bundle of certification authorities, given to every container. */

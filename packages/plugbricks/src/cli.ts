@@ -19,6 +19,7 @@ import {
   type VolumeRef,
 } from "./platform.js";
 import { isEnvironmentName, withEnvironment } from "./environment.js";
+import { listSecrets, secretsListText } from "./secrets-list.js";
 import { liveStatusText } from "./live.js";
 import { startAdmin } from "./admin/server.js";
 import { platformOidcIssuer } from "./plan.js";
@@ -73,6 +74,9 @@ Commands:
                          Run a command inside a brick's service, a shell (sh) when none is given
   schema check <brick> [--url <address>]
                          Compare the schema file of an external subgraph with what its service serves (exit 1 if not)
+  secrets list [--runtime k8s] [--json]
+                         The secrets the platform reads, by name (never a value): with kubernetes.secret, the keys of
+                         the Secret you create (D54)
   export <dir> [--with-secrets]
                          Write the Compose file or the Kubernetes manifests into <dir>, to run without plugbricks;
                          no secret value unless --with-secrets; <dir> must not exist yet
@@ -231,8 +235,9 @@ export function main(argv: string[], io: Io): number {
       }
     };
     if (values.name !== undefined) optionFor("name", "init");
-    if (values.json !== undefined) optionFor("json", "status");
-    if (values.runtime !== undefined) optionFor("runtime", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export");
+    if (values.json !== undefined) optionFor("json", "status", "secrets");
+    if (values.runtime !== undefined)
+      optionFor("runtime", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export", "secrets");
     for (const opt of ["port", "dev", "issuer", "client-id", "ui-dir"] as const) {
       if (values[opt] !== undefined) optionFor(opt, "admin");
     }
@@ -258,7 +263,7 @@ export function main(argv: string[], io: Io): number {
     }
     // The environment (D53): --env, or PLUGBRICKS_ENV for the commands that read one. The commands that change
     // platform.json ignore the variable (it is set for a whole shell) and refuse the option.
-    const ENVIRONMENT_COMMANDS = ["generate", "up", "down", "status", "doctor", "logs", "exec", "export"];
+    const ENVIRONMENT_COMMANDS = ["generate", "up", "down", "status", "doctor", "logs", "exec", "export", "secrets"];
     if (values.env !== undefined) optionFor("env", ...ENVIRONMENT_COMMANDS);
     const fromVariable = process.env.PLUGBRICKS_ENV?.trim();
     const environment = values.env ?? (ENVIRONMENT_COMMANDS.includes(command) && fromVariable ? fromVariable : undefined);
@@ -266,7 +271,7 @@ export function main(argv: string[], io: Io): number {
       throw new PlugbricksError([issue("ENVIRONMENT_NAME_INVALID", "", { name: environment })]);
     }
     if (values.namespace !== undefined) {
-      optionFor("namespace", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export");
+      optionFor("namespace", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export", "secrets");
       if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: "--namespace only applies with --runtime k8s" });
     }
     if (values["allow-context"] !== undefined && values["allow-context"] !== values.context) {
@@ -486,11 +491,20 @@ export function main(argv: string[], io: Io): number {
           io.stdout(`Exported ${runtime} files for ${r.plan.platform} to ${r.dir}:`);
           for (const f of r.files) io.stdout(`  ${f}`);
           if (r.withSecrets) io.stdout("The secret values are in this folder: a .gitignore keeps them out of git; do not share it.");
-          else if (r.plan.secrets.length)
+          else if (r.plan.secrets.length && !(runtime === "k8s" && r.plan.existingSecret !== undefined))
             io.stdout(
               `No secret value was written: give the ${r.plan.secrets.length} secret(s) of ${runtime === "k8s" ? "secret.example.yaml" : ".env.example"} a value before you run it.`,
             );
           io.stdout("README.md there says how to run it; the images it names must be reachable by your runtime.");
+          return 0;
+        }
+        case "secrets": {
+          // Read-only (D54): the secrets the platform reads, by name; never a value.
+          if (args[0] !== "list") throw usage("USAGE_MISSING_ARGUMENT", "", { command, argument: "list" });
+          if (args.length > 1) throw usage("USAGE_UNEXPECTED_ARGUMENT", "", { command, argument: args[1] });
+          const list = listSecrets(root, runtime, k8s);
+          if (values.json) io.stdout(JSON.stringify(list, null, 2));
+          else for (const line of secretsListText(list)) io.stdout(line);
           return 0;
         }
         case "doctor": {

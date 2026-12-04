@@ -2854,22 +2854,44 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D54. Secrets from a vault, not only from a file
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E2. Item 2 of section 6 of the roadmap.
+- **Status:** accepted and implemented (2026-12-04), stage 1: a Secret that the company creates, on Kubernetes. Left: the
+  `ExternalSecret` mode, the rotation (`plugbricks secrets rotate`) and SOPS for Compose, each its own stage. Proposed on
+  2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
 - **Context:** the passwords plugbricks generates are written to `.secrets/secrets.env` and `.secrets/k8s-secret.yaml`,
   restricted to the user (D6). This is right on a laptop; in production a company keeps secrets in a vault (HashiCorp
   Vault, a cloud secret manager), rotates them, and does not let them sit in a file of a working copy.
-- **Proposal.** A `secrets` backend per environment (D53):
-  - `file`, today's behaviour, the default;
-  - `kubernetes-external`: plugbricks renders no Secret values but `ExternalSecret` objects (External Secrets Operator)
-    that point to the vault's keys, and the names it expects; generating a value becomes the vault's job, and
-    `plugbricks secrets list` prints what to create;
-  - `sops`: the secret file encrypted with SOPS, which may then be committed, decrypted at `up`.
-  A rotation command (`plugbricks secrets rotate <secret>`) changes a value, re-runs the provision task that sets it
-  (they are idempotent and already set the password again, D19) and restarts the consumers.
-- **Questions for the owner.** Which backends first? (Recommended: `kubernetes-external`, the common path in clusters,
-  then `sops` for Compose.)
-- **Verify before code:** the version of External Secrets to support, and how a provision task reads a value it no
-  longer generates.
+- **Decision (owner's answers: the recommendations).** Stage 1 is not the `ExternalSecret` of the proposal but what it needs
+  and what every other way of filling a Secret also needs: **the pods read a Secret that the company creates**.
+  - **`kubernetes.secret`** in `platform.json` (and so in an environment overlay, D53) names a Secret of the namespace. It is
+    used as it is, never prefixed (it is the company's, not plugbricks'). The company creates it with its own tools:
+    External Secrets Operator, a CSI driver, Sealed Secrets, or by hand. Without the field, nothing changes.
+  - **plugbricks then generates no value and writes no Secret.** `generate --runtime k8s` creates no `.secrets/secrets.env`,
+    writes no `.secrets/k8s-secret.yaml` (one left by a platform that generated its own is removed; the pull Secrets of the
+    registries, D51, stay in it when there are some), the pods reference the named Secret, and an export (D34) holds none
+    of the platform's secrets whatever `--with-secrets` says; its README says which Secret to create. Docker Compose keeps
+    its file: the field is Kubernetes'.
+  - **`up` checks before it applies.** It reads the names of the keys of the Secret (`kubectl get secret --output
+    go-template`, never a value) and refuses, with nothing started, when the Secret does not exist
+    (`K8S_SECRET_NOT_FOUND`) or lacks keys (`K8S_SECRET_KEYS_MISSING`, naming them). Without it the pods would sit in
+    `CreateContainerConfigError`. A refusal of the cluster (rights) is reported as it is, not taken for a missing Secret.
+  - **`plugbricks secrets list [--runtime k8s] [--json]`** names the secrets the platform reads, by variable, with what each
+    is (`postgres/superuser_password`): with the field, the keys the Secret must hold. Read-only; no value is read or printed.
+  - **Why this first.** The provision tasks and the pods read the same variables whoever filled the Secret, so nothing in a
+    brick changes (the open question of the proposal, how a provision task reads a value it no longer generates, has this
+    answer: as it always did). It works with any operator and does not depend on a version of a CRD.
+- **Left, and why.**
+  - **`ExternalSecret`.** `external-secrets.io/v1beta1` is no longer served since External Secrets 0.17.0: it would be
+    `external-secrets.io/v1`, to render next to a SecretStore name, and the cluster must have the operator. It comes on top of
+    this stage (an `ExternalSecret` that creates the Secret named here). Not verified against a real operator.
+  - **Rotation.** It changes passwords of running services and restarts them: its own decision and tests.
+  - **SOPS for Compose.** An external tool to install and check in `doctor`: when someone needs it.
+  - **`doctor`** does not check the Secret yet (`up` does).
+- **Options considered.** `ExternalSecret` first, as proposed (tied to one operator and to its API version); both modes at once
+  (a larger first stage).
+- **Checked.** `test/existing-secret.test.ts` (rendering, nothing written, the checks of `up` with a fake kubectl, the listing,
+  the export, an environment's Secret; a mutation of the check and of the generation each fail it) and
+  `test/e2e-k8s-secrets.test.ts` on a real k3d cluster: `up` refuses without the Secret and with a key missing, starts with
+  the company's values (read in the pod), creates no Secret of its own, and `down` keeps the company's.
 
 ## D55. External providers: a company's own database, object storage, cache or identity provider
 

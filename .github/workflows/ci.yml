@@ -147,7 +147,7 @@ jobs:
   # through an explicit kubeconfig file and context (the test refuses any context that does not
   # start with "k3d-pbtest-"). Tools and the k3s image come from tools.json: every download is
   # checked against its sha256 before it is installed, and the k3s image is pinned by digest.
-  # Three test files, each on a cluster of its own, side by side.
+  # One test file per shard, each on a cluster of its own, side by side.
   k8s:
     name: k3d (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -155,7 +155,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, identity, created, network]
+        shard: [core, identity, created, network, secrets]
     env:
       CLUSTER: pbtest-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
     steps:

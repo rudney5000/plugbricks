@@ -76,8 +76,10 @@ export function exportPlatform(
   const dir = resolve(out);
   checkTarget(project.root, dir);
 
+  // A Secret that the company creates (D54): no value of ours goes into the export, whatever --with-secrets says.
+  const external = runtime === "k8s" && plan.existingSecret !== undefined;
   let values = new Map<string, string>();
-  if (opts.withSecrets) {
+  if (opts.withSecrets && !external) {
     const read = readSecrets(join(project.root, COMPOSE_ENV_FILE));
     if (!read.ok) throw new PlugbricksError([read.issue]);
     values = read.values;
@@ -137,7 +139,7 @@ export function exportPlatform(
     if (files[K8S_NAMESPACE_FILE]) put(K8S_NAMESPACE_FILE.slice(".generated/k8s/".length), files[K8S_NAMESPACE_FILE]);
     put(K8S_RESOURCES_FILE.slice(".generated/k8s/".length), files[K8S_RESOURCES_FILE]);
     // The pull Secrets of the registries (D51) go with the other secrets: their values with --with-secrets only.
-    if (names.length || plan.registries?.length) {
+    if ((!external && names.length) || plan.registries?.length) {
       if (opts.withSecrets) {
         putPrivate(
           "secret.yaml",
@@ -163,7 +165,7 @@ export function exportPlatform(
     }
   }
   // On Kubernetes, the pull Secrets of the registries are secrets too (D51); Compose pulls with the machine's docker login.
-  const hasSecrets = names.length > 0 || (runtime === "k8s" && !!plan.registries?.length);
+  const hasSecrets = (!external && names.length > 0) || (runtime === "k8s" && !!plan.registries?.length);
   if (opts.withSecrets && hasSecrets) put(".gitignore", "# Holds secret values.\n.env\nsecret.yaml\n");
   put("README.md", exportReadme(plan, runtime, { withSecrets: !!opts.withSecrets, hasSecrets }));
   return { runtime, plan, dir, files: written.sort(), withSecrets: !!opts.withSecrets && hasSecrets, images: imagesOf(plan) };
@@ -208,7 +210,14 @@ export function exportReadme(plan: Plan, runtime: Runtime, o: { withSecrets: boo
       );
     steps.push("kubectl apply -f resources.yaml");
     lines.push(
-      `Everything lives in the namespace \`${plan.namespace}\`${namespaceGiven(plan) ? ", which must exist already" : ""}. The secrets are read from the Secret \`${secretName(plan)}\`.`,
+      `Everything lives in the namespace \`${plan.namespace}\`${namespaceGiven(plan) ? ", which must exist already" : ""}. ${
+        plan.existingSecret !== undefined
+          ? `The secrets are read from the Secret \`${secretName(plan)}\`, which you create before applying \`resources.yaml\` (it is not in this folder). It must hold these keys: ${plan.secrets
+              .map((s) => `\`${s.env}\``)
+              .sort()
+              .join(", ")}.`
+          : `The secrets are read from the Secret \`${secretName(plan)}\`.`
+      }`,
       "",
       "```sh",
       ...steps,
