@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
+import { doctor } from "../src/doctor.js";
 import type { Exec, ExecResult } from "../src/runtime.js";
 
 const pkg = fileURLToPath(new URL("../", import.meta.url));
@@ -226,5 +227,42 @@ describe("export with a Secret of the company's", () => {
       expect(readFileSync(join(out, "resources.yaml"), "utf8")).toContain("name: shop-secrets");
     }
     expect(exists(".secrets/secrets.env")).toBe(false);
+  });
+});
+
+describe("doctor with a Secret of the company's", () => {
+  /** The fake kubectl above, plus what doctor asks first: the context, the cluster and the rights. */
+  const cluster = (secret?: Parameters<typeof fakeKubectl>[1]): Exec => {
+    const base = fakeKubectl([], secret);
+    return (cmd, args, o) => {
+      if (args.includes("get-contexts")) return { status: 0, stdout: "corp\n", stderr: "" } as ExecResult;
+      if (args.includes("can-i")) return { status: 0, stdout: "yes\n", stderr: "" } as ExecResult;
+      return base(cmd, args, o);
+    };
+  };
+  const check = (secret?: Parameters<typeof fakeKubectl>[1]) =>
+    doctor(root, "k8s", { exec: cluster(secret), nodeVersion: "22.23.5", k8s: { context: "corp" } }).find(
+      (c) => c.id === "existing-secret",
+    );
+
+  it("finds the Secret with every key the pods read, as up will", () => {
+    useSecret("shop-secrets");
+    expect(check()).toMatchObject({ state: "ok", detail: expect.stringContaining('"shop-secrets" in demo holds the 2 key(s)') });
+  });
+
+  it("says that it is missing, or which keys it lacks, before up refuses", () => {
+    useSecret("shop-secrets");
+    expect(check({ notFound: true })).toMatchObject({ state: "problem", fix: expect.stringContaining("secrets list") });
+    const short = check({ keys: [KEYS[1]] });
+    expect(short).toMatchObject({ state: "problem" });
+    expect(short?.detail).toContain(KEYS[0]);
+    expect(short?.detail).not.toContain(KEYS[1]);
+  });
+
+  it("warns when the Secret cannot be read, and says nothing without one", () => {
+    useSecret("shop-secrets");
+    expect(check({ forbidden: true })).toMatchObject({ state: "warning", detail: expect.stringContaining("Forbidden") });
+    useSecret(undefined);
+    expect(check()).toBeUndefined();
   });
 });

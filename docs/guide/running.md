@@ -122,7 +122,7 @@ npx plugbricks up --runtime k8s --context my-cluster
   Create it with External Secrets, a CSI driver, Sealed Secrets or `kubectl create secret generic`, with one key per line of
   `secrets list` (the key is the name of the variable).
 - `up` looks at the names of the keys first (never a value) and **refuses to start** while the Secret does not exist or lacks a
-  key, instead of leaving the pods in `CreateContainerConfigError`.
+  key, instead of leaving the pods in `CreateContainerConfigError`. `doctor --runtime k8s` makes the same check beforehand.
 - An export holds none of the platform's secrets: its README says which Secret to create.
 - An environment may name its own Secret (`environments/production.json`, [D53](../decisions.md)); Docker Compose keeps the
   file in `.secrets/`. Left for later: an `ExternalSecret` rendered by plugbricks, the rotation of a secret, and SOPS.

@@ -2885,7 +2885,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     this stage (an `ExternalSecret` that creates the Secret named here). Not verified against a real operator.
   - **Rotation.** It changes passwords of running services and restarts them: its own decision and tests.
   - **SOPS for Compose.** An external tool to install and check in `doctor`: when someone needs it.
-  - **`doctor`** does not check the Secret yet (`up` does).
+  - ~~**`doctor`** does not check the Secret yet (`up` does).~~ Done on 2026-12-04: `doctor` reads the names of its keys as `up`
+    does (the same function), and says that it is missing, which keys it lacks (a `problem`, with `secrets list` as the fix),
+    or that it cannot be read (a `warning`: the account may not get secrets). Checked in `test/existing-secret.test.ts`.
 - **Options considered.** `ExternalSecret` first, as proposed (tied to one operator and to its API version); both modes at once
   (a larger first stage).
 - **Checked.** `test/existing-secret.test.ts` (rendering, nothing written, the checks of `up` with a fake kubectl, the listing,

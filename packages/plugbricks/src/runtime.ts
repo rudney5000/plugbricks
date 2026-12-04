@@ -481,28 +481,49 @@ export const ROLLOUT_SLICE_SECONDS = 15;
  * Only the names of its keys are read, never a value.
  */
 function checkExistingSecret(deps: RuntimeDeps, root: string, target: string[], plan: Plan): void {
+  const r = existingSecretState((cmd, args) => run(deps, root, cmd, args), root, target, plan);
+  if (r.state === "unreadable") throw new PlugbricksError([failed("kubectl", r.command, r.result)]);
+  if (r.issue) throw new PlugbricksError([r.issue]);
+}
+
+/**
+ * What the company's Secret (D54) holds, for up and doctor: absent, short of keys the pods read, or complete. Reads the
+ * names of its keys only, never a value. "none" when the platform names no Secret, or reads no secret from it.
+ */
+export function existingSecretState(
+  exec: Exec,
+  root: string,
+  target: string[],
+  plan: Plan,
+):
+  | { state: "none"; issue?: undefined }
+  | { state: "complete"; secret: string; keys: number; issue?: undefined }
+  | { state: "not-found" | "keys-missing"; issue: Issue }
+  | { state: "unreadable"; command: string[]; result: ExecResult; issue?: undefined } {
   const name = plan.existingSecret;
-  if (name === undefined || plan.secrets.length === 0) return;
+  if (name === undefined || plan.secrets.length === 0) return { state: "none" };
   const args = [...kubectlBase(plan), "get", "secret", name, "--output", 'go-template={{range $k, $v := .data}}{{$k}}{{"\\n"}}{{end}}'];
-  const r = kubectl(deps, root, target, args);
+  const r = exec("kubectl", [...target, ...args], { cwd: root });
   if (r.status !== 0) {
     if (/NotFound|not found/i.test(r.stderr)) {
-      throw new PlugbricksError([issue("K8S_SECRET_NOT_FOUND", "", { secret: name, namespace: plan.namespace })]);
+      return { state: "not-found", issue: issue("K8S_SECRET_NOT_FOUND", "", { secret: name, namespace: plan.namespace }) };
     }
-    throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
+    return { state: "unreadable", command: [...target, ...args], result: r };
   }
   const present = new Set(r.stdout.split("\n").filter(Boolean));
   const missing = plan.secrets.map((s) => s.env).filter((env) => !present.has(env));
   if (missing.length) {
-    throw new PlugbricksError([
-      issue("K8S_SECRET_KEYS_MISSING", "", {
+    return {
+      state: "keys-missing",
+      issue: issue("K8S_SECRET_KEYS_MISSING", "", {
         secret: name,
         namespace: plan.namespace,
         count: String(missing.length),
         names: missing.sort().join(", "),
       }),
-    ]);
+    };
   }
+  return { state: "complete", secret: name, keys: plan.secrets.length };
 }
 
 function waitForRollout(deps: RuntimeDeps, root: string, target: string[], plan: Plan, name: string): void {
