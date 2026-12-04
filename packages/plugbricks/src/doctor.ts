@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, isBrickExternal, type Project } from "./platform.js";
-import { defaultExec, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
+import { defaultExec, existingSecretState, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
+import { planProject, type Plan } from "./plan.js";
 import { isRestrictedToCurrentUser, type RestrictOptions } from "./secrets.js";
 import { formatMessage } from "./messages.js";
 import { caCertificates, readCaBundle } from "./network.js";
@@ -38,6 +39,7 @@ export interface Check {
     | "router-image"
     | "network"
     | "rights"
+    | "existing-secret"
     | "kubectl"
     | "context"
     | "cluster";
@@ -276,6 +278,7 @@ function k8sChecks(project: Project | undefined, exec: Exec, root: string, targe
   checks.push(ok("cluster", "the cluster answers"));
 
   if (project) checks.push(rightsCheck(project, exec, root, flags, target));
+  if (project) checks.push(...secretCheck(project, exec, root, flags, target));
 
   if (project) {
     // A cluster pulls with the pull Secrets plugbricks renders (D51): their credentials must be in .secrets/registries/.
@@ -319,6 +322,48 @@ export const K8S_RIGHTS: [verb: string, resource: string][] = [
   ),
   ["list", "pods"],
 ];
+
+/**
+ * The Secret the company creates (D54), as up will find it: there, with every key the pods read. Only the names of its keys
+ * are read. Nothing when the platform names no Secret.
+ */
+function secretCheck(project: Project, exec: Exec, root: string, flags: string[], target: K8sTarget | undefined): Check[] {
+  let plan: Plan;
+  try {
+    plan = planProject(project, k8sPlacement(project, target));
+  } catch (e) {
+    // A plan that cannot be built is reported by generate and up, with its reasons; there is no Secret to check against.
+    if (e instanceof PlugbricksError) return [];
+    throw e;
+  }
+  const r = existingSecretState((cmd, args, o) => exec(cmd, args, { ...o, timeoutMs: 15_000 }), root, flags, plan);
+  switch (r.state) {
+    case "none":
+      return [];
+    case "complete":
+      return [ok("existing-secret", `the Secret "${r.secret}" in ${plan.namespace} holds the ${r.keys} key(s) the pods read`)];
+    case "not-found":
+      return [
+        problem(
+          "existing-secret",
+          r.issue.message,
+          "create it with your own tools (External Secrets, Sealed Secrets, kubectl): plugbricks secrets list --runtime k8s names its keys",
+        ),
+      ];
+    case "keys-missing":
+      return [
+        problem("existing-secret", r.issue.message, "add the keys to the Secret: plugbricks secrets list --runtime k8s names them all"),
+      ];
+    case "unreadable":
+      return [
+        warning(
+          "existing-secret",
+          `the Secret "${plan.existingSecret}" could not be read: ${(r.result.stderr || r.result.stdout).trim().split("\n")[0] ?? ""}`,
+          `check that this account may get secrets in ${plan.namespace}`,
+        ),
+      ];
+  }
+}
 
 /** The rights up and down need (D52), each asked of `kubectl auth can-i`; the missing ones by name. */
 function rightsCheck(project: Project, exec: Exec, root: string, flags: string[], target: K8sTarget | undefined): Check {
