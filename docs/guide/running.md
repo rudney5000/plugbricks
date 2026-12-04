@@ -71,6 +71,39 @@ Three optional fields of `platform.json` ([D51](../decisions.md)); without them,
 - **`router.image`**: a mirrored or rebuilt Cosmo router, with a digest only; `doctor` warns when it is not the
   version plugbricks checked.
 
+## Behind a company proxy
+
+Two optional fields of `platform.json` ([D63](../decisions.md)); without them, nothing changes.
+
+```json
+{
+  "network": {
+    "proxy": { "http": "http://proxy.example.com:3128", "https": "http://proxy.example.com:3128", "noProxy": [".example.com", "10.0.0.0/8"] },
+    "caCertificates": "certs/company-ca.pem"
+  }
+}
+```
+
+- **`network.proxy`** gives every container of the platform (the services, the provision and wait tasks, the router) the
+  proxy variables. The platform's own services, `localhost` and, on Kubernetes, the names of the cluster are always kept out
+  of the proxy; `noProxy` adds yours. The address carries no user name or password: `platform.json` is read by everyone who
+  reads the project, and a proxy that asks for credentials is not supported yet.
+- **`network.caCertificates`** is a PEM file of the project with the certification authorities that a service must trust to
+  call your internal HTTPS addresses. It is mounted read-only in every container, and named by `SSL_CERT_FILE`,
+  `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE`. Put **all** the authorities a service needs in it, not only the company's:
+  the first and the last replace the system's list (`NODE_EXTRA_CA_CERTS` adds to it). A file with a private key in it is
+  refused. Change the file and run `up` again: the containers are recreated.
+- A brick's own `environment` wins over what is given here. `doctor` checks that the file is readable and valid, and warns a
+  month before an authority expires.
+
+What this does not do: the **pulls of images** are made by the Docker daemon and by the cluster, so their proxy is set there
+(the daemon's `proxies` in `~/.docker/config.json` or its service file, the nodes' for Kubernetes); an **image built with
+`create`** does not read these settings while it is built (`docker build --build-arg HTTPS_PROXY=...` carries the proxy); a
+**Java** image such as Keycloak reads its own trust store; and `curl` reads only the lower-case `http_proxy` for an `http://`
+address, which is not set (it would send the health checks of the bricks, which run the BusyBox `wget` against `localhost`, to
+the proxy): a brick that needs it sets `http_proxy` in its own `environment`. Python 3.13 and later refuse an authority that
+lacks the `keyUsage` extension.
+
 ## Leaving: `export`
 
 ```bash

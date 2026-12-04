@@ -72,6 +72,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - Kubernetes in a namespace you are given: `kubernetes.namespace` in `platform.json` or `--namespace`, used as it is
   and never created; every object gets the platform's name as a prefix, so the namespace may be shared, and `down`
   removes only this platform's objects; `doctor` checks the rights with `kubectl auth can-i` (D52).
+- Behind a company proxy: `network.proxy` and `network.caCertificates` in `platform.json` give every container of the platform
+  the proxy variables (the platform's own services always kept out of the proxy) and a mounted bundle of certification
+  authorities, on Docker Compose and on Kubernetes, kept by `export` and checked by `doctor` (D63).
 
 ### Writing a service
 
