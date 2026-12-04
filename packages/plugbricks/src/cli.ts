@@ -18,6 +18,7 @@ import {
   type StatusResult,
   type VolumeRef,
 } from "./platform.js";
+import { isEnvironmentName, withEnvironment } from "./environment.js";
 import { liveStatusText } from "./live.js";
 import { startAdmin } from "./admin/server.js";
 import { platformOidcIssuer } from "./plan.js";
@@ -95,6 +96,8 @@ Options:
   --allow-context <name> Lets --context name a protected cluster ("platform", "k3d-platform")
   --namespace <name>     With --runtime k8s: an existing namespace for this run, instead of kubernetes.namespace of
                          platform.json; it is used as it is, never created (D52)
+  --env <name>           Read platform.json with the overlay environments/<name>.json (D53); PLUGBRICKS_ENV does
+                         the same. The commands that change platform.json never read an environment
   --issuer <url>         With admin: the OIDC issuer to sign in with (default: the platform's own oidc provider)
   --client-id <id>       With admin: the OIDC client of the admin (required without --dev); a confidential client's
                          secret is read from PLUGBRICKS_OIDC_CLIENT_SECRET
@@ -120,7 +123,7 @@ function printIssues(io: Io, issues: Issue[]): void {
 
 /** The declared state, as `plugbricks status` prints it. */
 function printDeclared(io: Io, s: StatusResult): void {
-  io.stdout(`Platform ${s.name}: ${s.bricks.length} brick(s)`);
+  io.stdout(`Platform ${s.name}${s.environment !== undefined ? ` (environment ${s.environment})` : ""}: ${s.bricks.length} brick(s)`);
   for (const b of s.bricks) {
     const parts = [
       ...(b.enabled ? [] : ["disabled"]),
@@ -182,6 +185,7 @@ export function main(argv: string[], io: Io): number {
           kubeconfig: { type: "string" },
           "allow-context": { type: "string" },
           namespace: { type: "string" },
+          env: { type: "string" },
           "prune-volumes": { type: "boolean" },
           yes: { type: "boolean", short: "y" },
           kind: { type: "string" },
@@ -252,6 +256,15 @@ export function main(argv: string[], io: Io): number {
       optionFor(opt, "up", "down", "status", "admin", "doctor", "logs", "exec");
       if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: `--${opt} only applies with --runtime k8s` });
     }
+    // The environment (D53): --env, or PLUGBRICKS_ENV for the commands that read one. The commands that change
+    // platform.json ignore the variable (it is set for a whole shell) and refuse the option.
+    const ENVIRONMENT_COMMANDS = ["generate", "up", "down", "status", "doctor", "logs", "exec", "export"];
+    if (values.env !== undefined) optionFor("env", ...ENVIRONMENT_COMMANDS);
+    const fromVariable = process.env.PLUGBRICKS_ENV?.trim();
+    const environment = values.env ?? (ENVIRONMENT_COMMANDS.includes(command) && fromVariable ? fromVariable : undefined);
+    if (environment !== undefined && !isEnvironmentName(environment)) {
+      throw new PlugbricksError([issue("ENVIRONMENT_NAME_INVALID", "", { name: environment })]);
+    }
     if (values.namespace !== undefined) {
       optionFor("namespace", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export");
       if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: "--namespace only applies with --runtime k8s" });
@@ -269,8 +282,11 @@ export function main(argv: string[], io: Io): number {
     const deps: RuntimeDeps = { ...io.runtime, k8s, log: (l) => io.stdout(l) };
 
     // Commands that change the platform run one at a time, from a terminal or from the admin (D16).
-    if (CHANGING_COMMANDS.has(command)) return withPlatformLock(root, [command, ...args].join(" "), () => run(command));
-    return run(command);
+    const inEnvironment = <T>(fn: () => T): T => withEnvironment(environment, fn);
+    if (CHANGING_COMMANDS.has(command)) {
+      return withPlatformLock(root, [command, ...args].join(" "), () => inEnvironment(() => run(command)));
+    }
+    return inEnvironment(() => run(command));
 
     /**
      * Adds first what the brick at `dir` needs from bricks/ (D26), once the person agreed: in a terminal they are
