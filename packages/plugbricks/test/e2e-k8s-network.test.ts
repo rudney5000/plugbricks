@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { through } from "./helpers/graphql.js";
+import { through, until } from "./helpers/graphql.js";
 import { cleanUpAfterAll, cli, kc, project, ready, viaRouter, why, workRoot } from "./helpers/k8s-e2e.js";
 import { company, GIVEN_SCRIPT, openssl, OUTSIDE_SCRIPT, PROXY, SECURE_SCRIPT, writeNetworkLab } from "./helpers/network-lab.js";
 import { readCaBundle } from "../src/network.js";
@@ -35,6 +35,16 @@ describe("company networks on Kubernetes (D63)", () => {
         return { status: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
       };
 
+      // The first call from a pod to a Service that has just been created can fail for a few seconds, whatever is behind it
+      // (the cluster's network is not programmed yet: CI met a timeout on the proxy's own Service). Asked again, for two
+      // minutes at most, until it answers as expected; the last answer is what the assertion shows when it never does.
+      type Answer = { status: number | null; out: string; err: string };
+      const eventually = async (what: string, run: () => Answer, expected: string): Promise<Answer> => {
+        let last = run();
+        await until(what, async () => ((last = run()), last.out === expected), 120_000).catch(() => undefined);
+        return last;
+      };
+
       // What a pod is given.
       const given = JSON.parse(python(GIVEN_SCRIPT).out) as Record<string, string | boolean | null>;
       expect(given.HTTP_PROXY).toBe(PROXY);
@@ -62,9 +72,13 @@ describe("company networks on Kubernetes (D63)", () => {
       expect(given.writable, "the bundle is mounted read-only").toBe(false);
 
       // Outside the platform: through the proxy. Inside: direct, over TLS, trusted through the bundle, and not without it.
-      const outside = python(OUTSIDE_SCRIPT);
+      const outside = await eventually(
+        "the proxy to answer through its Service",
+        () => python(OUTSIDE_SCRIPT),
+        "via-proxy:http://outside.example.test/some/path",
+      );
       expect(outside.out, outside.err).toBe("via-proxy:http://outside.example.test/some/path");
-      const secure = python(SECURE_SCRIPT);
+      const secure = await eventually("the HTTPS server to answer through its Service", () => python(SECURE_SCRIPT), "secure-ok");
       expect(secure.out, secure.err).toBe("secure-ok");
       const without = python(SECURE_SCRIPT, "env", "-u", "SSL_CERT_FILE");
       expect(without.status).not.toBe(0);
