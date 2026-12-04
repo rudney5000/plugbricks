@@ -151,6 +151,10 @@ npx plugbricks up --runtime k8s --context my-cluster --env production
   address your server expects (`postgres://orders:...@db.example.com:5432/orders`).
 - Give them in `.secrets/secrets.env` (one `PB_NAME=value` line each, with no space, quote or `$`), or, on Kubernetes, in the
   Secret that you create ([above](#secrets-that-your-company-creates)). `generate` and `up` refuse to go on until they are there.
+- Behind a proxy ([`network.proxy`](#behind-a-company-proxy)), add your server to `network.noProxy`
+  (`db.corp.example.com`, or `.corp.example.com`): plugbricks cannot know its address, which is in a secret, and an HTTP
+  client such as the one of an S3 library would otherwise send its calls to the proxy.
+- `doctor` leaves the brick's images out, and `status --runtime` shows it as served by a system of your own.
 - A brick that serves a subgraph or web pages, or provides `oidc`, cannot be external. Left for later: plugbricks creating the
   role and the database itself, and an identity provider of your own.
 

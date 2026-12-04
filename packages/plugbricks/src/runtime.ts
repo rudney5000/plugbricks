@@ -28,7 +28,16 @@ import {
   type LiveStatus,
 } from "./live.js";
 import { initContainerName, loadInstalledBricks, planProject, serviceName, volumeName, type Plan } from "./plan.js";
-import { confirmPruned, isBrickEnabled, PlugbricksError, readProject, volumesToPrune, type Project, type VolumeRef } from "./platform.js";
+import {
+  confirmPruned,
+  isBrickEnabled,
+  isBrickExternal,
+  PlugbricksError,
+  readProject,
+  volumesToPrune,
+  type Project,
+  type VolumeRef,
+} from "./platform.js";
 import { registryConfigs } from "./registries.js";
 import { ensureSecrets, SECRETS_DIR, SECRETS_FILE, writePrivateFile, type RestrictOptions } from "./secrets.js";
 
@@ -824,6 +833,10 @@ function* statusSteps(root: string, runtime: Runtime, problems: Issue[], deps: R
         service: service.name,
       })),
     }));
+  // Served by a system of the company's (D55): reported as such, with nothing to observe here.
+  const servedElsewhere = Object.entries(project.lock.bricks)
+    .filter(([brick]) => isBrickEnabled(project.platform, brick) && isBrickExternal(project.platform, brick))
+    .map(([brick, locked]) => ({ name: brick, tags: locked.tags ?? [] }));
   // No progress lines (the drivers run quietly): stdout may be a JSON document.
   const call = (cmd: string, args: string[]): StatusCall => ({ cmd, args, cwd: dir });
 
@@ -856,6 +869,7 @@ function* statusSteps(root: string, runtime: Runtime, problems: Issue[], deps: R
       problems,
       tags,
       disabled,
+      servedElsewhere,
       ...composeLiveInput(plan, listed.stdout, inspectText),
     });
   }
@@ -883,6 +897,7 @@ function* statusSteps(root: string, runtime: Runtime, problems: Issue[], deps: R
       problems,
       tags,
       disabled,
+      servedElsewhere,
       ...k8sLiveInput(plan, listed.stdout),
     });
   } catch (e) {
