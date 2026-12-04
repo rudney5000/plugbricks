@@ -1,0 +1,75 @@
+{
+  "description": "network.proxy and network.caCertificates (D63): every service, task and the router gets the proxy variables, the bundle mounted read-only and a label, on Compose and on Kubernetes; the bundle sits beside compose.yaml and in a ConfigMap; a second generate changes nothing",
+  "steps": [
+    {
+      "run": [
+        "init",
+        "--name",
+        "demo"
+      ]
+    },
+    {
+      "run": [
+        "add",
+        "examples/postgres"
+      ]
+    },
+    {
+      "run": [
+        "add",
+        "examples/orders-api"
+      ]
+    },
+    {
+      "mutate": {
+        "patchJson": {
+          "file": "platform.json",
+          "set": {
+            "network": {
+              "proxy": {
+                "http": "http://proxy.corp.example:3128",
+                "https": "http://proxy.corp.example:3128",
+                "noProxy": [
+                  ".corp.example",
+                  "10.0.0.0/8"
+                ]
+              },
+              "caCertificates": "certs/company-ca.pem"
+            }
+          }
+        }
+      }
+    },
+    {
+      "mutate": {
+        "writeText": {
+          "file": "certs/company-ca.pem",
+          "text": "-----BEGIN CERTIFICATE-----\nMIIDcTCCAlmgAwIBAgIURntOgftrX3YYatakEBX/dsNTptkwDQYJKoZIhvcNAQEL\nBQAwRzEqMCgGA1UEAwwhcGx1Z2JyaWNrcyB0ZXN0IGNvbXBhbnkgYXV0aG9yaXR5\nMRkwFwYDVQQKDBBwbHVnYnJpY2tzIHRlc3RzMCAXDTI2MTIwNDA3Mjg1M1oYDzIx\nMjYxMTEwMDcyODUzWjBHMSowKAYDVQQDDCFwbHVnYnJpY2tzIHRlc3QgY29tcGFu\neSBhdXRob3JpdHkxGTAXBgNVBAoMEHBsdWdicmlja3MgdGVzdHMwggEiMA0GCSqG\nSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCytkXqZiEb0j2orne103jT2FC0tnyMHjT6\nGJVGboARlSkZn5dMWHuR+GtdwmUGN354Z+Kx5n7xbegf8Wo4qkcj3iy1rKqgLVQX\nChewe/qa/EWtMlXbfmLpcfKehOMsq7NTC0N8m+J9iKo+7WGlFsqrAggfcJi6v3Qf\nYk3M2tjtusca5HPxf19fFYL2vW92nuCLEOxtnsfgXqdfhAT1hcs8HWJmDWRjN++U\nsNseyd4DvB/JCi8MASDR1plT+xw98D1G368aRWSLFkm1K6FzXyUYf46548j+cEMI\nD0hryWTUKKt2SXq9g/ZQAzbCaGNvBMw7ZtWzXo6rg8oZ66xH5p8FAgMBAAGjUzBR\nMB0GA1UdDgQWBBSmnmCkDno/rxZTK85V7R2TQrnY5DAfBgNVHSMEGDAWgBSmnmCk\nDno/rxZTK85V7R2TQrnY5DAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA\nA4IBAQBSuAbK9fAPj1LZzCCalCTe+tKySBGXUBf/n2wjwokw9s2RqCDZOvE3C4of\nUJpFyHGbZ8ITFwOeaHquIhBgpJOi6ypU5MOapQGiZpqLCRqyvL3a+ZsUXQAgACub\nbdVmjEVvRb7mEciOYsSI9FuAldhEK4d+wDvjRhOsMlJn25qzra1iN5fWR9MAL9ES\nMtcDx+hFN9lF8XGHP8RBL2e0qVPVxjmQJgE+bqSKJuDCC05WE7iFPfYdO8Yn0aR5\nBBjgXEflIOwTSBK72CGk7kFaNaZFPe0w4vBMQUYTjwwijIzLp8CGZb/nEIxsBj2k\nPJiLDVqf/6w2wSOP0enk6QX2B3pm\n-----END CERTIFICATE-----\n"
+        }
+      }
+    },
+    {
+      "run": [
+        "generate"
+      ],
+      "stdout": "Created 2 secret(s)"
+    },
+    {
+      "run": [
+        "generate"
+      ],
+      "unchanged": true
+    },
+    {
+      "run": [
+        "generate",
+        "--runtime",
+        "k8s"
+      ]
+    }
+  ],
+  "exists": [
+    ".generated/compose/network/ca-bundle.pem",
+    ".generated/k8s/resources.yaml"
+  ]
+}

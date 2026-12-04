@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path, { basename, dirname, join, resolve, sep } from "node:path";
+import { checkNetworkSettings, type NetworkSettings } from "./network.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { dependencyScopes } from "./authorization.js";
 import { composeSubgraphs, composerVersion, type FederationLock, type SubgraphInput } from "./federation.js";
@@ -55,6 +56,8 @@ export interface Platform {
   kubernetes?: { namespace?: string };
   /** A mirror per source registry, and whether only the listed registries are allowed (D51). */
   images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };
+  /** The way out of a company network (D63): a proxy and a bundle of certification authorities, given to every container. */
+  network?: NetworkSettings;
   /** webPort: the loopback port of a web brick's pages (D17), written by add. */
   bricks: Record<string, { source: string; enabled?: boolean; webPort?: number }>;
 }
@@ -373,7 +376,7 @@ export function readProject(root: string): Project {
   }
   checkVolumeLists(l);
   checkWebPorts(p);
-  const imageIssues = checkImageSettings(p);
+  const imageIssues = [...checkImageSettings(p), ...checkNetworkSettings(p)];
   if (imageIssues.length) throw new PlugbricksError(imageIssues);
   return { root: dir, platform: p, lock: l };
 }
