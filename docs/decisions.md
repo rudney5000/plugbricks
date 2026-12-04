@@ -3193,6 +3193,15 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - `test/ci-workflow.test.ts` keeps what must not drift: those names, every `e2e-*.test.ts` file named in a job (a new file
     that no job runs fails the unit tests), and one cluster name per shard.
   - The example APIs' steps are a local action, `.github/actions/example-apis`, used by the Linux job and by macOS and Windows.
+  - **One retry, for the Kubernetes tests only** (2026-12-04). The first call from a pod to a Service that has just been
+    created can fail on a cluster whose network is not yet programmed: it cost a run of six minutes three times in two days (a
+    `curl` timeout in the test of the stores, one in that of the network, a Docker Hub timeout), and a re-run of the job
+    cleared each. The step runs vitest with `--retry=1`: a test that fails twice fails the job, and one that passes on its
+    second try is named afterwards (`scripts/retried-tests.mjs`, from vitest's JSON report): a `::warning` in the log of the
+    job and a table in its summary, with the first failure. So a retry is never silent, and a test that needs one every week
+    shows. Each Kubernetes test begins by deleting its namespace, so the second try starts clean. Nothing else retries: a
+    Docker or a unit test that needs a second try is a bug to see, and `test/ci-workflow.test.ts` fails when `--retry`
+    appears outside the Kubernetes job.
 - **Tested.** On this machine, each new file alone: the three Docker files (the third apart from the test of D33, see
   below), the three Kubernetes files on k3d clusters made for the purpose, with the same results as the files they come from;
   the unit tests of every package; the guard test fails when a shard is left out of the list and when a required name changes.

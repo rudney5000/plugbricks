@@ -191,8 +191,18 @@ jobs:
           echo "PLUGBRICKS_K8S_CONTEXT=k3d-$CLUSTER" >> "$GITHUB_ENV"
           echo "PLUGBRICKS_K8S_KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
 
+      # One retry, for these tests only: the first call from a pod to a Service that has just been created can fail on a
+      # cluster whose network is not yet programmed, and a failed run costs six minutes. A test that failed twice fails the
+      # job; one that passed on its second try is named in the next step, as a warning, so that it is never hidden.
+      # Each test starts by deleting its namespace, so a second try starts clean.
       - name: Kubernetes end-to-end test
-        run: npm test -w plugbricks -- e2e-k8s-${{ matrix.shard }}
+        run: >-
+          npm test -w plugbricks -- e2e-k8s-${{ matrix.shard }} --retry=1
+          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/k8s-results.json"
+
+      - name: Say which tests needed a retry
+        if: always()
+        run: node scripts/retried-tests.mjs "$RUNNER_TEMP/k8s-results.json"
 
       - name: Cluster state after a failure
         if: failure()
