@@ -10,6 +10,15 @@ import {
 } from "../plan.js";
 import { isText, PlugbricksError } from "../platform.js";
 import { toYaml, toYamlDocuments, type Yaml } from "../yaml.js";
+import {
+  NETWORK_CA_ANNOTATION,
+  NETWORK_CA_CONFIGMAP,
+  NETWORK_CA_FILE,
+  NETWORK_CA_MOUNT,
+  NETWORK_CA_VOLUME,
+  networkEnv,
+  networkEnvValues,
+} from "../network.js";
 import { pullSecretName, pullSecretsFor } from "../registries.js";
 import {
   escapeDollars,
@@ -99,6 +108,19 @@ function envList(values: Record<string, Value>, secret: string): Yaml[] | undefi
 
 const scriptsVolume = (capability: string) => `scripts-${capability}`;
 
+// What the network settings (D63) add to every pod: the proxy and the bundle's variables under what the container sets
+// itself, the bundle's ConfigMap mounted read-only in every container, and an annotation that restarts the pod when the
+// bundle changes (a mounted ConfigMap is updated in place, but a process reads its authorities once).
+/** The ConfigMap of the bundle, with the prefix of a given namespace (D52). */
+export const networkCaConfigMap = (plan: Plan) => plan.namePrefix + NETWORK_CA_CONFIGMAP;
+const withNetwork = (values: Record<string, Value>, plan: Plan): Record<string, Value> => ({ ...networkEnvValues(plan, "k8s"), ...values });
+const caMounts = (plan: Plan): Yaml[] =>
+  plan.network?.ca ? [{ name: NETWORK_CA_VOLUME, mountPath: NETWORK_CA_MOUNT, readOnly: true }] : [];
+const caVolumes = (plan: Plan): Yaml[] =>
+  plan.network?.ca ? [{ name: NETWORK_CA_VOLUME, configMap: { name: networkCaConfigMap(plan), defaultMode: 0o444 } }] : [];
+const caAnnotations = (plan: Plan): Record<string, string> | undefined =>
+  plan.network?.ca ? { [NETWORK_CA_ANNOTATION]: plan.network.ca.sha256 } : undefined;
+
 /** imagePullSecrets of a pod: the Secrets of the registries its images are on (D51), or nothing. */
 function imagePullSecrets(images: string[], plan: Plan): Yaml[] | undefined {
   const names = pullSecretsFor(images, plan);
@@ -116,19 +138,29 @@ function initContainers(s: PlanService, plan: Plan): { containers: Yaml[]; volum
         image: r.wait.image,
         command: ["/bin/sh", "-c", escapeDollars(WAIT_SCRIPT), WAIT_ARGV0],
         args: r.wait.exec.map(escapeDollars),
-        env: [
-          { name: "PB_WAIT_FOR", value: `${cap} from ${r.providerService} (for ${r.consumer})` },
-          { name: "PB_WAIT_INTERVAL", value: String(r.wait.intervalSeconds) },
-          { name: "PB_WAIT_TIMEOUT", value: String(r.wait.timeoutSeconds) },
-        ],
+        env: envList(
+          withNetwork(
+            {
+              PB_WAIT_FOR: [`${cap} from ${r.providerService} (for ${r.consumer})`],
+              PB_WAIT_INTERVAL: [String(r.wait.intervalSeconds)],
+              PB_WAIT_TIMEOUT: [String(r.wait.timeoutSeconds)],
+            },
+            plan,
+          ),
+          secretName(plan),
+        ),
+        volumeMounts: caMounts(plan).length ? caMounts(plan) : undefined,
       });
     }
     containers.push({
       name: initContainerName("provision", cap),
       image: r.provision.image,
       command: r.provision.command.map(escapeDollars),
-      env: envList(r.provision.env, secretName(plan)),
-      volumeMounts: r.provision.scripts ? [{ name: scriptsVolume(cap), mountPath: PROVISION_MOUNT, readOnly: true }] : undefined,
+      env: envList(withNetwork(r.provision.env, plan), secretName(plan)),
+      volumeMounts:
+        r.provision.scripts || plan.network?.ca
+          ? [...(r.provision.scripts ? [{ name: scriptsVolume(cap), mountPath: PROVISION_MOUNT, readOnly: true }] : []), ...caMounts(plan)]
+          : undefined,
     });
     if (r.provision.scripts) {
       const sc = plan.scripts.find((x) => x.name === r.provision.scripts)!;
@@ -190,7 +222,11 @@ function probe(s: PlanService, startup: boolean): Yaml {
 function deployment(s: PlanService, plan: Plan): Yaml {
   const init = initContainers(s, plan);
   const podLabels = { ...labels(plan, s.brick), [SERVICE_LABEL]: s.name };
-  const volumes = [...s.volumes.map((v) => ({ name: v.volume, persistentVolumeClaim: { claimName: v.volume } })), ...init.volumes];
+  const volumes = [
+    ...s.volumes.map((v) => ({ name: v.volume, persistentVolumeClaim: { claimName: v.volume } })),
+    ...init.volumes,
+    ...caVolumes(plan),
+  ];
   return {
     apiVersion: "apps/v1",
     kind: "Deployment",
@@ -201,7 +237,7 @@ function deployment(s: PlanService, plan: Plan): Yaml {
       strategy: s.volumes.length ? { type: "Recreate" } : undefined,
       selector: { matchLabels: { [SERVICE_LABEL]: s.name } },
       template: {
-        metadata: { labels: podLabels },
+        metadata: { labels: podLabels, annotations: caAnnotations(plan) },
         spec: {
           imagePullSecrets: imagePullSecrets([s.image, ...init.containers.map((c) => (c as { image: string }).image)], plan),
           initContainers: init.containers.length ? init.containers : undefined,
@@ -212,11 +248,17 @@ function deployment(s: PlanService, plan: Plan): Yaml {
               // Kubernetes "args": what the image's entrypoint receives (D41). "$$" is a literal "$".
               args: s.args?.map(escapeDollars),
               ports: [{ containerPort: s.port }, ...s.extraPorts.map((p) => ({ containerPort: p.port }))],
-              env: envList(serviceEnv(s, plan, `http://${plan.router?.name}:${plan.router?.port}/graphql`), secretName(plan)),
+              env: envList(
+                withNetwork(serviceEnv(s, plan, `http://${plan.router?.name}:${plan.router?.port}/graphql`), plan),
+                secretName(plan),
+              ),
               // Readiness only, never liveness: a slow dependency must not get the pod killed.
               readinessProbe: s.healthcheck ? probe(s, false) : undefined,
               startupProbe: s.healthcheck && s.healthcheck.startPeriodSeconds > 0 ? probe(s, true) : undefined,
-              volumeMounts: s.volumes.length ? s.volumes.map((v) => ({ name: v.volume, mountPath: v.mountPath })) : undefined,
+              volumeMounts:
+                s.volumes.length || plan.network?.ca
+                  ? [...s.volumes.map((v) => ({ name: v.volume, mountPath: v.mountPath })), ...caMounts(plan)]
+                  : undefined,
             },
           ],
           volumes: volumes.length ? volumes : undefined,
@@ -269,6 +311,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
             annotations: {
               "plugbricks/router-config-sha256": r.configSha256,
               ...(r.auth ? { "plugbricks/router-auth-sha256": r.auth.yamlSha256 } : {}),
+              ...caAnnotations(plan),
             },
           },
           spec: {
@@ -283,11 +326,18 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
                     image: r.auth.wait.image,
                     command: ["/bin/sh", "-c", escapeDollars(WAIT_SCRIPT), WAIT_ARGV0],
                     args: r.auth.wait.exec.map(escapeDollars),
-                    env: [
-                      { name: "PB_WAIT_FOR", value: `oidc from ${r.auth.service} (for the router)` },
-                      { name: "PB_WAIT_INTERVAL", value: String(r.auth.wait.intervalSeconds) },
-                      { name: "PB_WAIT_TIMEOUT", value: String(r.auth.wait.timeoutSeconds) },
-                    ],
+                    env: envList(
+                      withNetwork(
+                        {
+                          PB_WAIT_FOR: [`oidc from ${r.auth.service} (for the router)`],
+                          PB_WAIT_INTERVAL: [String(r.auth.wait.intervalSeconds)],
+                          PB_WAIT_TIMEOUT: [String(r.auth.wait.timeoutSeconds)],
+                        },
+                        plan,
+                      ),
+                      secretName(plan),
+                    ),
+                    volumeMounts: caMounts(plan).length ? caMounts(plan) : undefined,
                   },
                 ]
               : undefined,
@@ -296,7 +346,12 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
                 name: r.name,
                 image: r.image,
                 ports: [{ name: "graphql", containerPort: ROUTER_CONTAINER_PORT }],
-                env: Object.entries(routerEnv(r.allowedOrigins, r.auth !== undefined)).map(([name, value]) => ({ name, value })),
+                env: Object.entries({ ...networkEnv(plan, "k8s"), ...routerEnv(r.allowedOrigins, r.auth !== undefined) }).map(
+                  ([name, value]) => ({
+                    name,
+                    value,
+                  }),
+                ),
                 readinessProbe: {
                   httpGet: { path: ROUTER_READY_PATH, port: ROUTER_CONTAINER_PORT },
                   periodSeconds: 5,
@@ -317,10 +372,10 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
                   allowPrivilegeEscalation: false,
                   capabilities: { drop: ["ALL"] },
                 },
-                volumeMounts: [{ name: "config", mountPath: ROUTER_CONFIG_DIR, readOnly: true }],
+                volumeMounts: [{ name: "config", mountPath: ROUTER_CONFIG_DIR, readOnly: true }, ...caMounts(plan)],
               },
             ],
-            volumes: [{ name: "config", configMap: { name: routerConfigMap(plan), defaultMode: 0o444 } }],
+            volumes: [{ name: "config", configMap: { name: routerConfigMap(plan), defaultMode: 0o444 } }, ...caVolumes(plan)],
           },
         },
       },
@@ -339,6 +394,17 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
   const namespace: Yaml = { apiVersion: "v1", kind: "Namespace", metadata: { name: plan.platform, labels: labels(plan) } };
   const docs: Yaml[] = [
     ...plan.scripts.map((sc) => configMap(sc, plan)),
+    // The bundle of certification authorities (D63): public certificates, so a ConfigMap and not a Secret.
+    ...(plan.network?.ca
+      ? [
+          {
+            apiVersion: "v1",
+            kind: "ConfigMap",
+            metadata: meta(plan, networkCaConfigMap(plan)),
+            data: { [NETWORK_CA_FILE]: plan.network.ca.data },
+          },
+        ]
+      : []),
     ...plan.volumes.map((v) => ({
       apiVersion: "v1",
       kind: "PersistentVolumeClaim",

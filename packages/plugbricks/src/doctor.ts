@@ -7,6 +7,7 @@ import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, type Project 
 import { defaultExec, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
 import { isRestrictedToCurrentUser, type RestrictOptions } from "./secrets.js";
 import { formatMessage } from "./messages.js";
+import { caCertificates, readCaBundle } from "./network.js";
 import { PLATFORM_DEFAULTS } from "./schemas.js";
 import { ROUTER_IMAGE } from "./drivers/common.js";
 import {
@@ -35,6 +36,7 @@ export interface Check {
     | "images"
     | "registries"
     | "router-image"
+    | "network"
     | "rights"
     | "kubectl"
     | "context"
@@ -55,6 +57,8 @@ export interface DoctorDeps {
   restrict?: RestrictOptions;
   /** Whether the machine's Docker client is logged in to a registry (D51); tests pass their own. */
   loggedIn?: (host: string) => boolean;
+  /** The date the authorities of network.caCertificates are compared with (D63); tests pass their own. */
+  now?: () => Date;
 }
 
 const ok = (id: Check["id"], detail: string): Check => ({ id, state: "ok", detail });
@@ -363,6 +367,44 @@ function rightsCheck(project: Project, exec: Exec, root: string, flags: string[]
   return ok("rights", `${where}: every right up and down need`);
 }
 
+const DAY_MS = 86_400_000;
+/** A certification authority that expires within this many days is reported before it does. */
+const CA_EXPIRY_WARNING_DAYS = 30;
+
+/**
+ * The network settings (D63): the file of authorities must be readable and hold valid certificates, and none may have
+ * expired (every TLS call of the platform to an internal service would fail) nor expire within a month.
+ */
+function networkCheck(project: Project, now: Date): Check | undefined {
+  const n = project.platform.network;
+  if (!n) return undefined;
+  const proxy = n.proxy
+    ? `proxy ${[n.proxy.http, n.proxy.https].filter((p, i, all) => p !== undefined && all.indexOf(p) === i).join(" and ")}`
+    : "";
+  if (n.caCertificates === undefined)
+    return ok("network", `${proxy}: every container is given it, and keeps the platform's own services out of it`);
+  const bundle = readCaBundle(project.root, n.caCertificates);
+  if (!bundle.ok) return problem("network", bundle.issue.message, `fix or replace ${n.caCertificates}: it is mounted in every container`);
+  const certs = caCertificates(project.root, n.caCertificates);
+  const expired = certs.filter((c) => c.validTo.getTime() < now.getTime());
+  if (expired.length)
+    return problem(
+      "network",
+      `${n.caCertificates}: ${expired.map((c) => `${c.subject} expired on ${c.validTo.toISOString().slice(0, 10)}`).join("; ")}`,
+      `replace ${n.caCertificates} with the current authorities of your company: a service that trusts an expired one refuses every certificate it signed`,
+    );
+  const first = certs.reduce((a, b) => (a.validTo.getTime() <= b.validTo.getTime() ? a : b));
+  const days = Math.floor((first.validTo.getTime() - now.getTime()) / DAY_MS);
+  const what = `${n.caCertificates}: ${certs.length} certificate(s), the first to expire (${first.subject}) on ${first.validTo.toISOString().slice(0, 10)}`;
+  if (days < CA_EXPIRY_WARNING_DAYS)
+    return warning(
+      "network",
+      `${what}, in ${days} day(s)`,
+      `get the renewed authority from your company before then, and replace ${n.caCertificates}`,
+    );
+  return ok("network", `${proxy ? `${proxy}; ` : ""}${what}`);
+}
+
 /** Every check, in order; a check that depends on a failed one is left out rather than reported twice. */
 export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): Check[] {
   const exec = deps.exec ?? defaultExec;
@@ -418,6 +460,9 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
           ),
     );
   }
+
+  const network = project && networkCheck(project, (deps.now ?? (() => new Date()))());
+  if (network) checks.push(network);
 
   const portFree = deps.portFree ?? defaultPortFree;
   const loggedIn = deps.loggedIn ?? ((h: string) => dockerLoggedIn(h));

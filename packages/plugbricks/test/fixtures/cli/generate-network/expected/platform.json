@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rudney5000/plugbricks/main/packages/plugbricks/schemas/platform.schema.json",
+  "bricks": {
+    "orders-api": {
+      "source": "examples/orders-api"
+    },
+    "postgres": {
+      "source": "examples/postgres"
+    }
+  },
+  "name": "demo",
+  "router": {
+    "port": 4000
+  },
+  "network": {
+    "proxy": {
+      "http": "http://proxy.corp.example:3128",
+      "https": "http://proxy.corp.example:3128",
+      "noProxy": [
+        ".corp.example",
+        "10.0.0.0/8"
+      ]
+    },
+    "caCertificates": "certs/company-ca.pem"
+  }
+}

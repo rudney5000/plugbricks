@@ -1,3 +1,4 @@
+import { COMPOSE_NETWORK_CA, NETWORK_CA_DIR, NETWORK_CA_LABEL, NETWORK_CA_MOUNT, networkEnv, networkEnvValues } from "../network.js";
 import type { Plan, PlanRequirement, PlanRouter, PlanService, Value } from "../plan.js";
 import { toYaml, type Yaml } from "../yaml.js";
 import {
@@ -61,13 +62,26 @@ export const EXPORTED_HEADER =
 
 const seconds = (n: number) => `${n}s`;
 
+// What the network settings (D63) add to every container: the proxy and the bundle's variables under what the container
+// sets itself, the folder of the bundle mounted read-only, and a label that makes a changed bundle recreate the container
+// (a bind mount does not change the container's configuration when the file behind it does).
+const withNetwork = (values: Record<string, Value>, plan: Plan): Record<string, Value> => ({
+  ...networkEnvValues(plan, "compose"),
+  ...values,
+});
+const caVolumes = (plan: Plan): Yaml[] =>
+  plan.network?.ca ? [{ type: "bind", source: `./${NETWORK_CA_DIR}`, target: NETWORK_CA_MOUNT, read_only: true }] : [];
+const caLabels = (plan: Plan): Record<string, string> | undefined =>
+  plan.network?.ca ? { [NETWORK_CA_LABEL]: plan.network.ca.sha256 } : undefined;
+
 function service(s: PlanService, plan: Plan, o: RenderOptions): Yaml {
   const reqs = s.requires.map((cap) => plan.requirements.find((r) => r.consumer === s.brick && r.capability === cap)!);
   return {
     image: s.image,
     // Compose "command": what the image's entrypoint receives (D41). "$$" is a literal "$".
     command: s.args?.map(escapeDollars),
-    environment: envMap(serviceEnv(s, plan, `http://${ROUTER_NAME}:${ROUTER_CONTAINER_PORT}/graphql`), o),
+    environment: envMap(withNetwork(serviceEnv(s, plan, `http://${ROUTER_NAME}:${ROUTER_CONTAINER_PORT}/graphql`), plan), o),
+    labels: caLabels(plan),
     healthcheck: s.healthcheck && {
       test: ["CMD", ...s.healthcheck.exec.map(escapeDollars)],
       interval: seconds(s.healthcheck.intervalSeconds),
@@ -75,7 +89,10 @@ function service(s: PlanService, plan: Plan, o: RenderOptions): Yaml {
       retries: s.healthcheck.retries,
       start_period: seconds(s.healthcheck.startPeriodSeconds),
     },
-    volumes: s.volumes.length ? s.volumes.map((v) => ({ type: "volume", source: v.volume, target: v.mountPath })) : undefined,
+    volumes:
+      s.volumes.length || plan.network?.ca
+        ? [...s.volumes.map((v) => ({ type: "volume", source: v.volume, target: v.mountPath })), ...caVolumes(plan)]
+        : undefined,
     depends_on: reqs.length
       ? Object.fromEntries(reqs.map((r) => [r.provision.name, { condition: "service_completed_successfully" }]))
       : undefined,
@@ -85,17 +102,25 @@ function service(s: PlanService, plan: Plan, o: RenderOptions): Yaml {
   };
 }
 
-function waitTask(r: PlanRequirement): Yaml {
+function waitTask(r: PlanRequirement, plan: Plan, o: RenderOptions): Yaml {
   const w = r.wait!;
   return {
     image: w.image,
     entrypoint: ["/bin/sh", "-c", escapeDollars(WAIT_SCRIPT), WAIT_ARGV0],
     command: w.exec.map(escapeDollars),
-    environment: {
-      PB_WAIT_FOR: `${r.capability} from ${r.providerService} (for ${r.consumer})`,
-      PB_WAIT_INTERVAL: String(w.intervalSeconds),
-      PB_WAIT_TIMEOUT: String(w.timeoutSeconds),
-    },
+    environment: envMap(
+      withNetwork(
+        {
+          PB_WAIT_FOR: [`${r.capability} from ${r.providerService} (for ${r.consumer})`],
+          PB_WAIT_INTERVAL: [String(w.intervalSeconds)],
+          PB_WAIT_TIMEOUT: [String(w.timeoutSeconds)],
+        },
+        plan,
+      ),
+      o,
+    ),
+    labels: caLabels(plan),
+    volumes: plan.network?.ca ? caVolumes(plan) : undefined,
     depends_on: { [r.providerService]: { condition: "service_started" } },
     restart: "no",
   };
@@ -107,19 +132,26 @@ function provisionTask(r: PlanRequirement, plan: Plan, o: RenderOptions): Yaml {
     image: r.provision.image,
     // Overrides the image entrypoint, and with it the image's default command: exactly the manifest's argv runs.
     entrypoint: r.provision.command.map(escapeDollars),
-    environment: envMap(r.provision.env, o),
+    environment: envMap(withNetwork(r.provision.env, plan), o),
+    labels: caLabels(plan),
     // Relative to this file's folder (.generated/compose/), so the file is the same on every machine; an exported file
     // (D34) reads a copy of the scripts that sits beside it.
-    volumes: scripts
-      ? [
-          {
-            type: "bind",
-            source: o.exported ? `./${exportedScriptsDir(scripts.name)}` : `../../${scripts.hostPath}`,
-            target: PROVISION_MOUNT,
-            read_only: true,
-          },
-        ]
-      : undefined,
+    volumes:
+      scripts || plan.network?.ca
+        ? [
+            ...(scripts
+              ? [
+                  {
+                    type: "bind",
+                    source: o.exported ? `./${exportedScriptsDir(scripts.name)}` : `../../${scripts.hostPath}`,
+                    target: PROVISION_MOUNT,
+                    read_only: true,
+                  },
+                ]
+              : []),
+            ...caVolumes(plan),
+          ]
+        : undefined,
     depends_on: r.wait
       ? { [r.wait.name]: { condition: "service_completed_successfully" } }
       : { [r.providerService]: { condition: "service_started" } },
@@ -137,22 +169,24 @@ function provisionTask(r: PlanRequirement, plan: Plan, o: RenderOptions): Yaml {
  */
 const dependsOn = (entries: [string, Yaml][]): Record<string, Yaml> => (entries.length ? { depends_on: Object.fromEntries(entries) } : {});
 
-function routerService(r: PlanRouter): Yaml {
+function routerService(r: PlanRouter, plan: Plan): Yaml {
   return {
     image: r.image,
     user: `${ROUTER_UID}:${ROUTER_UID}`,
     read_only: true,
     cap_drop: ["ALL"],
-    environment: routerEnv(r.allowedOrigins, r.auth !== undefined),
+    environment: { ...networkEnv(plan, "compose"), ...routerEnv(r.allowedOrigins, r.auth !== undefined) },
     // The router reads its configuration once, at start; a changed hash makes Compose recreate the container.
     labels: {
       "plugbricks.router-config-sha256": r.configSha256,
       ...(r.auth ? { "plugbricks.router-auth-sha256": r.auth.yamlSha256 } : {}),
+      ...caLabels(plan),
     },
     // Relative to this file's folder (.generated/compose/), like the provision scripts.
     volumes: [
       { type: "bind", source: `./${ROUTER_CONFIG_FILE}`, target: ROUTER_CONFIG_PATH, read_only: true },
       ...(r.auth ? [{ type: "bind", source: `./${ROUTER_AUTH_FILE}`, target: ROUTER_AUTH_PATH, read_only: true }] : []),
+      ...caVolumes(plan),
     ],
     ports: [{ target: ROUTER_CONTAINER_PORT, published: String(r.port), host_ip: "127.0.0.1", protocol: "tcp" }],
     // With a token check (D19) it also waits for the oidc provider: it cannot start without its keys. An external
@@ -177,10 +211,10 @@ export function renderCompose(plan: Plan, o: RenderOptions = {}): Record<string,
   const entries: [string, Yaml][] = [
     ...plan.services.map((s) => [s.name, service(s, plan, o)] as [string, Yaml]),
     ...plan.requirements.flatMap((r) => [
-      ...(r.wait ? [[r.wait.name, waitTask(r)] as [string, Yaml]] : []),
+      ...(r.wait ? [[r.wait.name, waitTask(r, plan, o)] as [string, Yaml]] : []),
       [r.provision.name, provisionTask(r, plan, o)] as [string, Yaml],
     ]),
-    ...(plan.router ? [[ROUTER_NAME, routerService(plan.router)] as [string, Yaml]] : []),
+    ...(plan.router ? [[ROUTER_NAME, routerService(plan.router, plan)] as [string, Yaml]] : []),
   ];
   for (const [name, def] of entries.sort(([a], [b]) => a.localeCompare(b))) services[name] = def;
   const doc: Yaml = {
@@ -193,6 +227,8 @@ export function renderCompose(plan: Plan, o: RenderOptions = {}): Record<string,
   return {
     [COMPOSE_FILE]: `${o.exported ? EXPORTED_HEADER : HEADER}${toYaml(doc)}`,
     ...(plan.router ? { [COMPOSE_ROUTER_CONFIG]: plan.router.config } : {}),
+    // The bundle of certification authorities (D63), in a folder of its own that every container mounts.
+    ...(plan.network?.ca ? { [COMPOSE_NETWORK_CA]: plan.network.ca.data } : {}),
     ...(plan.router?.auth ? { [`.generated/compose/${ROUTER_AUTH_FILE}`]: plan.router.auth.yaml } : {}),
   };
 }

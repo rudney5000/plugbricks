@@ -1,0 +1,141 @@
+{
+  "description": "network settings that cannot be used are refused before anything is rendered, each with its code and the field: a proxy with credentials (never printed), a missing bundle, a bundle that is not a certificate, a path that leaves the project, a proxy that is not an address",
+  "steps": [
+    {
+      "run": [
+        "init",
+        "--name",
+        "demo"
+      ]
+    },
+    {
+      "run": [
+        "add",
+        "examples/postgres"
+      ]
+    },
+    {
+      "mutate": {
+        "patchJson": {
+          "file": "platform.json",
+          "set": {
+            "network": {
+              "proxy": {
+                "https": "http://alice:hunter2@proxy.corp.example:3128"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "run": [
+        "generate"
+      ],
+      "exit": 1,
+      "codes": [
+        "NETWORK_PROXY_CREDENTIALS"
+      ],
+      "stderr": "network.proxy.https",
+      "notStdout": "hunter2"
+    },
+    {
+      "mutate": {
+        "patchJson": {
+          "file": "platform.json",
+          "set": {
+            "network": {
+              "proxy": {
+                "http": "proxy.corp.example"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "run": [
+        "generate"
+      ],
+      "exit": 1,
+      "codes": [
+        "NETWORK_PROXY_INVALID"
+      ]
+    },
+    {
+      "mutate": {
+        "patchJson": {
+          "file": "platform.json",
+          "set": {
+            "network": {
+              "caCertificates": "certs/missing.pem"
+            }
+          }
+        }
+      }
+    },
+    {
+      "run": [
+        "generate"
+      ],
+      "exit": 1,
+      "codes": [
+        "NETWORK_CA_MISSING"
+      ],
+      "stderr": "certs/missing.pem"
+    },
+    {
+      "mutate": {
+        "writeText": {
+          "file": "certs/text.pem",
+          "text": "not a certificate\n"
+        }
+      }
+    },
+    {
+      "mutate": {
+        "patchJson": {
+          "file": "platform.json",
+          "set": {
+            "network": {
+              "caCertificates": "certs/text.pem"
+            }
+          }
+        }
+      }
+    },
+    {
+      "run": [
+        "generate"
+      ],
+      "exit": 1,
+      "codes": [
+        "NETWORK_CA_INVALID"
+      ]
+    },
+    {
+      "mutate": {
+        "patchJson": {
+          "file": "platform.json",
+          "set": {
+            "network": {
+              "caCertificates": "../outside.pem"
+            }
+          }
+        }
+      }
+    },
+    {
+      "run": [
+        "generate"
+      ],
+      "exit": 1,
+      "codes": [
+        "NETWORK_CA_PATH_INVALID"
+      ]
+    }
+  ],
+  "absent": [
+    ".generated/compose/network"
+  ]
+}

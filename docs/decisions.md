@@ -2977,18 +2977,73 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Verify before code:** the artifact support of Harbor and GitLab for a custom media type, and a library to push and
   pull without the `oras` binary.
 
-## D63. Company networks: proxies and internal certificate authorities
+## D63. Company networks: a proxy and the company's certification authorities
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E1.
-- **Context:** inside a company the way out goes through an HTTP proxy, and internal services (the registry, the
-  identity provider, an external subgraph) present certificates of the company's own authority. A container built
-  from the examples or by `create` knows neither: an image build fails to download its dependencies, and a service
-  calling an internal HTTPS address fails its TLS check.
-- **Proposal.** `network.proxy` and `network.caCertificates` in an environment (D53): the proxy variables
-  (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, with the platform's own service names always in `NO_PROXY`) and a bundle
-  mounted into every service and task, with `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` set; the
-  templates of `create` read them at build time too. The router gets the bundle for an external subgraph (D33).
-- **Questions for the owner.** Apply them to every service, or only to those whose brick declares it calls out?
+- **Status:** accepted and implemented (2026-12-04), stage 1: the platform at run time. Left: the images that `create` builds,
+  at build time (stage 2). Accepted with the recommendation put to the owner: every service, with nothing to declare in the
+  bricks. Proposed on 2026-11-28. Phase E1 of section 10 of `docs/roadmap.md`.
+- **Context:** inside a company the way out goes through an HTTP proxy, and internal services (the registry, the identity
+  provider, an external subgraph) present certificates of the company's own authority. A container knows neither: a call to
+  the outside fails, and a service calling an internal HTTPS address fails its TLS check.
+- **Decision.** One optional field at the top of `platform.json` (D53, the environments, is not built: it will make this
+  per environment), `network`; without it nothing changes in what is rendered.
+  - **`network.proxy`**: `http`, `https` (http or https addresses) and `noProxy` (hosts, domains and addresses reached
+    directly). **`network.caCertificates`**: the path, inside the project, of a PEM file.
+  - **Every container of the platform** gets them: the services, the provision and wait tasks, the router (and, on
+    Kubernetes, its wait for the oidc provider). A brick's own environment wins over what is given.
+  - **The variables.** `HTTPS_PROXY` and `NO_PROXY` in both spellings (some tools read one, some the other), and `HTTP_PROXY`
+    **in capitals only** (see Checked). `NO_PROXY` always holds `localhost`, `127.0.0.1`, `::1`, every service of the plan and
+    the router, and on Kubernetes `.svc`, `.svc.cluster.local` and `.cluster.local`, then the `noProxy` of `platform.json`: what
+    stays inside the platform never goes through the proxy, with nothing to write in a brick.
+  - **The bundle.** It must be a regular file inside the project, at most 900 000 bytes, with at least one certificate and every
+    certificate readable; what is not a certificate in it is dropped and line ends are made LF, so the same authorities give the
+    same bytes on every system; **a file that holds a private key is refused**, since the bundle is copied into `.generated/`, a
+    ConfigMap and an export. Compose: a copy at `.generated/compose/network/ca-bundle.pem`, its folder mounted read-only at
+    `/etc/plugbricks/ca` in every container, and a label with its sha256 so that a changed bundle recreates the containers.
+    Kubernetes: a ConfigMap `plugbricks-network-ca` (prefixed in a namespace that is given, D52) mounted read-only in every
+    container, and a pod annotation with the sha256 that restarts the pods. `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` and
+    `REQUESTS_CA_BUNDLE` name it. **`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` replace the system's list, `NODE_EXTRA_CA_CERTS`
+    adds to it**: the file must hold every authority that a service has to trust, as that of a company whose proxy re-signs
+    everything does.
+  - **A proxy address carries no credentials**: `platform.json` is read by everyone who reads the project, so an address with a
+    user name or a password is refused (`NETWORK_PROXY_CREDENTIALS`) and never printed. A proxy that asks for credentials is not
+    supported yet.
+  - `export` keeps it all: the bundle beside the Compose file (it is one of the files `generate` writes), the ConfigMap in the
+    Kubernetes manifests. `doctor` has a check `network`: the file readable and valid, a problem when an authority has expired and
+    a warning when one expires within 30 days. Codes: `NETWORK_PROXY_INVALID`, `NETWORK_PROXY_CREDENTIALS`,
+    `NETWORK_NO_PROXY_INVALID`, `NETWORK_CA_PATH_INVALID`, `NETWORK_CA_MISSING`, `NETWORK_CA_INVALID`, `NETWORK_CA_PRIVATE_KEY`,
+    `NETWORK_CA_TOO_LARGE`.
+- **Checked** (real containers, before it was written):
+  - **The `wget` of BusyBox ignores `NO_PROXY`** and reads only the lower-case `http_proxy` (busybox 1.36 and 1.37, and Alpine's):
+    with it set, a request to `127.0.0.1` goes to the proxy. The health checks of the bricks are exactly that, `wget` against
+    localhost: with `http_proxy` set, no service would ever be healthy. Hence the capitals only for `HTTP_PROXY`; the lower-case
+    spelling is left out although `curl` reads only that one for an `http://` address (it needs the brick's own `http_proxy`).
+  - **The Cosmo router 0.372.0 honours `HTTP_PROXY`**: its call to an external subgraph (D33) went through the proxy.
+  - **Python 3.13 verifies strictly**: an authority without the `keyUsage` extension (`keyCertSign`) is refused with "CA cert does
+    not include key usage extension", whatever the bundle; the company's authority must be a proper one.
+- **Tested.**
+  - `test/network.test.ts`: the checks of the settings and each refusal; the reading of the bundle (a private key anywhere in the
+    file, no certificate, an unreadable one, a link, a folder, too large, a path that leaves the project, line ends and comments);
+    the variables and the list of `NO_PROXY` for each runtime; what Compose and Kubernetes render for every service, task and
+    router, the bundle's copy and its ConfigMap (prefixed in a given namespace), the label and the annotation, a brick's own
+    variable winning, proxy alone and bundle alone, `export`, and `doctor`. Golden scenarios `generate-network` and
+    `generate-network-refusals`.
+  - `e2e-compose-network` and `e2e-k8s-network`, with a proxy that refuses the loopback of a container as a real proxy does, an
+    HTTPS server whose certificate a company authority made here signed, and a subgraph that runs elsewhere: the services stay
+    healthy with the proxy set; what leaves the platform goes through the proxy, what stays inside does not; a call over TLS
+    to an internal server succeeds with the bundle and is refused without it; the bundle is the same bytes and mounted read-only;
+    the router reaches the external subgraph through the proxy.
+  - Giving `http_proxy` in lower case made `up` fail on Docker Compose and the rollout never finish on k3d; taking the services
+    out of `NO_PROXY`, the bundle out of the provision task, or the annotation out of the pods each made a test fail.
+- **Not tested.** An HTTPS request through the proxy (a `CONNECT`: the variables arrive, the test's proxy does not tunnel); a proxy
+  that asks for credentials; Java (below).
+- **Limits.**
+  - The pulls of images are made by the Docker daemon and by the cluster, not by plugbricks: their proxy is theirs to set (the
+    daemon's `proxies` in its configuration, the node's), not `network`.
+  - A Java image such as Keycloak reads its own trust store, not these variables: the bundle is mounted there but not trusted.
+  - Stage 2: the services that `create` writes read none of this at build time (`npm install`, `pip install` and `go mod download`
+    behind the proxy, with the authority). `docker build --build-arg HTTPS_PROXY=...` carries the proxy to a build that needs it.
+  - The proxy variables are in the environment of every container; a service that does not call out never reads them.
 
 ## D64. Running plugbricks as a product: versions, compatibility, support, and the CLI without Node
 

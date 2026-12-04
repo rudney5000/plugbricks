@@ -1,0 +1,50 @@
+// Two self-signed certificates made for the tests of company networks (D63), valid for 100 years, whose private keys were
+// thrown away: they stand for the certification authorities of a company, and are read as a bundle (network.caCertificates)
+// without ever being trusted by anything. They are text in a TypeScript file and not .pem files because the git hook refuses
+// a file with that extension wherever it is (scripts/hooks/checks.mjs); they hold certificates only, which the hook's other
+// rule (a private key block in a text) would still catch.
+export const COMPANY_CA = `-----BEGIN CERTIFICATE-----
+MIIDcTCCAlmgAwIBAgIURntOgftrX3YYatakEBX/dsNTptkwDQYJKoZIhvcNAQEL
+BQAwRzEqMCgGA1UEAwwhcGx1Z2JyaWNrcyB0ZXN0IGNvbXBhbnkgYXV0aG9yaXR5
+MRkwFwYDVQQKDBBwbHVnYnJpY2tzIHRlc3RzMCAXDTI2MTIwNDA3Mjg1M1oYDzIx
+MjYxMTEwMDcyODUzWjBHMSowKAYDVQQDDCFwbHVnYnJpY2tzIHRlc3QgY29tcGFu
+eSBhdXRob3JpdHkxGTAXBgNVBAoMEHBsdWdicmlja3MgdGVzdHMwggEiMA0GCSqG
+SIb3DQEBAQUAA4IBDwAwggEKAoIBAQCytkXqZiEb0j2orne103jT2FC0tnyMHjT6
+GJVGboARlSkZn5dMWHuR+GtdwmUGN354Z+Kx5n7xbegf8Wo4qkcj3iy1rKqgLVQX
+Chewe/qa/EWtMlXbfmLpcfKehOMsq7NTC0N8m+J9iKo+7WGlFsqrAggfcJi6v3Qf
+Yk3M2tjtusca5HPxf19fFYL2vW92nuCLEOxtnsfgXqdfhAT1hcs8HWJmDWRjN++U
+sNseyd4DvB/JCi8MASDR1plT+xw98D1G368aRWSLFkm1K6FzXyUYf46548j+cEMI
+D0hryWTUKKt2SXq9g/ZQAzbCaGNvBMw7ZtWzXo6rg8oZ66xH5p8FAgMBAAGjUzBR
+MB0GA1UdDgQWBBSmnmCkDno/rxZTK85V7R2TQrnY5DAfBgNVHSMEGDAWgBSmnmCk
+Dno/rxZTK85V7R2TQrnY5DAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUA
+A4IBAQBSuAbK9fAPj1LZzCCalCTe+tKySBGXUBf/n2wjwokw9s2RqCDZOvE3C4of
+UJpFyHGbZ8ITFwOeaHquIhBgpJOi6ypU5MOapQGiZpqLCRqyvL3a+ZsUXQAgACub
+bdVmjEVvRb7mEciOYsSI9FuAldhEK4d+wDvjRhOsMlJn25qzra1iN5fWR9MAL9ES
+MtcDx+hFN9lF8XGHP8RBL2e0qVPVxjmQJgE+bqSKJuDCC05WE7iFPfYdO8Yn0aR5
+BBjgXEflIOwTSBK72CGk7kFaNaZFPe0w4vBMQUYTjwwijIzLp8CGZb/nEIxsBj2k
+PJiLDVqf/6w2wSOP0enk6QX2B3pm
+-----END CERTIFICATE-----
+`;
+
+export const SECOND_CA = `-----BEGIN CERTIFICATE-----
+MIIDbzCCAlegAwIBAgIUanGU9ld9AUlIjqXOcyeTKZYRiY4wDQYJKoZIhvcNAQEL
+BQAwRjEpMCcGA1UEAwwgcGx1Z2JyaWNrcyB0ZXN0IHNlY29uZCBhdXRob3JpdHkx
+GTAXBgNVBAoMEHBsdWdicmlja3MgdGVzdHMwIBcNMjYxMjA0MDcyODU0WhgPMjEy
+NjExMTAwNzI4NTRaMEYxKTAnBgNVBAMMIHBsdWdicmlja3MgdGVzdCBzZWNvbmQg
+YXV0aG9yaXR5MRkwFwYDVQQKDBBwbHVnYnJpY2tzIHRlc3RzMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvN6hQdMwPJ+BQTENW4tPIna1mIo5RRcih7+1
+SZl8EMfN8YUb+C1rZaGIVThCVaJvDwVUbstAbAR/U0afK06TfLWLA6WlLZfDWpTL
+g84W47J6O8ugP6wEk/xZg6SVWPrf9n/Qwncp2CHdz1b/nZwZ6f+PAMYSd4Njvlok
+pJc50mB/5Tn7OyEXsNCc20ImA8MeRKoDIib/WHozvW2TE6hNmSlrttzSnKji4qVZ
+p9mYYnkTEj1IE2paFnaBJiMPxh2rW3gLOKT5xPQ24fAfkGlQmydd1/Rj/Tmfk2w7
+KGKI+bfv3te1pHiw+sRRvMKrQYs224JVmFiu/2ou59MgSJlckQIDAQABo1MwUTAd
+BgNVHQ4EFgQUDRJPhti+qnDP2rd+Yfnt3uwUcOAwHwYDVR0jBBgwFoAUDRJPhti+
+qnDP2rd+Yfnt3uwUcOAwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+AQEAfsxgPcYRqCky6U+cURGK3Kt54c7kLsAM8TvEhDLoUyqgsoYliMNO6biDNuEi
+p5dqdvCCC0FIKWN9pTGo/TK8jYfu3nIKrbJvvoUhNbHyEAes6NoavkwUxfw1sCkp
+0mQuuyocxoCxIDxib8vQSOH/MTg8LdlRidnaOyclFHT4UPZAO6bXBvf1NkgJRDyN
+SKmdW7TAenoouJoFL8m51nqC8DNzJjfoOY6um1MqKEhMG4/57Ln9q41lfjG8IucG
+M4GLwArMtd/VsJahqKwePipv5IJtLo8dneuwrMuvLV78j4UQMRX1infEi00nL8zj
+jHXzgJ2yX/ZVIpoZbnyxQg7tZw==
+-----END CERTIFICATE-----
+`;

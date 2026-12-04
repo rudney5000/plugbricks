@@ -86,6 +86,41 @@
         }
       }
     },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The way out of a company network (D63), given to every container of the platform: the services, the provision and wait tasks and the router. A brick's own environment wins over it.",
+      "properties": {
+        "proxy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The HTTP proxy the containers reach the outside through: HTTP_PROXY, HTTPS_PROXY and NO_PROXY (the last two in both spellings; HTTP_PROXY in capitals only, because the wget of BusyBox reads the lower-case one and would send the health checks to the proxy). The platform's own services (and, on Kubernetes, the names of the cluster) are always in NO_PROXY. The address carries no credentials: platform.json is read by everyone who reads the project.",
+          "properties": {
+            "http": {
+              "type": "string",
+              "description": "The proxy for http:// addresses, such as http://proxy.example.com:3128."
+            },
+            "https": {
+              "type": "string",
+              "description": "The proxy for https:// addresses (usually the same one), such as http://proxy.example.com:3128."
+            },
+            "noProxy": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Hosts, domains and addresses that are reached directly, after those of the platform: .corp.example.com, 10.0.0.0/8."
+            }
+          }
+        },
+        "caCertificates": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A PEM file of the project (for example certs/company-ca.pem) with every certification authority that a service must trust, mounted read-only in every container. SSL_CERT_FILE and REQUESTS_CA_BUNDLE replace the system's list: the file holds all the authorities, not only the company's. It must hold certificates only: a file with a private key is refused."
+        }
+      }
+    },
     "bricks": {
       "type": "object",
       "description": "Installed bricks, keyed by the name in their plugin.json.",

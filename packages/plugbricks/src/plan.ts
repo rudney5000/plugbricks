@@ -19,6 +19,7 @@ import {
 import { MANIFEST_DEFAULTS, PLATFORM_DEFAULTS } from "./schemas.js";
 import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./templates.js";
 import { toYaml } from "./yaml.js";
+import { applyNetworkSettings } from "./network.js";
 import { applyImageSettings } from "./registries.js";
 
 /**
@@ -255,6 +256,17 @@ export interface Plan {
    * one pull Secret per registry and imagePullSecrets on the pods that pull from it. Absent or empty: none.
    */
   registries?: { host: string; secret: string }[];
+  /**
+   * The network settings of platform.json (D63): the proxy every container is given, and the bundle of certification
+   * authorities that every container mounts. Absent without `network`: nothing is added to any container.
+   */
+  network?: PlanNetwork;
+}
+
+export interface PlanNetwork {
+  proxy?: { http?: string; https?: string; noProxy: string[] };
+  /** `path` is what platform.json says; `data` is the bundle read from it (certificates only, LF), `sha256` of `data`. */
+  ca?: { path: string; data: string; sha256: string; count: number };
 }
 
 // ---------- names ----------
@@ -816,6 +828,6 @@ export function planProject(project: Project, placement: { namespace?: string; p
     ),
     placement,
   );
-  // The mirror, the router's image and the registries' credentials (D51).
-  return applyImageSettings(plan, project.platform);
+  // The mirror, the router's image and the registries' credentials (D51), then the proxy and the authorities (D63).
+  return applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root);
 }

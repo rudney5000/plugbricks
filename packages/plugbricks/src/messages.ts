@@ -28,6 +28,18 @@ export const MESSAGES = {
     'the mirror of {registry} is "{prefix}", which names no registry: write the host of the mirror first, such as harbor.example.com/dockerhub',
   IMAGE_REGISTRY_NOT_LISTED:
     'image "{image}" ({where}) is on {registry}, and images.onlyListedRegistries allows only the registries of platform.json ({listed}): add a mirror for {registry} in images.mirror, or list it in registries',
+  NETWORK_PROXY_INVALID: 'network.proxy: "{field}" is not usable: {reason}',
+  NETWORK_PROXY_CREDENTIALS:
+    "network.proxy.{field} carries a user name or a password: platform.json is read by everyone who reads the project, so it must not; a proxy that asks for credentials is not supported yet",
+  NETWORK_NO_PROXY_INVALID: 'network.proxy.noProxy: "{entry}" is not a host, a domain or an address: no spaces or commas, one entry each',
+  NETWORK_CA_PATH_INVALID:
+    'network.caCertificates "{path}" must be a path inside the project, written with "/" and with no ".." (for example certs/company-ca.pem)',
+  NETWORK_CA_MISSING: 'network.caCertificates: the file "{path}" does not exist: put the PEM file of your certification authorities there',
+  NETWORK_CA_INVALID: 'network.caCertificates "{path}" cannot be used: {reason}',
+  NETWORK_CA_PRIVATE_KEY:
+    'network.caCertificates "{path}" holds a private key: the file is copied into .generated/, a ConfigMap and exports, which must hold only certificates; remove the key from it',
+  NETWORK_CA_TOO_LARGE:
+    'network.caCertificates "{path}" is {size} bytes, more than the {max} that a ConfigMap can hold: keep only the authorities that are needed',
   REGISTRY_CREDENTIALS_MISSING:
     'the credentials of the registry {registry} ("secret": "{secret}") are not in {file}: write a username= line and a password= line there (a robot account or a token that can pull)',
   READY_NOT_TARGETING_PROVIDER:
