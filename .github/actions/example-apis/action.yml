@@ -1,0 +1,62 @@
+name: Example APIs
+description: >
+  Typecheck and test the example APIs, bricks and services of apis/: standalone packages with their own lockfile (not npm
+  workspaces), so that a brick folder never contains node_modules. Their database tests need a Linux Docker engine and are
+  skipped elsewhere, with the reason in the test title. Run it from the root of a checkout, after setting up Node.
+
+runs:
+  using: composite
+  steps:
+    - name: Example API orders-api
+      shell: bash
+      working-directory: apis/orders-api
+      run: |
+        npm ci
+        npm run typecheck
+        npm test
+
+    - name: Example API shipping-api
+      shell: bash
+      working-directory: apis/shipping-api
+      run: |
+        npm ci
+        npm run typecheck
+        npm test
+
+    - name: Example gRPC service catalog-grpc
+      shell: bash
+      working-directory: apis/catalog-grpc
+      run: |
+        npm ci
+        npm run typecheck
+        npm test
+
+    # The REST example (D36): the API has no dependency, so nothing to install; the adapter is tested against it.
+    - name: Example REST API stock-rest
+      shell: bash
+      working-directory: apis/stock-rest
+      run: npm test
+
+    - name: Example adapter stock-api
+      shell: bash
+      working-directory: apis/stock-api
+      run: |
+        npm ci
+        npm run typecheck
+        npm test
+
+    - name: Example API queue-consumer
+      shell: bash
+      working-directory: apis/queue-consumer
+      run: |
+        npm ci
+        npm run typecheck
+        npm test
+
+    - name: Example web brick orders-web
+      shell: bash
+      working-directory: apis/orders-web
+      run: |
+        npm ci
+        npm run typecheck
+        npm test

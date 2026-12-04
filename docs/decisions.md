@@ -3088,6 +3088,47 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Questions for the owner.** Publish subgraphs at all (it is the rule D9 kept), and only in this mode? Which kinds of
   address on Kubernetes: a Service only, or also an Ingress (D56)?
 
+## D68. The CI jobs run side by side
+
+- **Status:** implemented (2026-12-03). Measured on the run of 2026-11-27 (a pull request, 13 minutes), before the change.
+- **Context:** a run took 10 to 13 minutes on a pull request and on `main`, and the jobs began within 5 seconds, so what
+  took the time was the tests, not a wait for a runner. `ubuntu-latest` ran the whole suite in 9 minutes (`e2e-compose`
+  8,5 minutes, `e2e-oidc` 3,5 minutes, side by side); `quality` ran `npm run quality`, which ends in `npm test`, so **the same
+  Docker tests a second time**, 10 minutes; `kubernetes (k3d)` ran its 13 tests one after the other, 13 minutes. A runner of
+  our own was considered and set aside: the repository is public, and a pull request from a fork would run its code on
+  that machine (GitHub advises against it); the runners of GitHub are free for a public repository.
+- **Decision.** Nothing changes in what is tested; the same tests run in more jobs at once.
+  - `quality` runs the formatting, the lint, the types and the unit tests (`npm run test:unit`, which now includes the admin
+    package), the audit and the coverage: not the Docker and Kubernetes tests again. `npm run quality` on a developer machine
+    still runs everything.
+  - The Docker end-to-end tests are four jobs (`docker (e2e-compose-core)`, `-capabilities`, `-created`, `e2e-oidc`): the
+    old `e2e-compose.test.ts` is three files of about the same length, with their helpers in `test/helpers/compose-e2e.ts`.
+    The unit tests and the example APIs are a job of their own (`unit tests (ubuntu)`), which is also what the macOS and
+    Windows jobs run, with the end-to-end files skipping themselves there.
+  - The Kubernetes tests are three jobs (`k3d (core)`, `(identity)`, `(created)`), each on a cluster of its own named after
+    its part: the old `e2e-k8s.test.ts` is three files (the platform, the router and the brokers; a web brick and Keycloak;
+    what `create` writes and a shared namespace), with their helpers in `test/helpers/k8s-e2e.ts`.
+  - **The names that `main` requires are kept** (`quality`, `ubuntu-latest`, `macos-latest`, `windows-latest`,
+    `kubernetes (k3d)`, and CodeQL's): `ubuntu-latest` and `kubernetes (k3d)` are now jobs that wait for the parts and pass
+    when all of them did (`if: always()`, so a failed or cancelled part fails them and a skipped one never counts as a pass).
+    The branch protection needs no change.
+  - `test/ci-workflow.test.ts` keeps what must not drift: those names, every `e2e-*.test.ts` file named in a job (a new file
+    that no job runs fails the unit tests), and one cluster name per shard.
+  - The example APIs' steps are a local action, `.github/actions/example-apis`, used by the Linux job and by macOS and Windows.
+- **Tested.** On this machine, each new file alone: the three Docker files (the third apart from the test of D33, see
+  below), the three Kubernetes files on k3d clusters made for the purpose, with the same results as the files they come from;
+  the unit tests of every package; the guard test fails when a shard is left out of the list and when a required name changes.
+  Local times (a slower machine than the runners): Kubernetes 522 s, 466 s and 410 s for the three files, instead of about 23
+  minutes in one.
+- **Not tested.** The workflow itself, which only a run of GitHub can try: `actionlint` was not run (the tool was refused when
+  I tried to start it from an image), the YAML was parsed and read by hand. What a run takes after the change is not measured
+  yet.
+- **Limits.** Each job installs the dependencies and builds the example images on its own, about two minutes of the same work
+  in every job. `npm test` on a developer machine now starts the end-to-end files side by side, which asks more of the
+  machine than one file did. The test of D33 (a subgraph that runs elsewhere) fails on the machine used here, as it did before
+  the split: the router does not reach the Docker bridge's gateway from the platform's network (probably a firewall rule of
+  the machine); it passes in CI.
+
 ## Already applied (milestone 2)
 
 Points 1 to 3 of experiment D are in the manifest schema:
