@@ -224,7 +224,7 @@ come after step 3.
 What plugbricks needs so that a company runs it, not only a developer on a laptop. Written on 2026-11-28 from what the
 code does today (each decision says where it was checked): every item is a **proposed** decision, D51 to D64, with its
 recommendation and the questions that are the owner's. None starts before its decision is accepted; D51 and D52 were
-accepted and implemented on 2026-11-29, D63 on 2026-12-04.
+accepted and implemented on 2026-11-29, D63 and D53 on 2026-12-04.
 
 Today plugbricks is good for starting, developing and demonstrating a federated platform: one command gives the
 services, the router, tokens and roles, and checks between them. What a company asks in addition, and what is missing:
@@ -234,7 +234,7 @@ services, the router, tokens and roles, and checks between them. What a company 
 | Pull from its own registry, through its mirror | done (D51, accepted and implemented on 2026-11-29): `registries`, `images.mirror`, `router.image` | D51 |
 | Run with the rights of one namespace | done (D52, accepted and implemented on 2026-11-29): `kubernetes.namespace`, `--namespace` | D52 |
 | Run behind its proxy and its certificate authority | done at run time (D63, accepted and implemented on 2026-12-04): `network.proxy`, `network.caCertificates`; left: what `create` builds | D63 |
-| One platform for development, staging and production | one set of values | D53 |
+| One platform for development, staging and production | done for what `platform.json` holds (D53, accepted and implemented on 2026-12-04): `environments/<name>.json`, `--env`; left: the values of D54 and D57 | D53 |
 | Secrets in a vault, rotated | generated into `.secrets/` | D54 |
 | Its own database, object storage, cache, identity provider | a provider must run a service | D55 |
 | TLS and an entry point for clients | loopback or `ClusterIP`, no TLS | D56 |
@@ -254,7 +254,7 @@ A phase starts when the decisions of the one before are accepted; inside a phase
 | Phase | What it gives | Decisions | Why in this order |
 | --- | --- | --- | --- |
 | **E1. Unblock** | It installs and pulls inside a company network | D51 registries (done), D52 namespace (done), D63 proxies and authorities (done at run time; the `create` templates at build time are left) | Small, and without them nothing else can be tried there |
-| **E2. Run in production** | A platform a company can put in front of users | D53 environments, D54 secrets, D55 external providers, D56 TLS and entry point, D57 Kubernetes, D59 backups | D53 first: the others are values per environment |
+| **E2. Run in production** | A platform a company can put in front of users | D53 environments (done), D54 secrets, D55 external providers, D56 TLS and entry point, D57 Kubernetes, D59 backups | D53 is done: the others are values per environment, and join its overlay |
 | **E3. Operate it** | Seeing it run, and changing it safely | D58 observability, D60 schema evolution and the CI check | Needs E2's environments to be worth it |
 | **E4. Scale and trust** | Many teams, an audited supply chain, a stable product | D61 signatures and SBOM, D62 brick catalogue, D64 product contract | 1.0 (D64) closes the phase |
 | **EA. Coming from Apollo** | A team on Apollo Federation adopts plugbricks without starting over | D66 import, D65 Apollo Router as the router (a study first), D67 no router | Beside E1 to E4, not after them: D66 builds on D33 and can come first; D65 starts with its study; D67 needs D53's addresses |
