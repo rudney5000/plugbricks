@@ -11,7 +11,12 @@ updates:
         patterns: ["*"]
     # The composer (@wundergraph/composition, cosmo-shared) asks for graphql ^16.9 and @graphql-tools/utils ^12.1:
     # a new major of either cannot be taken until it does (D8). Patches and minors still come.
+    # vite is left out: packages/admin pins it, and vitest brings its own copy at the root, so a bump of the admin's alone
+    # leaves two copies whose types differ and vite.config.ts no longer type-checks (PR #128: TS2769 on `plugins`).
+    # npm 10.9.9 cannot install a hoisted vite 8.4 here either ("Cannot read properties of null (reading 'edgesOut')").
+    # Move it by hand, in packages/admin/package.json and the lock file together, once one copy can be installed.
     ignore:
+      - dependency-name: "vite"
       - dependency-name: "graphql"
         update-types: ["version-update:semver-major"]
       - dependency-name: "@graphql-tools/utils"
