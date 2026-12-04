@@ -1,5 +1,6 @@
 // "plugbricks doctor" (D31): checks what `up` needs and says what to fix, before `up` fails with a Docker or kubectl
 // error. Read-only: it writes nothing, starts nothing, and takes no platform lock; every external call is a query.
+import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -115,7 +116,15 @@ function registriesOf(project: Project): string[] {
 /** The command `create` printed for a brick whose code is in services/<brick> (D28), or undefined. */
 function buildCommand(project: Project, brick: string, image: string): string | undefined {
   if (!existsSync(join(project.root, "services", brick, "Dockerfile"))) return undefined;
-  return `docker build -t ${image} -f services/${brick}/Dockerfile .`;
+  const dockerfile = `services/${brick}/Dockerfile`;
+  try {
+    // Behind a company network, with its proxy and its authorities (D63, stage 2).
+    return dockerBuildText(dockerBuildArgs(project.root, project.platform, image, dockerfile));
+  } catch (e) {
+    // A bundle that cannot be used is the check "network"'s to report; the plain command still says what to build.
+    if (e instanceof PlugbricksError) return `docker build -t ${image} -f ${dockerfile} .`;
+    throw e;
+  }
 }
 
 function composeChecks(

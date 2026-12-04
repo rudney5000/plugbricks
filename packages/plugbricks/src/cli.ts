@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -415,7 +416,9 @@ export function main(argv: string[], io: Io): number {
           const here = relative(io.cwd, root).split("\\").join("/");
           const at = (p: string) => (here ? `${here}/${p}` : p);
           io.stdout("Next, build its image, then start the platform:");
-          io.stdout(`  docker build -t ${r.image} -f ${at(`${r.serviceDir}/Dockerfile`)} ${here || "."}`);
+          // Behind a company network, with its proxy and its authorities (D63, stage 2); every path from where the person is.
+          const build = dockerBuildArgs(root, readProject(root).platform, r.image, at(`${r.serviceDir}/Dockerfile`), here || ".", at);
+          io.stdout(`  ${dockerBuildText(build)}`);
           io.stdout(`  plugbricks up${values.dir !== undefined ? ` --dir ${values.dir}` : ""}`);
           io.stdout(
             `After a change to its code or its schema: plugbricks dev ${r.name}${values.dir !== undefined ? ` --dir ${values.dir}` : ""}`,

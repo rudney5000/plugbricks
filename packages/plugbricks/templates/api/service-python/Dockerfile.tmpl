@@ -1,12 +1,17 @@
 # Image of {{name}}. Build it from the project folder (the schema comes from the brick):
 #   docker build -t {{image}} -f services/{{name}}/Dockerfile .
+# Behind a company network (D63), plugbricks prints this command with the proxy (--build-arg HTTPS_PROXY=...) and the
+# company's authorities (--secret id=plugbricks-ca,src=...): the bundle is mounted only while the packages are downloaded,
+# and never stays in the image. Without them, the build is the same as ever.
 FROM python:3.13.18-alpine
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=4000
 WORKDIR /app
 # Every package pinned and checked against its hash. To change them: edit requirements.in, then
 # pip-compile --generate-hashes --strip-extras -o requirements.txt requirements.in (from pip-tools).
 COPY services/{{name}}/requirements.txt ./
-RUN pip install --no-cache-dir --require-hashes -r requirements.txt
+RUN --mount=type=secret,id=plugbricks-ca,target=/etc/plugbricks/ca/ca-bundle.pem,required=false \
+    if [ -s /etc/plugbricks/ca/ca-bundle.pem ]; then export PIP_CERT=/etc/plugbricks/ca/ca-bundle.pem; fi; \
+    pip install --no-cache-dir --require-hashes -r requirements.txt
 COPY services/{{name}}/ ./
 COPY bricks/{{name}}/schema.graphql ./
 # Never root at run time. wget (busybox) stays available for the brick's health check.

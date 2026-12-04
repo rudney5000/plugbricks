@@ -1,10 +1,15 @@
 # Image of {{name}}. Build it from the project folder (the schema comes from the brick):
 #   docker build -t {{image}} -f services/{{name}}/Dockerfile .
+# Behind a company network (D63), plugbricks prints this command with the proxy (--build-arg HTTPS_PROXY=...) and the
+# company's authorities (--secret id=plugbricks-ca,src=...): the bundle is mounted only while the packages are downloaded,
+# and never stays in the image. Without them, the build is the same as ever.
 FROM golang:1.27.4-alpine AS build
 WORKDIR /app
 # go.sum holds the checksum of every module: the download is verified against it.
 COPY services/{{name}}/go.mod services/{{name}}/go.sum ./
-RUN go mod download
+RUN --mount=type=secret,id=plugbricks-ca,target=/etc/plugbricks/ca/ca-bundle.pem,required=false \
+    if [ -s /etc/plugbricks/ca/ca-bundle.pem ]; then export SSL_CERT_FILE=/etc/plugbricks/ca/ca-bundle.pem; fi; \
+    go mod download
 COPY services/{{name}}/ ./
 COPY bricks/{{name}}/schema.graphql ./
 # gqlgen writes the Go code of the schema, then the service is compiled to one static binary.

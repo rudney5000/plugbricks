@@ -1,6 +1,7 @@
 // "plugbricks dev <brick>" (D37): the loop of a person who writes a service. Rebuilds the image of one brick from
 // services/<brick>, takes the new contract of its subgraph, and restarts that service alone (and the router when the
 // contract changed) in a platform that is already up. Docker Compose only.
+import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { composeContainer, defaultAttach, resolveTarget, type AttachDeps } from "./attach.js";
@@ -47,9 +48,11 @@ export function devRebuild(root: string, brick: string, opts: { service?: string
   const refresh = contractRefresh(dir, brick);
 
   const attach = deps.attach ?? defaultAttach;
-  deps.log?.(`$ docker build -t ${image} -f ${dockerfile} .`);
+  // Behind a company network, with its proxy and its authorities (D63, stage 2).
+  const build = dockerBuildArgs(dir, project.platform, image, dockerfile);
+  deps.log?.(`$ ${dockerBuildText(build)}`);
   // Attached: the person sees the build as docker shows it.
-  const built = attach("docker", ["build", "-t", image, "-f", dockerfile, "."], { cwd: dir });
+  const built = attach("docker", build, { cwd: dir });
   if (built !== 0) fail("DEV_BUILD_FAILED", { image, status: String(built) });
 
   refresh.apply();

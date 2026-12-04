@@ -74,7 +74,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   removes only this platform's objects; `doctor` checks the rights with `kubectl auth can-i` (D52).
 - Behind a company proxy: `network.proxy` and `network.caCertificates` in `platform.json` give every container of the platform
   the proxy variables (the platform's own services always kept out of the proxy) and a mounted bundle of certification
-  authorities, on Docker Compose and on Kubernetes, kept by `export` and checked by `doctor` (D63).
+  authorities, on Docker Compose and on Kubernetes, kept by `export` and checked by `doctor` (D63). The images that `create`
+  builds download their packages behind it too: the `docker build` that `create`, `doctor` and `dev` give carries the proxy as
+  build arguments and the bundle as a build secret, never kept in the image (D63, stage 2).
 - Environments: `environments/<name>.json` is an overlay of `platform.json` (the router, the registries and mirror, the
   namespace, the company network, and the `enabled` and `webPort` of an installed brick), read with `--env <name>` or
   `PLUGBRICKS_ENV`. One platform and one lock; the commands that change `platform.json` refuse `--env`, and what was read

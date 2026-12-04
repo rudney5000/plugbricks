@@ -212,3 +212,57 @@ export function networkEnv(plan: Plan, runtime: "compose" | "k8s"): Record<strin
 /** `networkEnv` as the values a service's environment holds, to put under what the brick sets itself. */
 export const networkEnvValues = (plan: Plan, runtime: "compose" | "k8s"): Record<string, Value> =>
   Object.fromEntries(Object.entries(networkEnv(plan, runtime)).map(([k, v]) => [k, [v]]));
+
+// ---------- building the images of `create` (D63, stage 2) ----------
+
+/** The id of the build secret that carries the bundle; the Dockerfiles of `create` mount it while they download. */
+export const BUILD_CA_SECRET = "plugbricks-ca";
+
+/**
+ * The arguments of `docker build` for a service that `create` wrote (D63, stage 2), the ones `create` and `doctor` print and
+ * `dev` runs. Without `network`, the plain command. With it:
+ * - the proxy as Docker's predefined build arguments (HTTP_PROXY, HTTPS_PROXY, NO_PROXY and their lower-case spellings):
+ *   every RUN sees them without an ARG, and Docker keeps them out of the image's history. NO_PROXY holds the loopback and
+ *   the `noProxy` of platform.json: the build runs no service of the platform;
+ * - the bundle as a build secret (BuildKit), which the Dockerfiles mount only while `npm ci`, `pip install` or
+ *   `go mod download` runs: it is never written into a layer of the image. The file is the one platform.json names,
+ *   checked as for the containers (a private key in it is refused).
+ * The address of a proxy carries no credentials (D63), so the command may be printed.
+ */
+export function dockerBuildArgs(
+  root: string,
+  settings: { network?: NetworkSettings },
+  image: string,
+  dockerfile: string,
+  context = ".",
+  /** How the file of the bundle is named in the command: relative to the project by default, as the build runs there. */
+  shown: (path: string) => string = (path) => path,
+): string[] {
+  const out = ["build", "-t", image, "-f", dockerfile];
+  const p = settings.network?.proxy;
+  if (p) {
+    const noProxy = [...new Set(["localhost", "127.0.0.1", "::1", ...(p.noProxy ?? [])])].join(",");
+    const args: [string, string | undefined][] = [
+      ["HTTP_PROXY", p.http],
+      ["http_proxy", p.http],
+      ["HTTPS_PROXY", p.https],
+      ["https_proxy", p.https],
+      ["NO_PROXY", noProxy],
+      ["no_proxy", noProxy],
+    ];
+    for (const [k, v] of args) if (v !== undefined) out.push("--build-arg", `${k}=${v}`);
+  }
+  const ca = settings.network?.caCertificates;
+  if (ca !== undefined) {
+    const bundle = readCaBundle(root, ca);
+    if (!bundle.ok) throw new PlugbricksError([bundle.issue]);
+    out.push("--secret", `id=${BUILD_CA_SECRET},src=${shown(ca)}`);
+  }
+  out.push(context);
+  return out;
+}
+
+/** dockerBuildArgs as one line to print, each argument quoted only when a shell would split it. */
+export function dockerBuildText(args: string[]): string {
+  return ["docker", ...args].map((a) => (/^[A-Za-z0-9_./:=,@%+-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(" ");
+}

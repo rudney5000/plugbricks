@@ -97,12 +97,17 @@ Two optional fields of `platform.json` ([D63](../decisions.md)); without them, n
   month before an authority expires.
 
 What this does not do: the **pulls of images** are made by the Docker daemon and by the cluster, so their proxy is set there
-(the daemon's `proxies` in `~/.docker/config.json` or its service file, the nodes' for Kubernetes); an **image built with
-`create`** does not read these settings while it is built (`docker build --build-arg HTTPS_PROXY=...` carries the proxy); a
+(the daemon's `proxies` in `~/.docker/config.json` or its service file, the nodes' for Kubernetes); a
 **Java** image such as Keycloak reads its own trust store; and `curl` reads only the lower-case `http_proxy` for an `http://`
 address, which is not set (it would send the health checks of the bricks, which run the BusyBox `wget` against `localhost`, to
 the proxy): a brick that needs it sets `http_proxy` in its own `environment`. Python 3.13 and later refuse an authority that
 lacks the `keyUsage` extension.
+
+The **images that `create` builds** download their packages behind the same network: the `docker build` that `create` and
+`doctor` print, and that `dev` runs, carries the proxy (`--build-arg HTTPS_PROXY=...`) and the authorities
+(`--secret id=plugbricks-ca,src=...`). The bundle is mounted only while `npm ci`, `pip install` or `go mod download` runs, and
+never stays in the image. It needs BuildKit (Docker's builder by default since Docker 23). A service created before keeps its
+Dockerfile: copy the `RUN` lines of a new one.
 
 ## Secrets that your company creates
 

@@ -3054,8 +3054,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D63. Company networks: a proxy and the company's certification authorities
 
-- **Status:** accepted and implemented (2026-12-04), stage 1: the platform at run time. Left: the images that `create` builds,
-  at build time (stage 2). Accepted with the recommendation put to the owner: every service, with nothing to declare in the
+- **Status:** accepted and implemented: stage 1, the platform at run time (2026-12-04); stage 2, the images that `create`
+  builds (2026-12-05, below). Accepted with the recommendation put to the owner: every service, with nothing to declare in the
   bricks. Proposed on 2026-11-28. Phase E1 of section 10 of `docs/roadmap.md`.
 - **Context:** inside a company the way out goes through an HTTP proxy, and internal services (the registry, the identity
   provider, an external subgraph) present certificates of the company's own authority. A container knows neither: a call to
@@ -3116,9 +3116,35 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - The pulls of images are made by the Docker daemon and by the cluster, not by plugbricks: their proxy is theirs to set (the
     daemon's `proxies` in its configuration, the node's), not `network`.
   - A Java image such as Keycloak reads its own trust store, not these variables: the bundle is mounted there but not trusted.
-  - Stage 2: the services that `create` writes read none of this at build time (`npm install`, `pip install` and `go mod download`
-    behind the proxy, with the authority). `docker build --build-arg HTTPS_PROXY=...` carries the proxy to a build that needs it.
+  - ~~Stage 2: the services that `create` writes read none of this at build time.~~ Done, see **Stage 2** below.
   - The proxy variables are in the environment of every container; a service that does not call out never reads them.
+- **Stage 2: the images that `create` builds** (2026-12-05). `npm ci`, `pip install` and `go mod download` run while the image is
+  built, on the machine that builds it, and need the proxy and the authorities as much as the containers do.
+  - **The command.** The `docker build` that `create` and `doctor` print and that `dev` runs carries the proxy as Docker's
+    predefined build arguments (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, and their lower-case spellings: the health checks of
+    BusyBox do not run during a build). Every `RUN` sees them without an `ARG`, and Docker leaves them out of the image's
+    history. `NO_PROXY` holds the loopback and the `noProxy` of `platform.json`. The bundle goes as a build secret,
+    `--secret id=plugbricks-ca,src=<the file platform.json names>`, checked as for the containers (a private key is refused).
+  - **The Dockerfiles** of `create` (Node, Python, Go; the web brick's downloads nothing) mount that secret only while they
+    download (`RUN --mount=type=secret,id=plugbricks-ca,target=/etc/plugbricks/ca/ca-bundle.pem,required=false`) and name it
+    to the tool when it is there: `NODE_EXTRA_CA_CERTS` for npm, `PIP_CERT` for pip, `SSL_CERT_FILE` for Go. No `ENV` and no
+    `COPY`: the bundle never reaches a layer. Without the secret the mount is skipped and the build is the same as before.
+    It needs BuildKit, Docker's builder by default since Docker 23.
+  - **A service created before** keeps its Dockerfile: the change is in the templates. Its owner can copy the `RUN` lines.
+  - **Checked** on Docker 29.10.0 (BuildKit, buildx 0.39.1), with the three templates:
+    - built as before without `network`, and with the bundle; none of the images holds `/etc/plugbricks`, nor a certificate in
+      its history;
+    - an HTTPS server whose certificate a company authority made here signed, called during a build with the very `RUN` lines
+      of the templates: without the bundle npm (`UNABLE_TO_VERIFY_LEAF_SIGNATURE`), pip (`CERTIFICATE_VERIFY_FAILED`) and Go
+      (`x509: certificate signed by unknown authority`) refuse it; with it, the three reach it (its 404);
+    - with a proxy that refuses every connection, the three builds fail on the proxy (Go: `proxyconnect tcp ... connection
+      refused`; pip: `Connection refused`; npm: its `npm ci`), and pass without it: the arguments reach the `RUN`.
+    - Found on the way: a bundle with the company's authority only was enough for pip 25 and Go to reach the public
+      registries, so for them it adds to the system's list (Go also reads `/etc/ssl/certs`) rather than replacing it.
+  - **Tested** in `test/network.test.ts`: the arguments with and without `network`, the refusal of a private key, what `create`
+    prints from another folder and what `doctor` prints, and the `RUN` lines of the three templates (the mount, the variable,
+    no `ENV` or `COPY` of the bundle).
+  - **Not tested:** a build through a proxy that tunnels HTTPS (the test's proxy refuses), and `docker build` without BuildKit.
 
 ## D64. Running plugbricks as a product: versions, compatibility, support, and the CLI without Node
 
