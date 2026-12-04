@@ -452,6 +452,21 @@ export function buildPlan(
     return providers;
   };
 
+  // A brick that is in the plan needs its providers in it: a provider that is switched off (by "enabled": false in
+  // platform.json, or in an environment, D53) is refused here, as "enable" refuses it, instead of failing deeper in.
+  const providerOff: Issue[] = [];
+  for (const [brick, m] of [...manifests].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const cap of Object.keys(m.requires ?? {}).sort()) {
+      const locked = lock.bricks[brick].requires[cap];
+      if (locked.optional) continue;
+      const provider = locked.provider ?? (Object.hasOwn(lock.capabilities, cap) ? lock.capabilities[cap] : undefined);
+      if (provider !== undefined && !manifests.has(provider)) {
+        providerOff.push(issue("PROVIDER_DISABLED", "", { capability: cap, provider }));
+      }
+    }
+  }
+  if (providerOff.length) throw new PlugbricksError(providerOff);
+
   for (const [brick, m] of [...manifests].sort(([a], [b]) => a.localeCompare(b))) {
     const own = (name: string) => useSecret(brickSecretEnv(brick, name), `${brick}/${name}`);
     const providers = wiredProviders(brick, m);
