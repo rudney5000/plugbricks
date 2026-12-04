@@ -40,6 +40,16 @@ export const MESSAGES = {
     'network.caCertificates "{path}" holds a private key: the file is copied into .generated/, a ConfigMap and exports, which must hold only certificates; remove the key from it',
   NETWORK_CA_TOO_LARGE:
     'network.caCertificates "{path}" is {size} bytes, more than the {max} that a ConfigMap can hold: keep only the authorities that are needed',
+  ENVIRONMENT_NAME_INVALID:
+    'environment "{name}" is not a name: lowercase letters, digits and dashes, 2 to 40 characters, as for a platform',
+  ENVIRONMENT_NOT_FOUND: 'no environment "{name}": there is no environments/{name}.json (environments: {available})',
+  ENVIRONMENT_FILE_INVALID: "environments/{name}.json cannot be used: {reason}",
+  ENVIRONMENT_FIELD_NOT_ALLOWED:
+    'environments/{name}.json: "{field}" cannot differ between environments: an environment changes where and how the platform runs (router, registries, images, kubernetes, network, and the enabled and webPort of a brick), not what it is made of',
+  ENVIRONMENT_UNKNOWN_BRICK:
+    'environments/{name}.json: "{brick}" is not an installed brick: an environment can switch an installed brick off or move its port, never add one (add it to the platform for every environment)',
+  ENVIRONMENT_READ_ONLY:
+    'this command changes platform.json or platform.lock, and "{name}" is selected: platform.json is the same for every environment, so run it without --env (and without PLUGBRICKS_ENV)',
   REGISTRY_CREDENTIALS_MISSING:
     'the credentials of the registry {registry} ("secret": "{secret}") are not in {file}: write a username= line and a password= line there (a robot account or a token that can pull)',
   READY_NOT_TARGETING_PROVIDER:
