@@ -415,7 +415,12 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
     project = readProject(root);
     const enabled = Object.keys(project.lock.bricks).filter((b) => isBrickEnabled(project!.platform, b)).length;
     const total = Object.keys(project.lock.bricks).length;
-    checks.push(ok("platform", `platform "${project.platform.name}": ${total} brick(s), ${enabled} enabled`));
+    checks.push(
+      ok(
+        "platform",
+        `platform "${project.platform.name}"${project.environment !== undefined ? ` (environment ${project.environment})` : ""}: ${total} brick(s), ${enabled} enabled`,
+      ),
+    );
   } catch (e) {
     if (!(e instanceof PlugbricksError)) throw e;
     const i = e.issues[0];

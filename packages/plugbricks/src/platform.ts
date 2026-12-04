@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path, { basename, dirname, join, resolve, sep } from "node:path";
+import { applyEnvironment, activeEnvironment } from "./environment.js";
 import { checkNetworkSettings, type NetworkSettings } from "./network.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { dependencyScopes } from "./authorization.js";
@@ -324,8 +325,11 @@ function checkReferencedFiles(dir: string, m: Manifest): void {
 
 export interface Project {
   root: string;
+  /** platform.json, with the overlay of `environment` on top when there is one (D53). */
   platform: Platform;
   lock: Lock;
+  /** The environment platform.json is read with (D53). A project read with one is never written back: see save. */
+  environment?: string;
 }
 
 function emptyLock(): Lock {
@@ -353,8 +357,12 @@ export function initPlatform(root: string, name?: string): { name: string; creat
   return { name: platformName, created: [PLATFORM_FILE, LOCK_FILE, `${BRICKS_DIR}/`] };
 }
 
-/** Reads and validates platform.json and platform.lock, and checks that they list the same bricks. */
-export function readProject(root: string): Project {
+/**
+ * Reads and validates platform.json and platform.lock, and checks that they list the same bricks. With an environment
+ * (D53; by default the one `withEnvironment` made active), platform.json is read with the overlay of
+ * environments/<name>.json on top, and what comes out is validated as a whole.
+ */
+export function readProject(root: string, environment: string | undefined = activeEnvironment()): Project {
   const dir = resolve(root);
   const platform = readJson(join(dir, PLATFORM_FILE), PLATFORM_FILE);
   if (platform === undefined) fail("PLATFORM_NOT_INITIALIZED", { dir });
@@ -366,7 +374,13 @@ export function readProject(root: string): Project {
   const lIssues = schemaIssues(lockSchema.validate, lock, `${LOCK_FILE}#`);
   if (lIssues.length) fail("PLATFORM_FILE_INVALID", { file: LOCK_FILE }, lIssues);
 
-  const p = platform as Platform;
+  let p = platform as Platform;
+  if (environment !== undefined) {
+    const merged = applyEnvironment(dir, p, environment);
+    const mIssues = schemaIssues(platformSchema.validate, merged, `${PLATFORM_FILE}#`);
+    if (mIssues.length) fail("PLATFORM_FILE_INVALID", { file: `${PLATFORM_FILE} with environments/${environment}.json` }, mIssues);
+    p = merged as Platform;
+  }
   const l = lock as Lock;
   for (const b of Object.keys(p.bricks)) {
     if (!l.bricks[b]) fail("LOCK_OUT_OF_SYNC", { brick: b, detail: "it is in platform.json but not in platform.lock" });
@@ -378,7 +392,7 @@ export function readProject(root: string): Project {
   checkWebPorts(p);
   const imageIssues = [...checkImageSettings(p), ...checkNetworkSettings(p)];
   if (imageIssues.length) throw new PlugbricksError(imageIssues);
-  return { root: dir, platform: p, lock: l };
+  return { root: dir, platform: p, lock: l, ...(environment !== undefined ? { environment } : {}) };
 }
 
 /** First port tried for a web brick's pages; the next free one is taken (D17). */
@@ -462,7 +476,9 @@ export function confirmPruned(root: string, deleted: VolumeRef[]): void {
   const project = readProject(root);
   const gone = new Set(deleted.map(volumeKey));
   project.lock.pendingDeletion = project.lock.pendingDeletion.filter((v) => !gone.has(volumeKey(v)));
-  save(project);
+  // Only the lock changes: platform.json stays what it is, so this works with an environment selected (up --env).
+  if (project.environment !== undefined) writeFileAtomic(join(project.root, LOCK_FILE), canonicalJson(project.lock));
+  else save(project);
 }
 
 /** The federation section exists only while at least one subgraph is installed. */
@@ -472,6 +488,8 @@ function setFederation(lock: Lock, federation: FederationLock | undefined): void
 }
 
 function save(project: Project): void {
+  // platform.json is the same for every environment: what was read with an overlay must never be written back into it.
+  if (project.environment !== undefined) fail("ENVIRONMENT_READ_ONLY", { name: project.environment });
   project.lock.retainedVolumes.sort(byKey);
   project.lock.pendingDeletion.sort(byKey);
   // Lock first: if the second write fails, readProject reports LOCK_OUT_OF_SYNC instead of silently drifting.
@@ -1028,6 +1046,8 @@ export function externalUrlOf(brickDir: string): string | undefined {
 
 export interface StatusResult {
   name: string;
+  /** Present when platform.json was read with an environment (D53). */
+  environment?: string;
   /** webPort: where a web brick's pages are published (D17), from platform.json. */
   /** external: the address of a subgraph that runs elsewhere (D33), read from the brick's copy. */
   bricks: (LockedBrick & { name: string; enabled: boolean; webPort?: number; external?: string })[];
@@ -1114,7 +1134,7 @@ function disabledDeclaredDependencies(project: Project, name: string): string[] 
 }
 
 export function platformStatus(root: string): StatusResult {
-  const { root: dir, platform, lock } = readProject(root);
+  const { root: dir, platform, lock, environment } = readProject(root);
   const problems: Issue[] = [];
   const bricks = Object.keys(lock.bricks)
     .sort()
@@ -1143,6 +1163,7 @@ export function platformStatus(root: string): StatusResult {
   const federation = federationStatus({ root: dir, platform, lock }, problems);
   return {
     name: platform.name,
+    ...(environment !== undefined ? { environment } : {}),
     bricks,
     capabilities: lock.capabilities,
     retainedVolumes: lock.retainedVolumes,

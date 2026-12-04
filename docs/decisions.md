@@ -2814,20 +2814,43 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D53. Environments: one platform, its values for development, staging and production
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E2. Item 2 of section 6 of the roadmap.
+- **Status:** accepted and implemented (2026-12-04), stage 1: what platform.json already holds. Left: the values of D54
+  (the vault) and D57 (replicas, resources, volume sizes), which will join the overlay when they exist (stage 2).
+  Proposed on 2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
 - **Context:** `platform.json` holds one set of values. A team runs the same platform on a laptop, in a test cluster and
-  in production, with other ports, addresses, image registries, sizes and identity providers; today that means three
+  in production, with other ports, addresses, image registries and identity providers; without this that means three
   platforms kept in step by hand.
-- **Proposal.** `environments/<name>.json` next to `platform.json`: an overlay of the fields that may differ (router
-  port and image, web ports, registries and mirror, namespace, the address of an external subgraph or provider,
-  replicas and resources of D57, volume sizes, the vault of D54). The bricks, their versions and the lock stay common:
-  the same platform, not three. `--env <name>` on every command that renders or runs, and `PLUGBRICKS_ENV`; `status`
-  and `doctor` say which environment they read. The values a manifest may take from the environment are named in the
-  manifest (`"env": { "LOG_LEVEL": "${platform.env.LOG_LEVEL}" }`), so that a value is never injected silently.
-- **Options considered.** One `platform.json` per environment (simple, but the bricks drift apart); Helm-style value
-  files on top of `export` (the bricks would no longer be checked per environment).
-- **Questions for the owner.** One lock for all environments (recommended: the same versions everywhere) or one per
-  environment? May an environment remove a brick (a mail catcher in development only)?
+- **Decision.** `environments/<name>.json` next to `platform.json`: an overlay of the fields that may differ. `--env <name>`
+  (or `PLUGBRICKS_ENV`) reads `platform.json` with that overlay on top, for `generate`, `up`, `down`, `status`, `doctor`,
+  `logs`, `exec` and `export`. Without either, nothing changes. The bricks, their versions and the lock stay common: the same
+  platform, not three.
+  - **What an overlay may hold:** `router` (port, image), `registries`, `images`, `kubernetes` (namespace), `network` (D63),
+    and, for a brick that is installed, `enabled` and `webPort`. Objects are merged field by field; anything else (a number,
+    a text, a list) is replaced. **What it may not:** the platform's `name`, a brick that is not installed (it would be a
+    second platform), a brick's `source`. Each is refused with the name of the file (`ENVIRONMENT_FIELD_NOT_ALLOWED`,
+    `ENVIRONMENT_UNKNOWN_BRICK`). What comes out is then validated as a whole, by the same schema and the same checks as
+    `platform.json` (a proxy with a password is refused in an environment too).
+  - **One lock for every environment** (the owner's question, answered with the recommendation: the same versions
+    everywhere; what is tested in staging is what runs in production).
+  - **An environment may switch off an installed brick** (`"bricks": { "mail": { "enabled": false } }`, the mail catcher of
+    development), not remove one: the brick stays installed and locked, with its volumes, as `disable` leaves it. A brick
+    that another one needs cannot be switched off for one environment either: the plan refuses it (`PROVIDER_DISABLED`, as `enable`
+    does). Building this found that a platform.json edited by hand with `"enabled": false` on a needed provider failed with a
+    TypeError, not a refusal: the plan now says it.
+  - **A project read with an environment is never written back.** The commands that change `platform.json` or the lock
+    (`add`, `create`, `remove`, `enable`, `disable`) refuse `--env` and ignore `PLUGBRICKS_ENV` (a variable is set for a whole
+    shell); the code refuses too (`ENVIRONMENT_READ_ONLY`), since an overlay copied into `platform.json` would silently make an
+    environment the platform. The one write that follows `up --env`, the confirmation of a prune, changes the lock only.
+  - `status` and `doctor` say which environment they read (`Platform demo (environment staging)`; `environment` in
+    `status --json`, absent without one). `admin` does not take `--env`: it serves one project for as long as it runs.
+- **Left as it is.** `.generated/` and `.secrets/` are the project's, not an environment's: `generate --env staging` then
+  `generate --env production` leaves the files of the last one. Compose names its project after the platform, so two
+  environments on one Docker engine are two runs of the same one; the environments that matter are on other clusters or
+  namespaces (`kubernetes.namespace` in the overlay). Secrets per environment are D54.
+- **Options considered.** One `platform.json` per environment (simple, but the bricks drift apart); Helm-style value files on
+  top of `export` (the bricks would no longer be checked per environment).
+- **Checked.** `test/environments.test.ts`: the merge, what is refused, that nothing is written back (with the guard removed
+  the test fails), the commands, Compose and Kubernetes renderings, the company network of one environment only.
 
 ## D54. Secrets from a vault, not only from a file
 
@@ -2985,8 +3008,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Context:** inside a company the way out goes through an HTTP proxy, and internal services (the registry, the identity
   provider, an external subgraph) present certificates of the company's own authority. A container knows neither: a call to
   the outside fails, and a service calling an internal HTTPS address fails its TLS check.
-- **Decision.** One optional field at the top of `platform.json` (D53, the environments, is not built: it will make this
-  per environment), `network`; without it nothing changes in what is rendered.
+- **Decision.** One optional field at the top of `platform.json` (D53, the environments, lets an environment give its own),
+  `network`; without it nothing changes in what is rendered.
   - **`network.proxy`**: `http`, `https` (http or https addresses) and `noProxy` (hosts, domains and addresses reached
     directly). **`network.caCertificates`**: the path, inside the project, of a PEM file.
   - **Every container of the platform** gets them: the services, the provision and wait tasks, the router (and, on

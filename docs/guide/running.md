@@ -104,6 +104,34 @@ address, which is not set (it would send the health checks of the bricks, which 
 the proxy): a brick that needs it sets `http_proxy` in its own `environment`. Python 3.13 and later refuse an authority that
 lacks the `keyUsage` extension.
 
+## One platform, several environments
+
+The same platform runs on a laptop, in a test cluster and in production, with other ports, registries, namespaces or proxies
+([D53](../decisions.md)). `environments/<name>.json` is an overlay of `platform.json`: only what differs.
+
+```json
+{
+  "router": { "port": 4500 },
+  "kubernetes": { "namespace": "shop-staging" },
+  "images": { "mirror": { "docker.io": "harbor.example.com/dockerhub" } },
+  "bricks": { "mail": { "enabled": false } }
+}
+```
+
+```bash
+npx plugbricks up --runtime k8s --context my-cluster --env staging     # or PLUGBRICKS_ENV=staging
+npx plugbricks status --env staging                                     # says which environment it reads
+```
+
+- An overlay may hold `router`, `registries`, `images`, `kubernetes`, `network`, and the `enabled` and `webPort` of a brick that
+  is installed. Objects are merged field by field; a list or a value is replaced. It may not rename the platform or add a
+  brick: the bricks and the lock are the same everywhere, so what you test in staging is what runs in production.
+- `--env` applies to `generate`, `up`, `down`, `status`, `doctor`, `logs`, `exec` and `export`. The commands that change
+  `platform.json` (`add`, `remove`, `enable`, `disable`, `create`) refuse it and ignore `PLUGBRICKS_ENV`: an overlay is never
+  written into `platform.json`.
+- `.generated/` and `.secrets/` belong to the project, not to an environment: rendering two environments in turn leaves the
+  files of the last one.
+
 ## Leaving: `export`
 
 ```bash
