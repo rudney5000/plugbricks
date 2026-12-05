@@ -1,0 +1,259 @@
+// Backup and restore (D59, stage 1): a provider's commands, run in its running service for each consumer, save the data
+// into a dated folder restricted to the user, with the sha256 of each file; restoring checks them, stops the consumer,
+// runs the provider's restore command on the file, and starts the consumer again whatever happens. With a fake Docker and a
+// fake kubectl: e2e-compose-core and e2e-k8s-core run the real PostgreSQL.
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeEach, describe, expect, it } from "vitest";
+import { backup, backupName, restore } from "../src/backup.js";
+import { main } from "../src/cli.js";
+import { validateManifest } from "../src/manifest.js";
+import type { Exec, ExecResult } from "../src/runtime.js";
+
+const pkg = fileURLToPath(new URL("../", import.meta.url));
+const work = join(pkg, ".test-work/backup");
+const root = join(work, "demo");
+const NOW = new Date("2026-12-06T10:20:30.456Z");
+const NAME = "demo-2026-12-06T10-20-30Z";
+
+const ok = (stdout = ""): ExecResult => ({ status: 0, stdout, stderr: "" });
+const fail = (stderr: string): ExecResult => ({ status: 1, stdout: "", stderr });
+
+interface Fake {
+  calls: string[];
+  /** What the provider's backup command writes; "" writes nothing. */
+  dump?: string;
+  /** The backup or restore command fails. */
+  failing?: boolean;
+  /** What each restore read. */
+  restored: string[];
+}
+
+function fakeDocker(f: Fake): Exec {
+  return (cmd, args, opts) => {
+    const line = [cmd, ...args].join(" ");
+    f.calls.push(line);
+    if (cmd === "docker" && args[0] === "ps") {
+      const service = args.find((a) => a.startsWith("label=com.docker.compose.service="))!.split("=")[2];
+      return ok(`${service}-id\n`);
+    }
+    if (cmd === "docker" && args[0] === "exec") {
+      if (f.failing) return fail("pg_dump: error: connection to server failed");
+      if (opts.stdoutFile) writeFileSync(opts.stdoutFile, f.dump ?? "PGDMP orders");
+      if (opts.stdinFile) f.restored.push(readFileSync(opts.stdinFile, "utf8"));
+      return ok();
+    }
+    return ok();
+  };
+}
+
+function fakeKubectl(f: Fake): Exec {
+  return (cmd, args, opts) => {
+    f.calls.push([cmd, ...args].join(" "));
+    if (args.includes("get-contexts")) return ok("corp\n");
+    if (args.includes("exec")) {
+      if (opts.stdoutFile) writeFileSync(opts.stdoutFile, f.dump ?? "PGDMP orders");
+      if (opts.stdinFile) f.restored.push(readFileSync(opts.stdinFile, "utf8"));
+    }
+    return ok();
+  };
+}
+
+function cli(args: string[], exec: Exec) {
+  let out = "";
+  let err = "";
+  const code = main(args, {
+    cwd: root,
+    stdout: (s) => (out += s + "\n"),
+    stderr: (s) => (err += s + "\n"),
+    runtime: { exec, random: () => "s3cr3t" },
+  });
+  return { code, out, err };
+}
+const codes = (e: unknown) => (e as { issues: { code: string }[] }).issues.map((i) => i.code);
+const thrown = (run: () => unknown) => {
+  try {
+    run();
+  } catch (e) {
+    return e;
+  }
+  throw new Error("expected a refusal");
+};
+
+beforeEach(() => {
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(root, { recursive: true });
+  for (const b of ["postgres", "orders-api"]) cpSync(join(pkg, "examples", b), join(root, "bricks", b), { recursive: true });
+  const none: Exec = () => ok();
+  for (const args of [
+    ["init", "--name", "demo"],
+    ["add", "postgres"],
+    ["add", "orders-api"],
+  ])
+    expect(cli(args, none).code).toBe(0);
+});
+
+describe("the manifest", () => {
+  const manifest = (database: Record<string, unknown>) => {
+    const m = JSON.parse(readFileSync(join(pkg, "examples/postgres/plugin.json"), "utf8"));
+    m.provides.database = { ...m.provides.database, ...database };
+    return validateManifest(m);
+  };
+  it("takes backup and restore together, with ${consumer.name} and no secret", () => {
+    expect(manifest({}).ok).toBe(true);
+    const restoreAlone = manifest({ backup: undefined });
+    expect(restoreAlone.ok).toBe(false);
+    const secret = manifest({ backup: { exec: ["pg_dump", "--password=${secrets.superuser_password}"] } });
+    expect(secret.ok ? [] : secret.issues.map((i) => i.path)).toEqual(["/provides/database/backup/exec/1"]);
+  });
+});
+
+describe("backup", () => {
+  it("runs the provider's command for each consumer into a dated folder restricted to you, with the sha256 of each file", () => {
+    const f: Fake = { calls: [], restored: [] };
+    const r = backup(root, "compose", [], { now: () => NOW }, { exec: fakeDocker(f) });
+    expect(r.folder).toBe(join(".backups", NAME));
+    expect(f.calls).toContain("docker exec postgres-db-id pg_dump --username=postgres --format=custom --no-password --dbname=orders-api");
+    const dir = join(root, r.folder);
+    expect(readdirSync(dir).sort()).toEqual(["backup.json", "orders-api.database.backup"]);
+    const description = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8"));
+    expect(description).toEqual({
+      format: 1,
+      platform: "demo",
+      createdAt: NOW.toISOString(),
+      runtime: "compose",
+      entries: [
+        {
+          consumer: "orders-api",
+          capability: "database",
+          provider: "postgres",
+          providerVersion: "1.0.0",
+          file: "orders-api.database.backup",
+          bytes: 12,
+          sha256: createHash("sha256").update("PGDMP orders").digest("hex"),
+        },
+      ],
+    });
+    expect(readFileSync(join(root, ".backups/.gitignore"), "utf8")).toContain("*\n");
+    if (process.platform !== "win32") {
+      expect(statSync(join(root, ".backups")).mode & 0o777).toBe(0o700);
+      expect(statSync(join(dir, "orders-api.database.backup")).mode & 0o077).toBe(0);
+    }
+  });
+
+  it("chooses the bricks named (a consumer or a provider), and refuses a brick that is not there or that has nothing to save", () => {
+    const f: Fake = { calls: [], restored: [] };
+    expect(backup(root, "compose", ["postgres"], { now: () => NOW }, { exec: fakeDocker(f) }).entries).toHaveLength(1);
+    expect(codes(thrown(() => backup(root, "compose", ["postgress"], {}, { exec: fakeDocker(f) })))).toEqual(["BACKUP_UNKNOWN_BRICK"]);
+    // The router-less provider alone: nothing consumes it.
+    expect(cli(["remove", "orders-api"], fakeDocker(f)).code).toBe(0);
+    expect(codes(thrown(() => backup(root, "compose", [], {}, { exec: fakeDocker(f) })))).toEqual(["BACKUP_NOTHING"]);
+  });
+
+  it("keeps no backup when a command fails or writes nothing", () => {
+    const failing: Fake = { calls: [], restored: [], failing: true };
+    const e = thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: fakeDocker(failing) }));
+    expect(codes(e)).toEqual(["BACKUP_FAILED"]);
+    expect((e as Error).message).toContain("connection to server failed");
+    expect(existsSync(join(root, ".backups", NAME))).toBe(false);
+    const empty: Fake = { calls: [], restored: [], dump: "" };
+    expect(codes(thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: fakeDocker(empty) })))).toEqual(["BACKUP_EMPTY"]);
+    expect(existsSync(join(root, ".backups", NAME))).toBe(false);
+  });
+
+  it("writes where --to, or backup.folder of an environment, says", () => {
+    const f: Fake = { calls: [], restored: [] };
+    const other = join(work, "elsewhere");
+    const r = cli(["backup", "--to", other], fakeDocker(f));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`Backup in ${join(other, "demo-")}`);
+    // Outside the project: no .gitignore of ours.
+    expect(existsSync(join(other, ".gitignore"))).toBe(false);
+    mkdirSync(join(root, "environments"));
+    writeFileSync(join(root, "environments/production.json"), JSON.stringify({ backup: { folder: "../prod-backups" } }));
+    const p = cli(["backup", "--env", "production", "--json"], fakeDocker(f));
+    expect(p.code, p.err).toBe(0);
+    expect(JSON.parse(p.out).folder).toMatch(/prod-backups/);
+    expect(cli(["up", "--to", other], fakeDocker(f)).err).toContain('--to only applies to "plugbricks backup"');
+  });
+
+  it("on Kubernetes, runs the command in the provider's Deployment", () => {
+    const f: Fake = { calls: [], restored: [] };
+    const r = backup(root, "k8s", [], { now: () => NOW }, { exec: fakeKubectl(f), k8s: { context: "corp" } });
+    expect(r.entries).toHaveLength(1);
+    expect(f.calls).toContain(
+      "kubectl --context corp --namespace demo exec deployment/postgres-db --container db -- pg_dump --username=postgres --format=custom --no-password --dbname=orders-api",
+    );
+  });
+
+  it("names its folder after the platform and the time, without colons", () => {
+    expect(backupName("demo", NOW)).toBe(NAME);
+  });
+});
+
+describe("restore", () => {
+  const saved = (exec: Exec, runtime: "compose" | "k8s" = "compose") =>
+    join(root, backup(root, runtime, [], { now: () => NOW }, { exec, ...(runtime === "k8s" ? { k8s: { context: "corp" } } : {}) }).folder);
+
+  it("stops the consumer, gives the file to the provider's restore command, and starts the consumer again", () => {
+    const f: Fake = { calls: [], restored: [] };
+    const folder = saved(fakeDocker(f));
+    f.calls.length = 0;
+    const r = cli(["restore", "orders-api", folder], fakeDocker(f));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("orders-api: database (postgres) put back");
+    expect(f.restored).toEqual(["PGDMP orders"]);
+    const steps = f.calls.filter((c) => !c.startsWith("docker ps"));
+    expect(steps).toEqual([
+      "docker stop orders-api-app-id",
+      "docker exec -i postgres-db-id pg_restore --username=postgres --no-password --clean --if-exists --single-transaction --exit-on-error --dbname=orders-api",
+      "docker start orders-api-app-id",
+    ]);
+  });
+
+  it("starts the consumer again when the restore fails, and says so", () => {
+    const f: Fake = { calls: [], restored: [] };
+    const folder = saved(fakeDocker(f));
+    f.failing = true;
+    f.calls.length = 0;
+    const e = thrown(() => restore(root, "compose", "orders-api", folder, { exec: fakeDocker(f) }));
+    expect(codes(e)).toEqual(["RESTORE_FAILED"]);
+    expect(f.calls.at(-1)).toBe("docker start orders-api-app-id");
+  });
+
+  it("refuses a changed file, a brick the backup does not hold, and a provider that is no longer the one that saved it", () => {
+    const f: Fake = { calls: [], restored: [] };
+    const folder = saved(fakeDocker(f));
+    expect(codes(thrown(() => restore(root, "compose", "postgres", folder, { exec: fakeDocker(f) })))).toEqual(["RESTORE_NOTHING"]);
+    const description = JSON.parse(readFileSync(join(folder, "backup.json"), "utf8"));
+    description.entries[0].provider = "mysql";
+    writeFileSync(join(folder, "backup.json"), JSON.stringify(description));
+    expect(codes(thrown(() => restore(root, "compose", "orders-api", folder, { exec: fakeDocker(f) })))).toEqual([
+      "RESTORE_PROVIDER_CHANGED",
+    ]);
+    writeFileSync(join(folder, "orders-api.database.backup"), "PGDMP other");
+    const e = thrown(() => restore(root, "compose", "orders-api", folder, { exec: fakeDocker(f) }));
+    expect(codes(e)).toEqual(["BACKUP_INVALID"]);
+    expect((e as Error).message).toContain("changed since the backup");
+    // Nothing was stopped.
+    expect(f.calls.some((c) => c.startsWith("docker stop"))).toBe(false);
+    expect(codes(thrown(() => restore(root, "compose", "orders-api", work, { exec: fakeDocker(f) })))).toEqual(["BACKUP_INVALID"]);
+  });
+
+  it("on Kubernetes, scales the consumer to zero, restores in the provider's Deployment, and scales it back", () => {
+    const f: Fake = { calls: [], restored: [] };
+    const folder = saved(fakeKubectl(f), "k8s");
+    f.calls.length = 0;
+    restore(root, "k8s", "orders-api", folder, { exec: fakeKubectl(f), k8s: { context: "corp" } });
+    expect(f.restored).toEqual(["PGDMP orders"]);
+    expect(f.calls.filter((c) => !c.includes("version --client"))).toEqual([
+      "kubectl --context corp --namespace demo scale deployment/orders-api-app --replicas=0",
+      "kubectl --context corp --namespace demo wait --for=delete pod --selector plugbricks/service=orders-api-app --timeout=120s",
+      "kubectl --context corp --namespace demo exec -i deployment/postgres-db --container db -- pg_restore --username=postgres --no-password --clean --if-exists --single-transaction --exit-on-error --dbname=orders-api",
+      "kubectl --context corp --namespace demo scale deployment/orders-api-app --replicas=1",
+      expect.stringMatching(/^kubectl --context corp --namespace demo rollout status deployment\/orders-api-app /),
+    ]);
+  });
+});

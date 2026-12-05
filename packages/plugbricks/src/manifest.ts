@@ -138,6 +138,8 @@ export function validateManifest(manifest: unknown): ValidationResult {
         ready: { exec: string[]; image?: string };
         provision: { image: string; command: string[]; env?: Record<string, string> };
         inject: Record<string, string>;
+        backup?: { exec: string[] };
+        restore?: { exec: string[] };
       }
     >;
     subgraph?: { service?: string; url?: string; path?: string; forwardAuthorization?: boolean; grpc?: { proto: string; mapping: string } };
@@ -199,6 +201,8 @@ export function validateManifest(manifest: unknown): ValidationResult {
     checkTemplates(p.provision.command, `/provides/${cap}/provision/command`, "provisionCommand", issues);
     checkTemplates(p.provision.env, `/provides/${cap}/provision/env`, "provisionEnv", issues);
     checkTemplates(p.inject, `/provides/${cap}/inject`, "inject", issues);
+    if (p.backup) checkTemplates(p.backup.exec, `/provides/${cap}/backup/exec`, "dataCommand", issues);
+    if (p.restore) checkTemplates(p.restore.exec, `/provides/${cap}/restore/exec`, "dataCommand", issues);
   }
   checkSubgraph(m, names, issues);
   const dependencies = new Set<string>();

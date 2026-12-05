@@ -14,7 +14,7 @@ const ENVIRONMENT_NAME = /^[a-z][a-z0-9-]{0,38}[a-z0-9]$/;
 /** An overlay is a few lines; a file much larger than that is not one. */
 const MAX_BYTES = 256 * 1024;
 /** What an overlay may hold at the top. `name` and the bricks' sources are what makes this platform this platform. */
-const TOP_LEVEL = ["$schema", "router", "registries", "images", "kubernetes", "network", "bricks"];
+const TOP_LEVEL = ["$schema", "router", "registries", "images", "kubernetes", "network", "backup", "bricks"];
 /** What an overlay may change in an installed brick: whether it is deployed, where it is served (here or by a system of the company, D55), the port of its pages, and its replicas, resources and volumes on Kubernetes (D57). */
 const BRICK_FIELDS = ["enabled", "webPort", "external", "kubernetes"];
 

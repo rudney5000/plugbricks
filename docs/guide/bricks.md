@@ -104,13 +104,22 @@ the variables the consumer receives:
     "service": "db",
     "ready": { "exec": ["pg_isready", "-h", "${provider.host}"] },
     "provision": { "image": "postgres:16.4-alpine", "command": ["/bin/sh", "/provision/create-database.sh"], "scripts": "provision" },
-    "inject": { "DATABASE_URL": "postgres://${consumer.name}:${secrets.consumer_password}@${provider.host}:${provider.port}/${consumer.name}" }
+    "inject": { "DATABASE_URL": "postgres://${consumer.name}:${secrets.consumer_password}@${provider.host}:${provider.port}/${consumer.name}" },
+    "backup": { "exec": ["pg_dump", "--username=postgres", "--format=custom", "--dbname=${consumer.name}"] },
+    "restore": { "exec": ["pg_restore", "--username=postgres", "--clean", "--if-exists", "--single-transaction", "--dbname=${consumer.name}"] }
   }
 }
 ```
 
 The provision task runs once per consumer, before it starts, and must be safe to run again. A platform has one provider
 per capability. [`examples/postgres`](../../packages/plugbricks/examples/postgres/plugin.json) is the complete example.
+
+`backup` and `restore`, together or not at all, say how a consumer's data is saved and put back
+([running](./running.md#backups)). Each command runs in the provider's running `service`, once per consumer, without a shell
+unless it asks for one: `backup` writes everything on its standard output, `restore` reads it on its standard input and
+replaces the consumer's data, all or nothing if it can. Only `${consumer.name}` is replaced in them, never a secret: the
+command runs inside the provider, where it can reach its data as its own administrator. `timeoutSeconds` gives each one
+more than an hour.
 
 ## Rotating its secrets
 

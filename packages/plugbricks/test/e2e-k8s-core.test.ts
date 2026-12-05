@@ -843,4 +843,46 @@ describe("Kubernetes for production (D57)", () => {
     },
     900_000,
   );
+
+  it.skipIf(!ready)(
+    `saves the API's database in the provider's pod, and puts it back with the API scaled to zero meanwhile (D59)${why}`,
+    async () => {
+      loadImage("orders-api");
+      const ns = "pbtest-k8s-backup";
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const totals = () =>
+        viaRouter(ns, async (port) =>
+          ((await through(port, "the orders", "{ orders(limit: 500) { total } }")).body.data.orders as { total: number }[])
+            .map((o) => o.total)
+            .sort((a, b) => a - b),
+        );
+      await viaRouter(ns, (port) => through(port, "an order to keep", "mutation { createOrder(total: 41) { id } }"));
+      const kept = await totals();
+      const saved = cli(work, ["backup"]);
+      expect(saved.code, `${saved.out}\n${saved.err}`).toBe(0);
+      const folder = join(work, /Backup in (.+)$/m.exec(saved.out)![1]);
+      expect(readFileSync(join(folder, "orders-api.database.backup")).subarray(0, 5).toString()).toBe("PGDMP");
+
+      await viaRouter(ns, (port) => through(port, "an order after the backup", "mutation { createOrder(total: 99) { id } }"));
+      expect(await totals()).toContain(99);
+      const restored = cli(work, ["restore", "orders-api", folder]);
+      expect(restored.code, `${restored.out}\n${restored.err}`).toBe(0);
+      expect(
+        JSON.parse(kc(["--namespace", ns, "get", "deployment", "orders-api-app", "--output", "json"]).stdout).status.readyReplicas,
+      ).toBe(1);
+      expect(await totals()).toEqual(kept);
+      expect(cli(work, ["down"]).code).toBe(0);
+      console.log(`backup: restored to ${kept.length} orders on Kubernetes`);
+    },
+    900_000,
+  );
 });

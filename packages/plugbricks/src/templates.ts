@@ -28,6 +28,8 @@ export const TEMPLATE_CONTEXTS = {
   webServiceEnv: ["secrets", "web.origin"],
   readyExec: ["provider.host", "provider.port"],
   provisionCommand: ["provider.host", "provider.port", "consumer.name"],
+  /** The backup and restore commands of a capability (D59): run in the provider's container, for one consumer. */
+  dataCommand: ["consumer.name"],
   /**
    * consumer.roles: the roles the consumer's "authorization" block names, space-separated (D22): the provision task creates
    * them on the consumer's own client. consumer.grants: "<brick>/<role>" for each role of a dependency's block that the

@@ -42,7 +42,7 @@
       "volumes": []
     },
     "postgres": {
-      "integrity": "sha256-657f1a0b779667b6225d56799a20972df35d55c23d807c71832dcd0bfd758ba0",
+      "integrity": "sha256-6f8b39ec911a3331d3a27f5f2c60607ff8dd007fff83488aa988e9cfb39af1ef",
       "provides": [
         "database"
       ],

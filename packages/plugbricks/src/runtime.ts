@@ -1,5 +1,5 @@
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { closeSync, existsSync, openSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ROUTER_NAME, WAIT_TIMEOUT_EXIT } from "./drivers/common.js";
 import { COMPOSE_FILE, composeVolumeName, renderCompose } from "./drivers/compose.js";
@@ -65,18 +65,40 @@ export interface ExecResult {
  * Runs a program without a shell. Injectable so tests can check the exact commands. With timeoutMs the
  * program is killed when it runs longer, and `error` is "ETIMEDOUT".
  */
-export type Exec = (cmd: string, args: string[], opts: { cwd: string; timeoutMs?: number; input?: string }) => ExecResult;
+export type Exec = (
+  cmd: string,
+  args: string[],
+  opts: {
+    cwd: string;
+    timeoutMs?: number;
+    input?: string;
+    /** The program's standard output goes to this file, created with mode 600, and `stdout` is empty (a backup, D59). */
+    stdoutFile?: string;
+    /** The program reads this file on its standard input (a restore, D59). */
+    stdinFile?: string;
+  },
+) => ExecResult;
 
 export const defaultExec: Exec = (cmd, args, opts) => {
-  // stdio inherited for stderr would hide it from error reports; output is captured and shown on failure.
-  const r = spawnSync(cmd, args, {
-    cwd: opts.cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    // What the program reads on its standard input (a secret goes there, never on a command line, D6).
-    ...(opts.input !== undefined ? { input: opts.input } : {}),
-    ...(opts.timeoutMs !== undefined ? { timeout: opts.timeoutMs, killSignal: "SIGKILL" as const } : {}),
-  });
+  // A backup's bytes go straight between the file and the program, never through memory (D59).
+  const out = opts.stdoutFile !== undefined ? openSync(opts.stdoutFile, "w", 0o600) : undefined;
+  const inp = opts.stdinFile !== undefined ? openSync(opts.stdinFile, "r") : undefined;
+  let r: SpawnSyncReturns<string>;
+  try {
+    // stdio inherited for stderr would hide it from error reports; output is captured and shown on failure.
+    r = spawnSync(cmd, args, {
+      cwd: opts.cwd,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      ...(out !== undefined || inp !== undefined ? { stdio: [inp ?? "pipe", out ?? "pipe", "pipe"] as const } : {}),
+      // What the program reads on its standard input (a secret goes there, never on a command line, D6).
+      ...(opts.input !== undefined ? { input: opts.input } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeout: opts.timeoutMs, killSignal: "SIGKILL" as const } : {}),
+    });
+  } finally {
+    if (out !== undefined) closeSync(out);
+    if (inp !== undefined) closeSync(inp);
+  }
   return {
     status: r.status,
     stdout: r.stdout ?? "",
