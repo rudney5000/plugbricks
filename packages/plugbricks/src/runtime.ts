@@ -787,6 +787,21 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
       const gone = kubectl(deps, dir, target, router);
       if (gone.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...router], gone)]);
     }
+    // A service back to one replica keeps no PodDisruptionBudget (D57): it would block every drain of its node.
+    const budgets = [
+      ...plan.services.filter((s) => (s.replicas ?? 1) > 1).map((s) => s.name),
+      ...(plan.router && (plan.router.replicas ?? 1) > 1 ? [plan.router.name] : []),
+    ].sort();
+    const stale = [
+      ...kubectlBase(plan),
+      "delete",
+      "poddisruptionbudget",
+      "--selector",
+      `${platformSelector(plan.platform)},${SERVICE_LABEL}${budgets.length ? `,${SERVICE_LABEL} notin (${budgets.join(",")})` : ""}`,
+      "--ignore-not-found",
+    ];
+    const s = kubectl(deps, dir, target, stale);
+    if (s.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...stale], s)]);
     // The entry point for clients (D56): attached to the company's Gateway, or taken away when no longer asked for.
     if (routeDoc(plan)) applyRoute(deps, dir, target);
     else deleteRoute(deps, dir, target, plan.namespace, plan.platform);

@@ -16,8 +16,8 @@ What plugbricks does not do today. The reasons are in the [decisions](../decisio
 - Inside the platform, services talk in plain text.
 - On Docker Compose the router has no health check: `up` can return a moment before it answers.
 - On Kubernetes the cluster pulls the images: an image you build has to be imported into it or pushed to a registry.
-  Volume claims ask for 1Gi.
-- Services run as one replica. There is no scaling, no metrics and no tracing.
+- On Kubernetes no NetworkPolicy is rendered yet, and only the router's pod runs with a restricted `securityContext`.
+  Replicas are fixed: there is no autoscaling. There are no metrics and no tracing.
 
 ## Bricks
 

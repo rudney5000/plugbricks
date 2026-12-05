@@ -37,6 +37,33 @@ namespace. The namespace may be shared, so every object gets the platform's name
 `shop-router`), and `down` removes only this platform's objects. `doctor` asks `kubectl auth can-i` for every right
 `up` and `down` need, and names the missing ones.
 
+### Sizes for production
+
+What a brick needs comes from its manifest (`resources`, `scalable`, a volume's `size`); how much of it runs where is yours,
+usually in an environment ([D57](../decisions.md)). In `environments/production.json`:
+
+```json
+{
+  "bricks": {
+    "orders-api": { "kubernetes": { "services": { "app": { "replicas": 3, "resources": { "limits": { "memory": "512Mi" } } } } } },
+    "postgres": { "kubernetes": { "services": { "db": { "volumes": { "data": { "size": "50Gi", "storageClass": "fast-ssd" } } } } } }
+  },
+  "kubernetes": {
+    "router": { "replicas": 2 },
+    "nodeSelector": { "pool": "apps" },
+    "tolerations": [{ "key": "dedicated", "operator": "Equal", "value": "apps", "effect": "NoSchedule" }]
+  }
+}
+```
+
+- `replicas` above one is refused for a service its manifest does not call `scalable` (a database is not). Two replicas or
+  more get a `PodDisruptionBudget`, so a node is drained one pod at a time; back to one, `up` deletes it.
+- `resources`: each of `requests` and `limits` replaces the manifest's whole.
+- A volume's `size` is at least the manifest's. A claim **keeps its storage class**, and **grows only** on a class that allows
+  it: change them before the first `up`, or Kubernetes refuses and `up` shows why.
+- `nodeSelector` and `tolerations` apply to every pod of the platform, the router's included.
+- Docker Compose reads none of it.
+
 ## Your own registry: Harbor, GitLab, Artifactory
 
 Three optional fields of `platform.json` ([D51](../decisions.md)); without them, nothing changes.
@@ -290,7 +317,7 @@ npx plugbricks up --runtime k8s --context my-cluster --env staging     # or PLUG
 npx plugbricks status --env staging                                     # says which environment it reads
 ```
 
-- An overlay may hold `router` (its port, image and [access](#clients-outside-this-machine-tls-and-an-entry-point)), `registries`, `images`, `kubernetes`, `network`, and the `enabled` and `webPort` of a brick that
+- An overlay may hold `router` (its port, image and [access](#clients-outside-this-machine-tls-and-an-entry-point)), `registries`, `images`, `kubernetes`, `network`, and the `enabled`, `webPort`, `external` and [`kubernetes`](#sizes-for-production) of a brick that
   is installed. Objects are merged field by field; a list or a value is replaced. It may not rename the platform or add a
   brick: the bricks and the lock are the same everywhere, so what you test in staging is what runs in production.
 - `--env` applies to `generate`, `up`, `down`, `status`, `doctor`, `logs`, `exec` and `export`. The commands that change

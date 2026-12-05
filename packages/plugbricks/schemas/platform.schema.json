@@ -183,6 +183,55 @@
               "description": "How often the operator reads the vault again and updates the Secret, as a Go duration (1h, 15m). The pods read the new values when they restart."
             }
           }
+        },
+        "router": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Kubernetes (D57): the router's replicas and resources. The router keeps no state: two or more replicas get a PodDisruptionBudget.",
+          "properties": {
+            "replicas": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 1
+            },
+            "resources": {
+              "$ref": "#/$defs/resources"
+            }
+          }
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Kubernetes (D57): the node labels every pod of the platform must run on, such as {\"pool\": \"apps\"}."
+        },
+        "tolerations": {
+          "type": "array",
+          "description": "Kubernetes (D57): the taints every pod of the platform tolerates, as Kubernetes writes them.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "operator": {
+                "enum": ["Equal", "Exists"]
+              },
+              "value": {
+                "type": "string"
+              },
+              "effect": {
+                "enum": ["NoSchedule", "PreferNoSchedule", "NoExecute"]
+              },
+              "tolerationSeconds": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
         }
       }
     },
@@ -252,6 +301,60 @@
             "type": "boolean",
             "default": false,
             "description": "The capabilities of this brick are served by a system of your own, such as a managed PostgreSQL or an S3 (D55): none of its services runs here, nothing is created on that system, and each brick that requires one of its capabilities is given every variable it would receive (a DATABASE_URL, for example) as a secret you provide, under the name plugbricks secrets list gives. Only for a brick that provides a capability and serves no subgraph, no web pages and no oidc."
+          },
+          "kubernetes": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Kubernetes (D57): what this platform changes in the brick's services and volumes, usually in an environment (D53). The names are those of the brick's manifest.",
+            "properties": {
+              "services": {
+                "type": "object",
+                "description": "By service name.",
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9-]*$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "replicas": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 50,
+                      "default": 1,
+                      "description": "How many pods run it. More than one only for a service its manifest says is scalable; two or more get a PodDisruptionBudget."
+                    },
+                    "resources": {
+                      "$ref": "#/$defs/resources",
+                      "description": "Its resources, instead of the manifest's: each of requests and limits replaces the manifest's whole."
+                    },
+                    "volumes": {
+                      "type": "object",
+                      "description": "By the name of a volume of this service in the manifest.",
+                      "propertyNames": {
+                        "pattern": "^[a-z][a-z0-9-]*$"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "size": {
+                            "type": "string",
+                            "pattern": "^[0-9]+(Mi|Gi|Ti)$",
+                            "description": "The size its claim asks for, instead of the manifest's: at least that size (a claim never shrinks, and grows only on a storage class that allows it)."
+                          },
+                          "storageClass": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "The storage class of its claim, instead of the cluster's default. Read when the claim is created: a claim keeps its class."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -265,6 +368,47 @@
     "registryHost": {
       "type": "string",
       "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$"
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Kubernetes (D57): what the container asks for (requests: the scheduler reserves it) and may not exceed (limits: a container over its memory limit is killed). A request may not exceed its limit.",
+      "properties": {
+        "requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the scheduler reserves for the container.",
+          "properties": {
+            "cpu": {
+              "type": "string",
+              "pattern": "^([0-9]+m|[0-9]+(\\.[0-9]{1,3})?)$",
+              "description": "CPU, in cores (0.5) or millicores (500m)."
+            },
+            "memory": {
+              "type": "string",
+              "pattern": "^[0-9]+(Ki|Mi|Gi|Ti|K|M|G|T)?$",
+              "description": "Memory, in bytes with a suffix: 256Mi, 1Gi."
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the container may not exceed.",
+          "properties": {
+            "cpu": {
+              "type": "string",
+              "pattern": "^([0-9]+m|[0-9]+(\\.[0-9]{1,3})?)$",
+              "description": "CPU, in cores (0.5) or millicores (500m)."
+            },
+            "memory": {
+              "type": "string",
+              "pattern": "^[0-9]+(Ki|Mi|Gi|Ti|K|M|G|T)?$",
+              "description": "Memory, in bytes with a suffix: 256Mi, 1Gi."
+            }
+          }
+        }
+      }
     }
   }
 }

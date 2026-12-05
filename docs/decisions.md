@@ -2814,8 +2814,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D53. Environments: one platform, its values for development, staging and production
 
-- **Status:** accepted and implemented (2026-12-04), stage 1: what platform.json already holds. Left: the values of D54
-  (the vault) and D57 (replicas, resources, volume sizes), which will join the overlay when they exist (stage 2).
+- **Status:** accepted and implemented (2026-12-04), stage 1: what platform.json already holds. The values of D54 (the vault,
+  `kubernetes.externalSecret`) and of D57 (`kubernetes.router`, `kubernetes.nodeSelector`, `kubernetes.tolerations`, and a
+  brick's `kubernetes`) joined the overlay with those decisions (2026-12-05).
   Proposed on 2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
 - **Context:** `platform.json` holds one set of values. A team runs the same platform on a laptop, in a test cluster and
   in production, with other ports, addresses, image registries and identity providers; without this that means three
@@ -3058,8 +3059,10 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D57. Kubernetes for production: resources, replicas, network rules, storage, scheduling
 
-- **Status:** accepted (2026-12-05), not implemented: the proposal below, with the NetworkPolicies on request in a first
-  version (the owner's answer: the recommendation). Proposed on 2026-11-28. Phase E2.
+- **Status:** accepted (2026-12-05), with the NetworkPolicies on request in a first version (the owner's answer: the
+  recommendation). Stage 1 implemented on 2026-12-05: resources, replicas and their PodDisruptionBudget, volume sizes and
+  storage classes, `nodeSelector` and `tolerations` (see "Stage 1" below). Left: the NetworkPolicies (stage 2) and the
+  `securityContext` of the services (stage 3). Proposed on 2026-11-28. Phase E2.
 - **Context:** the Deployments run one replica (`replicas: 1`), set no resource requests or limits, and no
   `NetworkPolicy` exists; every volume claim asks for `1Gi` (`VOLUME_SIZE`) of the default storage class; only the
   router's pod sets a `securityContext` (non-root, read-only root filesystem).
@@ -3078,6 +3081,27 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   platform that the plan does not draw (the company's servers of D55, its proxy of D63, its vault of D54) must be tried
   first, since a forgotten one would break the platform where a policy engine runs.
 - **Verify before code:** the NetworkPolicy rules on k3d's network plugin in CI, including DNS.
+- **Stage 1, as built.** What the brick's author knows is in the manifest; what the operator knows is in `platform.json`,
+  usually in an environment (D53). Docker Compose reads none of it.
+  - **Manifest:** `services[].resources {requests, limits}` (cpu and memory, as Kubernetes writes them; a request above its
+    limit is refused), `services[].scalable` (more than one replica may run; refused with a volume, which has one writer:
+    `SCALABLE_WITH_VOLUMES`, rather than "unless the brick says it can scale", since a `ReadWriteOnce` claim cannot be
+    shared anyway), and `services[].volumes[].size` (`1Gi` without it).
+  - **`bricks.<name>.kubernetes.services.<service>`:** `replicas` (more than one only for a scalable service:
+    `KUBERNETES_REPLICAS_NOT_SCALABLE`), `resources` (each of `requests` and `limits` replaces the manifest's whole: a cpu of
+    one and a memory of the other were not measured together), and `volumes.<volume> {size, storageClass}` (a size below
+    the manifest's is refused: the brick's author knows its least). Names are checked against the installed manifest;
+    the settings of a disabled or external brick are kept for when it runs again.
+  - **`kubernetes.router {replicas, resources}`**, the router keeping no state, and **`kubernetes.nodeSelector`,
+    `kubernetes.tolerations`** on every pod (the services, their tasks, the router).
+  - **Two replicas or more get a `PodDisruptionBudget`** (`policy/v1`, `maxUnavailable: 1`), labelled with its service;
+    `up` deletes the budgets of the services back to one replica (it would block every drain of their node), and
+    `deployment,service,configmap,poddisruptionbudget` are what `up` and `down` delete. `doctor` asks for the rights on
+    `poddisruptionbudgets` (D52).
+  - A claim keeps its storage class, and its size only grows on a class that allows it: Kubernetes refuses the rest, and
+    `up` shows its message. The guide says so.
+  - **Verified:** on k3d in CI, two replicas of the example API ready behind the router with their budget, the resources
+    and node selector on the pod, a `2Gi` claim; then one replica and no budget (`e2e-k8s-core`).
 
 ## D58. Observability: metrics, traces and logs, by a brick
 

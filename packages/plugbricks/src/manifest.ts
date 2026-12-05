@@ -1,5 +1,6 @@
 import { checkImagePin } from "./image.js";
 import { issue, type Issue } from "./issues.js";
+import { checkManifestKubernetes } from "./kubernetes-settings.js";
 import { MANIFEST_SCHEMA_ID, manifestSchema, schemaIssues } from "./schemas.js";
 import { allowedList, parseTemplate, secretsIn, type TemplateContext } from "./templates.js";
 
@@ -224,6 +225,7 @@ export function validateManifest(manifest: unknown): ValidationResult {
   }
 
   checkRotation(m, issues);
+  issues.push(...checkManifestKubernetes(m));
   return issues.length ? { ok: false, issues } : { ok: true };
 }
 

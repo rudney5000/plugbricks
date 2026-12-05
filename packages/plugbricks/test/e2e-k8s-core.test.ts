@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, readFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { LiveStatus } from "../src/live.js";
@@ -35,6 +35,9 @@ import {
 //     --kubeconfig-update-default=false --kubeconfig-switch-context=false
 //   k3d kubeconfig write pbtest-local --output /path/to/pbtest-local.yaml
 //   PLUGBRICKS_K8S_CONTEXT=k3d-pbtest-local PLUGBRICKS_K8S_KUBECONFIG=/path/to/pbtest-local.yaml npm test -w plugbricks -- e2e-k8s
+
+/** What JSON.parse gives: a project file edited in place. */
+type Json = ReturnType<typeof JSON.parse>;
 
 cleanUpAfterAll();
 
@@ -724,6 +727,74 @@ describe("Kubernetes driver against a real k3d cluster: the platform, the router
 
       expect(cli(work, ["down"]).code).toBe(0);
       expect(names(ns, "deployment")).toEqual([]);
+    },
+    900_000,
+  );
+});
+
+describe("Kubernetes for production (D57)", () => {
+  it.skipIf(!ready)(
+    `runs a scalable API on two replicas with a PodDisruptionBudget, the resources, the volume size and the node of platform.json, then one again${why}`,
+    async () => {
+      loadImage("orders-api");
+      const ns = "pbtest-k8s-production";
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      const edit = (file: string, change: (v: Json) => void) => {
+        const v = JSON.parse(readFileSync(file, "utf8"));
+        change(v);
+        writeFileSync(file, JSON.stringify(v, null, 2) + "\n");
+      };
+      // The API keeps no state: its author says so.
+      edit(join(work, "orders-api/plugin.json"), (m) => {
+        m.services[0].scalable = true;
+      });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      edit(join(work, "platform.json"), (p) => {
+        p.bricks["orders-api"].kubernetes = {
+          services: { app: { replicas: 2, resources: { requests: { cpu: "50m", memory: "64Mi" }, limits: { memory: "512Mi" } } } },
+        };
+        p.bricks.postgres.kubernetes = { services: { db: { volumes: { data: { size: "2Gi" } } } } };
+        // Every node of k3d has this label: the pods are placed by it, and still run.
+        p.kubernetes = { nodeSelector: { "kubernetes.io/os": "linux" } };
+      });
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+
+      const deployment = JSON.parse(kc(["--namespace", ns, "get", "deployment", "orders-api-app", "--output", "json"]).stdout);
+      expect(deployment.status.readyReplicas).toBe(2);
+      expect(deployment.spec.template.spec.nodeSelector).toEqual({ "kubernetes.io/os": "linux" });
+      expect(deployment.spec.template.spec.containers[0].resources).toEqual({
+        requests: { cpu: "50m", memory: "64Mi" },
+        limits: { memory: "512Mi" },
+      });
+      const budget = JSON.parse(kc(["--namespace", ns, "get", "poddisruptionbudget", "orders-api-app", "--output", "json"]).stdout);
+      expect(budget.spec.maxUnavailable).toBe(1);
+      // The cluster counts the pods it covers: both are healthy, one may go.
+      expect(budget.status.expectedPods).toBe(2);
+      const claim = JSON.parse(kc(["--namespace", ns, "get", "persistentvolumeclaim", "postgres-db-data", "--output", "json"]).stdout);
+      expect(claim.spec.resources.requests.storage).toBe("2Gi");
+      // The API answers through the router, from either replica (the pre-flight is a federated read).
+      await viaRouter(ns, async (port) => {
+        const answer = await through(port, "orders with two replicas", "{ orders(limit: 1) { id } }");
+        expect(answer.status).toBe(200);
+        expect(answer.body.errors).toBeUndefined();
+      });
+
+      // Back to one replica: up deletes the budget, which would block every drain of the node.
+      edit(join(work, "platform.json"), (p) => {
+        delete p.bricks["orders-api"].kubernetes;
+      });
+      expect(cli(work, ["up"]).code).toBe(0);
+      expect(JSON.parse(kc(["--namespace", ns, "get", "deployment", "orders-api-app", "--output", "json"]).stdout).spec.replicas).toBe(1);
+      expect(kc(["--namespace", ns, "get", "poddisruptionbudget", "--output", "name"]).stdout.trim()).toBe("");
+      expect(cli(work, ["down"]).code).toBe(0);
+      console.log("production: two replicas with a budget, resources, a 2Gi claim and a node selector; then one replica and no budget");
     },
     900_000,
   );

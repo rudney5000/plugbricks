@@ -10,6 +10,7 @@ import {
 } from "../plan.js";
 import { isText, PlugbricksError } from "../platform.js";
 import { GATEWAY_API, ROUTER_PUBLIC_PATH } from "../router-access.js";
+import { DEFAULT_VOLUME_SIZE, type Resources } from "../kubernetes-settings.js";
 import { toYaml, toYamlDocuments, type Yaml } from "../yaml.js";
 import {
   NETWORK_CA_ANNOTATION,
@@ -60,10 +61,10 @@ export const K8S_ROUTER_CONFIG_FILE = `.generated/k8s/${ROUTER_CONFIG_FILE}`;
 /** Name of the router's ConfigMap. */
 export const ROUTER_CONFIGMAP = `${ROUTER_NAME}-config`;
 /** Kinds `up` deletes for removed bricks and `down` deletes for all. Never PersistentVolumeClaim, never Secret. */
-export const DISPOSABLE_KINDS = "deployment,service,configmap";
+export const DISPOSABLE_KINDS = "deployment,service,configmap,poddisruptionbudget";
 
-/** Size a PersistentVolumeClaim requests; manifests have no size field yet. */
-export const VOLUME_SIZE = "1Gi";
+/** Size a PersistentVolumeClaim requests when neither its manifest nor platform.json says (D57). */
+export const VOLUME_SIZE = DEFAULT_VOLUME_SIZE;
 /** A ConfigMap holds at most 1 MiB, keys and metadata included; keep room for them. */
 export const CONFIGMAP_MAX_BYTES = 1_000_000;
 
@@ -226,6 +227,37 @@ function probe(s: PlanService, startup: boolean): Yaml {
   };
 }
 
+/** Where every pod runs (D57): the nodes it must be on, and the taints it tolerates. */
+const scheduling = (plan: Plan): Record<string, Yaml> => ({
+  nodeSelector: plan.scheduling?.nodeSelector,
+  tolerations: plan.scheduling?.tolerations?.map((t) => ({ ...t })),
+});
+
+/** A container's requests and limits (D57), as Kubernetes writes them. */
+const resourcesOf = (r: Resources | undefined): Yaml =>
+  r && { requests: r.requests && { ...r.requests }, limits: r.limits && { ...r.limits } };
+
+/**
+ * Two replicas or more (D57): a PodDisruptionBudget lets a node be drained one pod at a time, so the service keeps answering.
+ * Labelled with its service, so that `up` deletes it once the service is back to one replica.
+ */
+function disruptionBudget(
+  plan: Plan,
+  name: string,
+  replicas: number | undefined,
+  metadata: { name: string; namespace: string; labels: Record<string, string> },
+): Yaml[] {
+  if ((replicas ?? 1) < 2) return [];
+  return [
+    {
+      apiVersion: "policy/v1",
+      kind: "PodDisruptionBudget",
+      metadata: { ...metadata, labels: { ...metadata.labels, [SERVICE_LABEL]: name } },
+      spec: { maxUnavailable: 1, selector: { matchLabels: { [SERVICE_LABEL]: name } } },
+    },
+  ];
+}
+
 function deployment(s: PlanService, plan: Plan): Yaml {
   const init = initContainers(s, plan);
   const podLabels = { ...labels(plan, s.brick), [SERVICE_LABEL]: s.name };
@@ -239,13 +271,14 @@ function deployment(s: PlanService, plan: Plan): Yaml {
     kind: "Deployment",
     metadata: meta(plan, s.name, s.brick),
     spec: {
-      replicas: 1,
+      replicas: s.replicas ?? 1,
       // Two pods must never mount the same ReadWriteOnce volume during a rollout.
       strategy: s.volumes.length ? { type: "Recreate" } : undefined,
       selector: { matchLabels: { [SERVICE_LABEL]: s.name } },
       template: {
         metadata: { labels: podLabels, annotations: caAnnotations(plan) },
         spec: {
+          ...scheduling(plan),
           imagePullSecrets: imagePullSecrets([s.image, ...init.containers.map((c) => (c as { image: string }).image)], plan),
           initContainers: init.containers.length ? init.containers : undefined,
           containers: [
@@ -259,6 +292,7 @@ function deployment(s: PlanService, plan: Plan): Yaml {
                 withNetwork(serviceEnv(s, plan, `http://${plan.router?.name}:${plan.router?.port}/graphql`), plan),
                 secretName(plan),
               ),
+              resources: resourcesOf(s.resources),
               // Readiness only, never liveness: a slow dependency must not get the pod killed.
               readinessProbe: s.healthcheck ? probe(s, false) : undefined,
               startupProbe: s.healthcheck && s.healthcheck.startPeriodSeconds > 0 ? probe(s, true) : undefined,
@@ -309,7 +343,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
       kind: "Deployment",
       metadata: routerMeta(plan, r.name),
       spec: {
-        replicas: 1,
+        replicas: r.replicas ?? 1,
         selector: { matchLabels: { [SERVICE_LABEL]: r.name } },
         template: {
           // The router reads its configuration once, at start; a changed hash restarts the pod.
@@ -322,6 +356,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
             },
           },
           spec: {
+            ...scheduling(plan),
             securityContext: { seccompProfile: { type: "RuntimeDefault" } },
             imagePullSecrets: imagePullSecrets([r.image, ...(r.auth ? [r.auth.wait.image] : [])], plan),
             // The router cannot start without its oidc provider's keys (D19): wait for the provider first, with its
@@ -353,6 +388,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
                 name: r.name,
                 image: r.image,
                 ports: [{ name: "graphql", containerPort: ROUTER_CONTAINER_PORT }],
+                resources: resourcesOf(r.resources),
                 env: Object.entries({ ...networkEnv(plan, "k8s"), ...routerEnv(r.allowedOrigins, r.auth !== undefined) }).map(
                   ([name, value]) => ({
                     name,
@@ -466,7 +502,12 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
       apiVersion: "v1",
       kind: "PersistentVolumeClaim",
       metadata: meta(plan, v.name, v.brick),
-      spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: VOLUME_SIZE } } },
+      spec: {
+        accessModes: ["ReadWriteOnce"],
+        // Read when the claim is created: a claim keeps its class, and its size only grows (D57).
+        storageClassName: v.storageClass,
+        resources: { requests: { storage: v.size ?? VOLUME_SIZE } },
+      },
     })),
     ...plan.services.map((s) => ({
       apiVersion: "v1",
@@ -481,7 +522,9 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
       },
     })),
     ...plan.services.map((s) => deployment(s, plan)),
+    ...plan.services.flatMap((s) => disruptionBudget(plan, s.name, s.replicas, meta(plan, s.name, s.brick))),
     ...(plan.router ? routerDocs(plan.router, plan) : []),
+    ...(plan.router ? disruptionBudget(plan, plan.router.name, plan.router.replicas, routerMeta(plan, plan.router.name)) : []),
   ];
   return {
     // A namespace that is given exists already: plugbricks neither creates nor labels it (D52).
