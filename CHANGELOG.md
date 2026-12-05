@@ -92,6 +92,8 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   the brick run nothing here and create nothing on that system; each brick that requires it is given every variable it would
   receive (a `DATABASE_URL`, for example) as a secret that the company provides, from `.secrets/secrets.env` or its own Secret
   (D55).
+  On Docker Compose those consumers are given `host.docker.internal`, for a server on the machine itself, and `doctor` checks
+  each address given (a `localhost` refused; the server tried from this machine, by host and port only) (D55).
 
 ### Writing a service
 

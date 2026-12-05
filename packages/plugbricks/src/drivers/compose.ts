@@ -98,6 +98,8 @@ function service(s: PlanService, plan: Plan, o: RenderOptions): Yaml {
       : undefined,
     // A web brick's pages (D17): published like the router, on the loopback address only.
     ports: s.web ? [{ target: s.port, published: String(s.web.port), host_ip: "127.0.0.1", protocol: "tcp" }] : undefined,
+    // A system of the company's (D55) on this machine: Docker Desktop knows host.docker.internal, a Linux engine needs it given.
+    extra_hosts: s.hostGateway ? ["host.docker.internal:host-gateway"] : undefined,
     restart: "unless-stopped",
   };
 }

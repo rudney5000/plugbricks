@@ -239,3 +239,86 @@ describe("what says it", () => {
     expect(checks.find((c) => c.id === "registries")).toBeUndefined();
   });
 });
+
+describe("the company's server, as the platform reaches it", () => {
+  const exec: Exec = (cmd, args) =>
+    ({
+      status: 0,
+      stdout: args.includes("inspect") && args.includes("bridge") ? "172.18.0.1\n" : "",
+      stderr: "",
+    }) as ExecResult;
+  /** doctor's check of the addresses, with a fake TCP connection that records what it is asked. */
+  const check = (answer: (host: string, port: number) => string, runtime: "compose" | "k8s" = "compose") => {
+    const asked: string[] = [];
+    const c = doctor(root, runtime, {
+      exec,
+      nodeVersion: "22.23.5",
+      portFree: () => true,
+      loggedIn: () => true,
+      k8s: { context: "corp" },
+      reach: (host, port) => {
+        asked.push(`${host}:${port}`);
+        const code = answer(host, port);
+        return code === "ok" ? { ok: true } : { ok: false, code };
+      },
+    }).find((x) => x.id === "external-server");
+    return { check: c, asked };
+  };
+  const setUp = (value: string) => {
+    external("postgres");
+    expect(cli(["generate"]).code).toBe(1);
+    give(GIVEN, value);
+  };
+
+  it("gives a consumer of a system served elsewhere host.docker.internal on Compose, and nobody else", () => {
+    setUp(URL_VALUE);
+    expect(cli(["generate"]).code).toBe(0);
+    expect(compose()).toMatch(/ {2}orders-api-app:\n(.*\n)*? {4}extra_hosts:\n {6}- host.docker.internal:host-gateway\n/);
+    expect(compose().match(/host-gateway/g)).toHaveLength(1);
+    external("postgres", false);
+    expect(cli(["generate"]).code).toBe(0);
+    expect(compose()).not.toContain("host-gateway");
+  });
+
+  it("finds the server answering, by its host and port only: never the user or the password", () => {
+    setUp(URL_VALUE);
+    const { check: c, asked } = check(() => "ok");
+    expect(asked).toEqual(["db.corp.example:5432"]);
+    expect(c).toMatchObject({ state: "ok", detail: expect.stringContaining(`db.corp.example:5432 (${GIVEN})`) });
+    expect(JSON.stringify(c)).not.toContain("s3cret");
+    expect(JSON.stringify(c)).not.toContain("orders:");
+  });
+
+  it("asks this machine's side of host.docker.internal, the gateway of Docker's bridge on Linux", () => {
+    setUp("postgres://orders:pw@host.docker.internal/orders");
+    const { asked } = check(() => "ok");
+    expect(asked).toEqual([process.platform === "linux" ? "172.18.0.1:5432" : "127.0.0.1:5432"]);
+  });
+
+  it("is a problem when it does not answer or names the container itself, a warning for a name this machine does not know", () => {
+    setUp(URL_VALUE);
+    expect(check(() => "ECONNREFUSED").check).toMatchObject({
+      state: "problem",
+      detail: expect.stringContaining("does not answer from this machine (ECONNREFUSED)"),
+      fix: expect.stringContaining(".secrets/secrets.env"),
+    });
+    expect(check(() => "ENOTFOUND").check).toMatchObject({ state: "warning" });
+    rmSync(join(root, ".secrets/secrets.env"));
+    setUp("postgres://orders:pw@localhost:5432/orders");
+    const loop = check(() => "ok");
+    expect(loop.asked).toEqual([]);
+    expect(loop.check).toMatchObject({ state: "problem", detail: expect.stringContaining("host.docker.internal") });
+  });
+
+  it("names a value not given yet, and on Kubernetes tries nothing from here and reads nothing of the company's Secret", () => {
+    external("postgres");
+    expect(check(() => "ok").check).toMatchObject({ state: "problem", detail: expect.stringContaining(GIVEN) });
+    expect(cli(["generate"]).code).toBe(1);
+    give();
+    const k8s = check(() => "ok", "k8s");
+    expect(k8s.asked).toEqual([]);
+    expect(k8s.check).toMatchObject({ state: "ok", detail: expect.stringContaining("not tried from here") });
+    setPlatform((p) => (p.kubernetes = { secret: "company-secrets" }));
+    expect(check(() => "ok", "k8s").check).toBeUndefined();
+  });
+});
