@@ -1,6 +1,7 @@
 import { COMPOSE_NETWORK_CA, NETWORK_CA_DIR, NETWORK_CA_LABEL, NETWORK_CA_MOUNT, networkEnv, networkEnvValues } from "../network.js";
 import type { Plan, PlanRequirement, PlanRouter, PlanService, Value } from "../plan.js";
 import { toYaml, type Yaml } from "../yaml.js";
+import { ROUTER_TLS_CERTIFICATE_PATH, ROUTER_TLS_KEY_PATH } from "../router-access.js";
 import {
   escapeDollars,
   PROVISION_MOUNT,
@@ -174,23 +175,32 @@ const dependsOn = (entries: [string, Yaml][]): Record<string, Yaml> => (entries.
 function routerService(r: PlanRouter, plan: Plan): Yaml {
   return {
     image: r.image,
-    user: `${ROUTER_UID}:${ROUTER_UID}`,
+    // With router.tls on Linux, the owner of its key (never root, D56): the key stays readable by its owner only.
+    user: r.tls?.user ?? `${ROUTER_UID}:${ROUTER_UID}`,
     read_only: true,
     cap_drop: ["ALL"],
-    environment: { ...networkEnv(plan, "compose"), ...routerEnv(r.allowedOrigins, r.auth !== undefined) },
+    environment: { ...networkEnv(plan, "compose"), ...routerEnv(r.allowedOrigins, r.auth !== undefined, r.tls !== undefined) },
     // The router reads its configuration once, at start; a changed hash makes Compose recreate the container.
     labels: {
       "plugbricks.router-config-sha256": r.configSha256,
       ...(r.auth ? { "plugbricks.router-auth-sha256": r.auth.yamlSha256 } : {}),
+      ...(r.tls ? { "plugbricks.router-tls-sha256": r.tls.sha256 } : {}),
       ...caLabels(plan),
     },
     // Relative to this file's folder (.generated/compose/), like the provision scripts.
     volumes: [
       { type: "bind", source: `./${ROUTER_CONFIG_FILE}`, target: ROUTER_CONFIG_PATH, read_only: true },
       ...(r.auth ? [{ type: "bind", source: `./${ROUTER_AUTH_FILE}`, target: ROUTER_AUTH_PATH, read_only: true }] : []),
+      // The project's own files, read in place: the key is never copied into .generated/.
+      ...(r.tls
+        ? [
+            { type: "bind", source: `../../${r.tls.certificate}`, target: ROUTER_TLS_CERTIFICATE_PATH, read_only: true },
+            { type: "bind", source: `../../${r.tls.key}`, target: ROUTER_TLS_KEY_PATH, read_only: true },
+          ]
+        : []),
       ...caVolumes(plan),
     ],
-    ports: [{ target: ROUTER_CONTAINER_PORT, published: String(r.port), host_ip: "127.0.0.1", protocol: "tcp" }],
+    ports: [{ target: ROUTER_CONTAINER_PORT, published: String(r.port), host_ip: r.address, protocol: "tcp" }],
     // With a token check (D19) it also waits for the oidc provider: it cannot start without its keys. An external
     // subgraph (D33) is neither started nor waited for: a router with only those waits for nothing.
     ...dependsOn([

@@ -25,12 +25,73 @@
           "minimum": 1024,
           "maximum": 65535,
           "default": 4000,
-          "description": "Docker Compose: the port the router is published on, on 127.0.0.1 only. Kubernetes: the port of its ClusterIP Service. 1024 to 65535 (the router never runs as root)."
+          "description": "Docker Compose: the port the router is published on, on router.address (127.0.0.1 by default). Kubernetes: the port of its ClusterIP Service. 1024 to 65535 (the router never runs as root)."
         },
         "image": {
           "type": "string",
           "minLength": 1,
           "description": "The router's image instead of the one plugbricks pins (D51): a mirrored or a company-built Cosmo router. Only with a sha256 digest (name:version@sha256:...); doctor warns when its version is not the pinned one. images.mirror applies to it too."
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "default": "127.0.0.1",
+          "description": "Docker Compose only (D56): the address of this machine the router is published on, such as 0.0.0.0 for every interface. An address other than a loopback one requires router.tls: GraphQL never goes in clear over a network."
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["certificate", "key"],
+          "description": "Docker Compose only (D56): the router serves HTTPS with this certificate, and refuses plain HTTP. On Kubernetes the Gateway holds the certificate (router.gateway).",
+          "properties": {
+            "certificate": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A PEM file of the project: the router's certificate, then its chain. Such as .secrets/tls/router.crt."
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A PEM file of the project: the certificate's unencrypted private key, read in place and never copied. On Linux the router runs as the file's owner, which must not be root, so the file can stay readable by its owner only."
+            }
+          }
+        },
+        "gateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "hostname"],
+          "description": "Kubernetes only (D56): an HTTPRoute attaches the router to this Gateway of the cluster, for this host name, and sends it only /graphql. The Gateway (the company's) holds the certificate; it must allow routes from the platform's namespace.",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The Gateway's name."
+            },
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The Gateway's namespace, when it is not the platform's."
+            },
+            "sectionName": {
+              "type": "string",
+              "minLength": 1,
+              "description": "One listener of the Gateway, by its name (its HTTPS listener)."
+            },
+            "hostname": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The host name clients call: https://<hostname>/graphql. It is an allowed origin too."
+            }
+          }
+        },
+        "allowedOrigins": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The origins of pages served elsewhere that may call the router from a browser (D17, D56), such as https://app.example.com: https, or http on this machine only."
         }
       }
     },
@@ -78,7 +139,9 @@
       "type": "object",
       "additionalProperties": false,
       "description": "How the platform runs on Kubernetes.",
-      "dependentRequired": { "externalSecret": ["secret"] },
+      "dependentRequired": {
+        "externalSecret": ["secret"]
+      },
       "properties": {
         "namespace": {
           "type": "string",

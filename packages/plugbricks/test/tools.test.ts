@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ROUTER_IMAGE } from "../src/drivers/common.js";
+import { GATEWAY_API } from "../src/router-access.js";
 import { EXTERNAL_SECRETS_API } from "../src/drivers/k8s.js";
 
 // tools.json pins the external tools of the Kubernetes end-to-end tests. Nothing is downloaded here: this checks
@@ -101,5 +102,13 @@ describe("tools.json", () => {
     expect(EXTERNAL_SECRETS_API).toBe("external-secrets.io/v1");
     const [major, minor] = m.version.slice(1).split(".").map(Number);
     expect(major > 0 || minor >= 17).toBe(true);
+  });
+
+  it("Gateway API (D56): its standard CRDs pinned by sha256, a release that serves the HTTPRoute API rendered", () => {
+    const m = file.manifests["gateway-api"];
+    expect(m.url).toBe(`https://github.com/kubernetes-sigs/gateway-api/releases/download/${m.version}/standard-install.yaml`);
+    expect(m.sha256).toBe("4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1");
+    expect(m.image).toBeUndefined();
+    expect(GATEWAY_API).toBe("gateway.networking.k8s.io/v1");
   });
 });

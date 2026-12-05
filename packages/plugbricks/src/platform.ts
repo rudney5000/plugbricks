@@ -15,6 +15,7 @@ import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { applyEnvironment, activeEnvironment } from "./environment.js";
 import { checkNetworkSettings, type NetworkSettings } from "./network.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
+import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
 import { dependencyScopes } from "./authorization.js";
 import { composeSubgraphs, composerVersion, type FederationLock, type SubgraphInput } from "./federation.js";
 import { writeFileAtomic } from "./fsutil.js";
@@ -50,7 +51,7 @@ export interface Platform {
   $schema?: string;
   name: string;
   /** Absent in files written before the router existed: the default port applies. image: the router's own (D51). */
-  router?: { port?: number; image?: string };
+  router?: { port?: number; image?: string } & RouterAccessSettings;
   /** The registries pulled from with credentials, and the name of each one's credentials in .secrets/registries/ (D51). */
   registries?: Record<string, { secret?: string }>;
   /** Kubernetes: an existing namespace to use as it is, and the prefix "<name>-" on every runtime name (D52). */
@@ -406,7 +407,7 @@ export function readProject(root: string, environment: string | undefined = acti
   }
   checkVolumeLists(l);
   checkWebPorts(p);
-  const imageIssues = [...checkImageSettings(p), ...checkNetworkSettings(p)];
+  const imageIssues = [...checkImageSettings(p), ...checkNetworkSettings(p), ...checkRouterAccess(p)];
   if (imageIssues.length) throw new PlugbricksError(imageIssues);
   return { root: dir, platform: p, lock: l, ...(environment !== undefined ? { environment } : {}) };
 }
@@ -1072,8 +1073,8 @@ export interface StatusResult {
   pendingDeletion: VolumeRef[];
   /** Present when at least one subgraph is installed. The composer version is informational. */
   federation?: { subgraphs: string[]; composer: string; lockedComposer?: string; schemaSha256: string };
-  /** Present with the federation: how the router is published. */
-  router?: { port: number; image: string };
+  /** Present with the federation: how the router is published, and how clients reach it (D56) when platform.json says so. */
+  router?: { port: number; image: string; address?: string; tls?: true; gateway?: { name: string; namespace?: string; hostname: string } };
   /** Empty when everything matches the lock. */
   problems: Issue[];
 }
@@ -1187,7 +1188,24 @@ export function platformStatus(root: string): StatusResult {
     retainedVolumes: lock.retainedVolumes,
     pendingDeletion: lock.pendingDeletion,
     ...(federation
-      ? { federation, router: { port: platform.router?.port ?? PLATFORM_DEFAULTS.routerPort, image: routerImage(platform) } }
+      ? {
+          federation,
+          router: {
+            port: platform.router?.port ?? PLATFORM_DEFAULTS.routerPort,
+            image: routerImage(platform),
+            ...(platform.router?.address !== undefined ? { address: platform.router.address } : {}),
+            ...(platform.router?.tls ? { tls: true as const } : {}),
+            ...(platform.router?.gateway
+              ? {
+                  gateway: {
+                    name: platform.router.gateway.name,
+                    ...(platform.router.gateway.namespace !== undefined ? { namespace: platform.router.gateway.namespace } : {}),
+                    hostname: platform.router.gateway.hostname,
+                  },
+                }
+              : {}),
+          },
+        }
       : {}),
     problems,
   };

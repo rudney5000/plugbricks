@@ -159,7 +159,12 @@ function printDeclared(io: Io, s: StatusResult): void {
     io.stdout(`Federation: ${s.federation.subgraphs.join(", ")}; composed with ${s.federation.composer}${locked}`);
   }
   if (s.router) {
-    io.stdout(`Router: port ${s.router.port} (Compose: 127.0.0.1 only; Kubernetes: ClusterIP service); image ${s.router.image}`);
+    const r = s.router;
+    const compose = r.address !== undefined || r.tls ? `${r.tls ? "https" : "http"} on ${r.address ?? "127.0.0.1"}` : "127.0.0.1 only";
+    const k8s = r.gateway
+      ? `https://${r.gateway.hostname}/graphql through the Gateway ${r.gateway.namespace ? `${r.gateway.namespace}/` : ""}${r.gateway.name}`
+      : "ClusterIP service";
+    io.stdout(`Router: port ${r.port} (Compose: ${compose}; Kubernetes: ${k8s}); image ${r.image}`);
   }
   io.stdout(`Retained volumes: ${s.retainedVolumes.length ? s.retainedVolumes.map(vol).join(", ") : "none"}`);
   io.stdout(`Pending deletion: ${s.pendingDeletion.length ? s.pendingDeletion.map(vol).join(", ") : "none"}`);

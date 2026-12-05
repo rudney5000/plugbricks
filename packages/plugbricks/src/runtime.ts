@@ -10,6 +10,8 @@ import {
   EXTERNAL_SECRETS_API,
   externalSecretDoc,
   K8S_EXTERNAL_SECRET_FILE,
+  K8S_ROUTE_FILE,
+  routeDoc,
   K8S_NAMESPACE_FILE,
   namespaceGiven,
   K8S_RESOURCES_FILE,
@@ -42,6 +44,7 @@ import {
   type VolumeRef,
 } from "./platform.js";
 import { registryConfigs } from "./registries.js";
+import { checkRouterRuntime, GATEWAY_API } from "./router-access.js";
 import { ensureSecrets, SECRETS_DIR, SECRETS_FILE, writePrivateFile, type RestrictOptions } from "./secrets.js";
 
 export const RUNTIMES = ["compose", "k8s"] as const;
@@ -159,6 +162,8 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
   const project = readProject(root);
   // The namespace and the prefix of the names are Kubernetes' only (D52): Compose has its project name.
   const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, deps.k8s) : {});
+  // What one runtime cannot do with the router's access (D56): each environment says what its runtime needs.
+  checkRouterRuntime(plan, runtime);
   const files = runtime === "compose" ? renderCompose(plan) : renderK8s(plan);
 
   // A Secret that the company creates (D54): no value is generated, and none is written for Kubernetes.
@@ -590,6 +595,37 @@ function applyExternalSecret(deps: RuntimeDeps, root: string, target: string[], 
   }
 }
 
+/** The HTTPRoutes of the platform's router, by their full resource name: a cluster without the Gateway API knows no "httproute". */
+const ROUTE_RESOURCE = "httproutes.gateway.networking.k8s.io";
+const NO_ROUTE_API = /doesn't have a resource type|no matches for kind "?HTTPRoute|resource mapping not found|ensure CRDs are installed/i;
+
+/** Applies the HTTPRoute of router.gateway (D56); a cluster without the Gateway API is told so. */
+function applyRoute(deps: RuntimeDeps, root: string, target: string[]): void {
+  const args = ["apply", "--filename", K8S_ROUTE_FILE];
+  const r = kubectl(deps, root, target, args);
+  if (r.status === 0) return;
+  if (NO_ROUTE_API.test(r.stderr + r.stdout)) throw new PlugbricksError([issue("K8S_GATEWAY_API_NOT_INSTALLED", "", { api: GATEWAY_API })]);
+  throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
+}
+
+/**
+ * Deletes the router's HTTPRoute, for a platform that no longer asks for one (or for `down`). A cluster without the Gateway
+ * API has none to delete.
+ */
+function deleteRoute(deps: RuntimeDeps, root: string, target: string[], namespace: string, platform: string): void {
+  const args = [
+    "--namespace",
+    namespace,
+    "delete",
+    ROUTE_RESOURCE,
+    "--selector",
+    `${platformSelector(platform)},${COMPONENT_LABEL}=${ROUTER_NAME}`,
+    "--ignore-not-found",
+  ];
+  const r = kubectl(deps, root, target, args);
+  if (r.status !== 0 && !NO_ROUTE_API.test(r.stderr + r.stdout)) throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
+}
+
 export function waitForRollout(deps: RuntimeDeps, root: string, target: string[], plan: Plan, name: string): void {
   const total = rolloutTimeout(plan, name);
   // A service's waits, or the router's wait for its oidc provider: both are init containers that exit 124.
@@ -743,6 +779,9 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
       const gone = kubectl(deps, dir, target, router);
       if (gone.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...router], gone)]);
     }
+    // The entry point for clients (D56): attached to the company's Gateway, or taken away when no longer asked for.
+    if (routeDoc(plan)) applyRoute(deps, dir, target);
+    else deleteRoute(deps, dir, target, plan.namespace, plan.platform);
     for (const name of [...plan.services.map((s) => s.name), ...(plan.router ? [plan.router.name] : [])]) {
       waitForRollout(deps, dir, target, plan, name);
     }
@@ -791,6 +830,8 @@ export function down(root: string, runtime: Runtime, deps: RuntimeDeps = {}): vo
     const args = ["--namespace", namespace, "delete", DISPOSABLE_KINDS, "--selector", platformSelector(platform), "--ignore-not-found"];
     const r = kubectl(deps, project.root, target, args);
     if (r.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
+    // The entry point goes with the router it sends to (D56).
+    deleteRoute(deps, project.root, target, namespace, platform);
   }
 }
 

@@ -118,12 +118,17 @@
     }
   },
   "manifests": {
-    "$comment": "Kubernetes manifests the end-to-end tests apply, each checked against its sha256 before it is applied. external-secrets: the External Secrets Operator (D54, stage 2), the release asset external-secrets.yaml of v2.15.0 (2026-11-10); the release publishes no checksum file, so the sha256 is the one of the file downloaded and read on 2026-12-05. Its image is replaced by images.external-secrets (the multi-architecture index digest read from ghcr.io on 2026-12-05) before it is applied. It installs into the namespace default.",
+    "$comment": "Kubernetes manifests the end-to-end tests apply, each checked against its sha256 before it is applied. external-secrets: the External Secrets Operator (D54, stage 2), the release asset external-secrets.yaml of v2.15.0 (2026-11-10); the release publishes no checksum file, so the sha256 is the one of the file downloaded and read on 2026-12-05. Its image is replaced by images.external-secrets (the multi-architecture index digest read from ghcr.io on 2026-12-05) before it is applied. It installs into the namespace default. gateway-api: the CustomResourceDefinitions of the Gateway API (D56), the release asset standard-install.yaml of v1.7.0 (2026-10-29), with no image in it; its sha256 is the one of the file downloaded and read on 2026-12-05. No controller is installed: the tests check the HTTPRoute that plugbricks applies, not traffic through a Gateway.",
     "external-secrets": {
       "version": "v2.15.0",
       "url": "https://github.com/external-secrets/external-secrets/releases/download/v2.15.0/external-secrets.yaml",
       "sha256": "34cf25e951da2aeefe465e6767036272a1db1f713b9be6a1b7bc811ae9a739c2",
       "image": "ghcr.io/external-secrets/external-secrets:v2.15.0"
+    },
+    "gateway-api": {
+      "version": "v1.7.0",
+      "url": "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml",
+      "sha256": "4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1"
     }
   }
 }

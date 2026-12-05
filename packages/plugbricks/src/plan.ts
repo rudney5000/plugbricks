@@ -21,6 +21,7 @@ import { MANIFEST_DEFAULTS, PLATFORM_DEFAULTS } from "./schemas.js";
 import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./templates.js";
 import { toYaml } from "./yaml.js";
 import { applyNetworkSettings } from "./network.js";
+import { applyRouterAccess, DEFAULT_ROUTER_ADDRESS, type RouterGatewaySettings, type RouterTls } from "./router-access.js";
 import { applyImageSettings } from "./registries.js";
 
 /**
@@ -189,8 +190,14 @@ export interface PlanRouter {
   name: string;
   /** The pinned image, tag and digest. */
   image: string;
-  /** Port published on 127.0.0.1 by Compose, and the port of the Kubernetes Service (platform.json router.port). */
+  /** Port published by Compose (on `address`), and the port of the Kubernetes Service (platform.json router.port). */
   port: number;
+  /** Compose: the host address it is published on (router.address, D56); 127.0.0.1 by default. */
+  address: string;
+  /** Compose: the certificate and key it serves HTTPS with (router.tls, D56). */
+  tls?: RouterTls;
+  /** Kubernetes: the Gateway an HTTPRoute attaches it to, and the host name clients call (router.gateway, D56). */
+  gateway?: RouterGatewaySettings;
   /** Text of router-config.json. */
   config: string;
   /** sha256 of `config`: put on the container (Compose label) and on the pod (Kubernetes annotation) so that a changed configuration recreates it; the router reads its configuration once, at start. */
@@ -820,6 +827,7 @@ function buildRouter(
     name: prefix + ROUTER_NAME,
     image: ROUTER_IMAGE,
     port: router.port,
+    address: DEFAULT_ROUTER_ADDRESS,
     config: built.json,
     configSha256: createHash("sha256").update(built.json).digest("hex"),
     subgraphs: subgraphs.sort((a, b) => a.service.localeCompare(b.service)),
@@ -950,7 +958,12 @@ export function planProject(project: Project, placement: { namespace?: string; p
     externals,
   );
   // The mirror, the router's image and the registries' credentials (D51), then the proxy and the authorities (D63).
-  const settled = applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root);
+  // Then how clients reach the router (D56).
+  const settled = applyRouterAccess(
+    applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root),
+    project.platform,
+    project.root,
+  );
   if (placement.secret === undefined) return settled;
   // The ExternalSecret fills the company's Secret (D54, stage 2): the schema requires kubernetes.secret with it.
   const es = project.platform.kubernetes?.externalSecret;

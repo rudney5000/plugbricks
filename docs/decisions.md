@@ -3015,20 +3015,51 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D56. The router in front of clients: TLS and an entry point
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E2.
+- **Status:** accepted (2026-12-05) and implemented, stage 1: the Gateway API on Kubernetes, TLS on Compose. Left: an `Ingress`
+  for clusters without the Gateway API, and an end-to-end test through a real Gateway controller. Proposed on 2026-11-28.
+  Phase E2.
 - **Context:** the router is published on `127.0.0.1` only on Compose and as a `ClusterIP` Service on Kubernetes (D9),
   and nothing is served over TLS; a company puts the platform behind its own proxy by hand.
-- **Proposal.** On Kubernetes, `router.ingress` in an environment (D53): a Gateway API `HTTPRoute`, or an `Ingress` for
-  older clusters, with a host name and a TLS secret (or a cert-manager issuer). On Compose, an optional TLS listener for
-  the router with a certificate from `.secrets/`, still on the loopback address unless an environment says otherwise.
-  The allowed origins (D17) take the public host name. Inside the platform services still talk in plain text: mutual
-  TLS between services is a service mesh's job, documented, not rendered.
-- **Questions for the owner.** Gateway API first, or Ingress first? Publish on another address than loopback on Compose
-  at all?
+- **Decision (owner's answers: the recommendations).** Gateway API first; on Compose, another address than loopback, with
+  TLS required. Four optional fields of `router` in `platform.json`, usually set by an environment (D53):
+  - **`router.gateway {name, namespace?, sectionName?, hostname}`, Kubernetes.** plugbricks renders an `HTTPRoute`
+    (`gateway.networking.k8s.io/v1`, `.generated/k8s/route.yaml`) whose parent is that Gateway, for that host name, and
+    which sends **`/graphql` only** (an exact match) to the router's Service: its health endpoints stay inside the cluster.
+    plugbricks creates no Gateway: it is the company's, shared, with its certificate (cert-manager or a Secret of its
+    listener), and it must allow routes from the platform's namespace. `up` applies the route after `resources.yaml`, and
+    deletes it when `router.gateway` is gone; `down` deletes it; on a cluster without the Gateway API that deletion is
+    skipped, and an apply is refused with `K8S_GATEWAY_API_NOT_INSTALLED`. `up` does not wait for the Gateway to accept the
+    route (a controller may take its time, and the platform runs either way); `doctor` reads the route's `Accepted`
+    condition per parent and gives the Gateway's reason when it refuses. The host name is an allowed origin (D17): a page
+    served on it sends its `Origin` too. `doctor` asks for the rights on `httproutes` (D52).
+  - **`router.tls {certificate, key}`, Compose.** The router serves HTTPS only (`TLS_SERVER_ENABLED`, `TLS_SERVER_CERT_FILE`,
+    `TLS_SERVER_KEY_FILE`; checked with the router 0.372.0: a plain HTTP request gets 400). Two PEM files of the project
+    (`.secrets/tls/` suggested), read and checked by `generate`: a certificate and its chain, an unencrypted key that is
+    that certificate's (`ROUTER_TLS_KEY_MISMATCH`). The key is bind-mounted in place, never copied into `.generated/`. **The
+    router runs as the key's owner on Linux** (`user: "<uid>:<gid>"`), so the key stays readable by its owner only: as uid
+    65532 the router cannot read a key in mode 600 ("permission denied", checked), and the `secrets:` of Compose v5 are bind
+    mounts that ignore `uid` and `mode` (checked too). A key that belongs to root is refused (`ROUTER_TLS_KEY_ROOT`): the
+    router never runs as root. Elsewhere (Docker Desktop) the router keeps uid 65532. A label with the certificate's sha256
+    recreates the router when it is renewed. `doctor` warns 30 days before it expires and when the key is readable by others.
+  - **`router.address`, Compose.** The host address the router is published on, `127.0.0.1` by default. **An address other
+    than a loopback one is refused without `router.tls`** (`ROUTER_ADDRESS_WITHOUT_TLS`): GraphQL never goes in clear over a
+    network.
+  - **`router.allowedOrigins`, both.** Origins of pages served elsewhere added to `CORS_ALLOW_ORIGINS` (D17): https, or http on
+    this machine only.
+  - Each runtime refuses the other's fields (`ROUTER_COMPOSE_ONLY`, `ROUTER_GATEWAY_KUBERNETES_ONLY`) rather than ignoring
+    them: an environment per runtime says what it needs. `export` keeps the route (with a step in its README) and refuses
+    `router.tls` on Compose (`EXPORT_ROUTER_TLS`): the key stays on this machine, and the user it runs as is this machine's.
+  - Inside the platform services still talk in plain text: mutual TLS between services is a service mesh's job, documented,
+    not rendered.
+- **Verified:** on a real Docker engine, the router serving HTTPS only on `0.0.0.0` as the key's owner, with the key in mode
+  600, the origins of `allowedOrigins` accepted and another refused (`e2e-compose-network`). On k3d in CI, with the Gateway
+  API's CRDs v1.7.0 pinned in `tools.json` (no controller): the route applied as rendered, then taken away by `up` and by
+  `down`, and `doctor` saying no Gateway answered (`e2e-k8s-network`).
 
 ## D57. Kubernetes for production: resources, replicas, network rules, storage, scheduling
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E2.
+- **Status:** accepted (2026-12-05), not implemented: the proposal below, with the NetworkPolicies on request in a first
+  version (the owner's answer: the recommendation). Proposed on 2026-11-28. Phase E2.
 - **Context:** the Deployments run one replica (`replicas: 1`), set no resource requests or limits, and no
   `NetworkPolicy` exists; every volume claim asks for `1Gi` (`VOLUME_SIZE`) of the default storage class; only the
   router's pod sets a `securityContext` (non-root, read-only root filesystem).
@@ -3043,8 +3074,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - The `securityContext` of the router for every service whose brick declares it can run so (non-root, no added
     capabilities, read-only root filesystem when it writes only to its volumes).
   - `nodeSelector` and `tolerations` per environment.
-- **Questions for the owner.** NetworkPolicies on by default, or opt-in for a first version (a cluster without a policy
-  engine ignores them)?
+- **Owner's answer.** NetworkPolicies on request first (an environment turns them on), on by default later: the ways out of the
+  platform that the plan does not draw (the company's servers of D55, its proxy of D63, its vault of D54) must be tried
+  first, since a forgotten one would break the platform where a policy engine runs.
 - **Verify before code:** the NetworkPolicy rules on k3d's network plugin in CI, including DNS.
 
 ## D58. Observability: metrics, traces and logs, by a brick
@@ -3065,7 +3097,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D59. Backup and restore of what the bricks store
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E2.
+- **Status:** accepted (2026-12-05), not implemented: the proposal below, with the owner's answers. Proposed on 2026-11-28.
+  Phase E2.
 - **Context:** the volumes are kept across `down` and `remove` (D3) and deleted only on request, but there is no backup:
   a disk lost, a wrong migration or a deleted volume loses the data of PostgreSQL, RabbitMQ, Redis or SeaweedFS.
 - **Proposal.** `provides.<cap>.backup` and `restore` in the manifest, tasks in the model of `provision`: the brick knows
@@ -3074,8 +3107,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   `plugbricks restore <brick> <archive>` puts it back on a stopped consumer. A schedule is an environment's (a
   Kubernetes CronJob rendered from the same task). Each backup is checked by restoring it once into a throwaway volume
   in the tests.
-- **Questions for the owner.** Where may an archive go by default: only a folder of the machine, or the platform's own
-  object storage? Encrypt archives (with what key)?
+- **Owner's answers (the recommendations).** By default an archive goes to a folder of the machine; to an object storage
+  only when an environment says so. Encryption is optional, with an age key that the environment names; an archive sent to
+  an object storage without a key is refused.
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 

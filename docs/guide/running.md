@@ -10,7 +10,7 @@ npx plugbricks up --prune-volumes                       # deletes only the volum
 
 ## `up`
 
-`up` returns once every service runs and passes its healthcheck (Compose `--wait`, Kubernetes `rollout status`). It starts, for each consumer and capability, a wait step (the provider's `ready` command, up to `timeoutSeconds`), then the provider's provision task, then the consumer. A wait that gives up is reported as `WAIT_TIMEOUT`. When at least one brick serves a subgraph, plugbricks also starts the Cosmo router in front of them (`generate` builds its configuration from the subgraphs; it is not a brick). It is the only thing published on the host: with Compose on `127.0.0.1:<router.port>`, with Kubernetes as a ClusterIP Service (no Ingress, no NodePort). `status` shows its port and its image, pinned by digest. See the [decisions](../decisions.md).
+`up` returns once every service runs and passes its healthcheck (Compose `--wait`, Kubernetes `rollout status`). It starts, for each consumer and capability, a wait step (the provider's `ready` command, up to `timeoutSeconds`), then the provider's provision task, then the consumer. A wait that gives up is reported as `WAIT_TIMEOUT`. When at least one brick serves a subgraph, plugbricks also starts the Cosmo router in front of them (`generate` builds its configuration from the subgraphs; it is not a brick). It is the only thing published on the host: with Compose on `127.0.0.1:<router.port>`, with Kubernetes as a ClusterIP Service (no Ingress, no NodePort), unless you open it to [clients outside this machine](#clients-outside-this-machine-tls-and-an-entry-point). `status` shows its port and its image, pinned by digest. See the [decisions](../decisions.md).
 
 `doctor` checks, without changing anything, what `up` needs: Node, Docker and Compose or kubectl and the cluster, the
 ports, another platform of the same name, the images to build, the logins to your registries.
@@ -224,6 +224,53 @@ npx plugbricks up --runtime k8s --context my-cluster --env production
 - A brick that serves a subgraph or web pages, or provides `oidc`, cannot be external. Left for later: plugbricks creating the
   role and the database itself, and an identity provider of your own.
 
+## Clients outside this machine: TLS and an entry point
+
+By default the router is reachable from this machine only: `127.0.0.1` with Docker Compose, a `ClusterIP` Service on
+Kubernetes ([D56](../decisions.md)). Each runtime opens it its own way, usually from an environment.
+
+**Kubernetes: your Gateway.** In `environments/production.json`:
+
+```json
+{ "router": { "gateway": { "name": "edge", "namespace": "infra", "sectionName": "https", "hostname": "api.example.com" } } }
+```
+
+- `up` applies an `HTTPRoute` (`gateway.networking.k8s.io/v1`) that attaches the router to that Gateway, for that host name,
+  and sends it **`/graphql` only**: its health endpoints stay inside the cluster. Clients call `https://api.example.com/graphql`.
+- The Gateway is yours, and so is its certificate (cert-manager, or a Secret you give its listener). It must allow routes
+  from the platform's namespace (`allowedRoutes` of its listener). A cluster needs a Gateway API implementation (its CRDs and
+  a controller): without one `up` stops with `K8S_GATEWAY_API_NOT_INSTALLED`.
+- `doctor` checks that the cluster serves the API, and whether the Gateway accepted the route, with its reason when it did not.
+  Without `router.gateway`, `up` and `down` delete the route.
+
+**Docker Compose: the router serves TLS itself.** In `environments/server.json`:
+
+```json
+{
+  "router": {
+    "address": "0.0.0.0",
+    "tls": { "certificate": ".secrets/tls/router.crt", "key": ".secrets/tls/router.key" }
+  }
+}
+```
+
+- With `tls` the router speaks HTTPS only, with that certificate (and its chain) and its unencrypted key, two PEM files of the
+  project; a plain HTTP request is refused. The key is read in place, never copied into `.generated/`. A renewed certificate
+  restarts the router at the next `up`.
+- On Linux the router runs as the **owner of the key** (never root), so keep the file yours and private: `chmod 600`.
+  `doctor` says when it is readable by others, and when the certificate expires within 30 days. With a rootless Docker
+  engine, the owner seen in the container differs: make the key readable by the router's user instead.
+- `address` publishes it beyond this machine (`0.0.0.0`, or one address of the machine). **Any address other than a loopback
+  one is refused without `tls`**: GraphQL never goes in clear over a network.
+- `export` refuses `tls`: the key stays on this machine. Export with an environment without it.
+
+**Both: pages served elsewhere.** A browser page on another origin may call the router only when that origin is listed:
+`"allowedOrigins": ["https://app.example.com"]` (https, or http on this machine). The Gateway's host name is allowed by itself.
+
+`router.tls` and `router.address` are Compose's, `router.gateway` is Kubernetes': each runtime refuses the other's
+(`ROUTER_COMPOSE_ONLY`, `ROUTER_GATEWAY_KUBERNETES_ONLY`), so give each its own environment. Inside the platform, services
+still talk in plain text: mutual TLS between them is a service mesh's job.
+
 ## One platform, several environments
 
 The same platform runs on a laptop, in a test cluster and in production, with other ports, registries, namespaces or proxies
@@ -243,7 +290,7 @@ npx plugbricks up --runtime k8s --context my-cluster --env staging     # or PLUG
 npx plugbricks status --env staging                                     # says which environment it reads
 ```
 
-- An overlay may hold `router`, `registries`, `images`, `kubernetes`, `network`, and the `enabled` and `webPort` of a brick that
+- An overlay may hold `router` (its port, image and [access](#clients-outside-this-machine-tls-and-an-entry-point)), `registries`, `images`, `kubernetes`, `network`, and the `enabled` and `webPort` of a brick that
   is installed. Objects are merged field by field; a list or a value is replaced. It may not rename the platform or add a
   brick: the bricks and the lock are the same everywhere, so what you test in staging is what runs in production.
 - `--env` applies to `generate`, `up`, `down`, `status`, `doctor`, `logs`, `exec` and `export`. The commands that change

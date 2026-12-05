@@ -35,6 +35,7 @@
         "kubectl --context test-cluster apply --filename .secrets/k8s-secret.yaml",
         "kubectl --context test-cluster --namespace demo delete deployment,service,configmap --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/brick --ignore-not-found",
         "kubectl --context test-cluster --namespace demo delete deployment,service,configmap --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found",
+        "kubectl --context test-cluster --namespace demo delete httproutes.gateway.networking.k8s.io --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found",
         "kubectl --context test-cluster --namespace demo delete persistentvolumeclaim cache-redis-data --ignore-not-found"
       ]
     }

@@ -2,7 +2,7 @@
 // error. Read-only: it writes nothing, starts nothing, and takes no platform lock; every external call is a query.
 import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, isBrickExternal, type Project } from "./platform.js";
 import { defaultExec, existingSecretState, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
@@ -12,6 +12,7 @@ import { hostAddress } from "./schemacheck.js";
 import { formatMessage } from "./messages.js";
 import { caCertificates, readCaBundle } from "./network.js";
 import { PLATFORM_DEFAULTS } from "./schemas.js";
+import { DEFAULT_ROUTER_ADDRESS, GATEWAY_API, readRouterTls } from "./router-access.js";
 import { ROUTER_IMAGE } from "./drivers/common.js";
 import { EXTERNAL_SECRETS_API, externalSecretDoc } from "./drivers/k8s.js";
 import {
@@ -45,6 +46,7 @@ export interface Check {
     | "existing-secret"
     | "external-secret"
     | "external-server"
+    | "router-access"
     | "kubectl"
     | "context"
     | "cluster";
@@ -471,6 +473,12 @@ export const EXTERNAL_SECRET_RIGHTS: [verb: string, resource: string][] = ["get"
   "externalsecrets.external-secrets.io",
 ]);
 
+/** What up and down do with the HTTPRoute of router.gateway (D56). */
+export const ROUTE_RIGHTS: [verb: string, resource: string][] = ["get", "create", "patch", "delete"].map((v): [string, string] => [
+  v,
+  "httproutes.gateway.networking.k8s.io",
+]);
+
 /**
  * The Secret the company creates (D54), as up will find it: there, with every key the pods read. Only the names of its keys
  * are read. Nothing when the platform names no Secret.
@@ -485,7 +493,8 @@ function secretCheck(project: Project, exec: Exec, root: string, flags: string[]
     throw e;
   }
   const external = externalSecretDoc(plan) !== undefined;
-  const checks = external ? [externalSecretCheck(plan, exec, root, flags)] : [];
+  const gateway = gatewayCheck(plan, exec, root, flags);
+  const checks = [...(gateway ? [gateway] : []), ...(external ? [externalSecretCheck(plan, exec, root, flags)] : [])];
   const r = existingSecretState((cmd, args, o) => exec(cmd, args, { ...o, timeoutMs: 15_000 }), root, flags, plan);
   // With an ExternalSecret, up creates the Secret and fills it again: a Secret not there yet, or short of keys, is up's to fix.
   if (external && (r.state === "not-found" || r.state === "keys-missing")) return checks;
@@ -587,6 +596,8 @@ function rightsCheck(project: Project, exec: Exec, root: string, flags: string[]
     ...(given ? [] : [["create", "namespaces", false] as [string, string, boolean]]),
     ...K8S_RIGHTS.map(([v, r]): [string, string, boolean] => [v, r, true]),
     ...(external ? EXTERNAL_SECRET_RIGHTS.map(([v, r]): [string, string, boolean] => [v, r, true]) : []),
+    // The HTTPRoute of router.gateway (D56): applied by up, deleted by up and down.
+    ...(project.platform.router?.gateway ? ROUTE_RIGHTS.map(([v, r]): [string, string, boolean] => [v, r, true]) : []),
   ];
   const missing: string[] = [];
   const unknown: string[] = [];
@@ -660,6 +671,130 @@ function networkCheck(project: Project, now: Date): Check | undefined {
   return ok("network", `${proxy ? `${proxy}; ` : ""}${what}`);
 }
 
+/**
+ * How clients reach the router (D56), as far as the project says, before anything runs: on Compose the certificate and key
+ * of router.tls (readable, matching, not expired, the key private to its owner); on either runtime, a field the other
+ * runtime only knows. Nothing when platform.json gives no router access.
+ */
+function routerAccessCheck(project: Project, runtime: Runtime, now: Date): Check | undefined {
+  const r = project.platform.router;
+  if (!r || (r.address === undefined && r.tls === undefined && r.gateway === undefined && r.allowedOrigins === undefined)) return undefined;
+  const wrongRuntime =
+    runtime === "k8s"
+      ? [...(r.tls ? ["router.tls"] : []), ...(r.address !== undefined && r.address !== DEFAULT_ROUTER_ADDRESS ? ["router.address"] : [])]
+      : r.gateway
+        ? ["router.gateway"]
+        : [];
+  if (wrongRuntime.length)
+    return problem(
+      "router-access",
+      runtime === "k8s"
+        ? formatMessage("ROUTER_COMPOSE_ONLY", { fields: wrongRuntime.join(" and ") })
+        : formatMessage("ROUTER_GATEWAY_KUBERNETES_ONLY", {}),
+      "give each runtime its own environment (environments/<name>.json, D53) and run doctor with --env",
+    );
+  // Kubernetes: the Gateway is checked against the cluster, with the other checks that need it.
+  if (runtime === "k8s") return undefined;
+  if (!r.tls)
+    return ok(
+      "router-access",
+      `the router is published on ${r.address ?? DEFAULT_ROUTER_ADDRESS}, port ${r.port ?? PLATFORM_DEFAULTS.routerPort}`,
+    );
+  let tls;
+  try {
+    tls = readRouterTls(project.root, r.tls);
+  } catch (e) {
+    if (!(e instanceof PlugbricksError)) throw e;
+    return problem("router-access", e.issues[0].message, `fix router.tls: up refuses to start the router until then`);
+  }
+  const until = new Date(tls.notAfter);
+  const days = Math.floor((until.getTime() - now.getTime()) / DAY_MS);
+  const where = `https on ${r.address ?? DEFAULT_ROUTER_ADDRESS}, port ${r.port ?? PLATFORM_DEFAULTS.routerPort}`;
+  if (days < 0)
+    return problem(
+      "router-access",
+      `${tls.certificate} expired on ${tls.notAfter.slice(0, 10)}: clients refuse the router`,
+      `put the renewed certificate and its key in ${tls.certificate} and ${tls.key}, then run up`,
+    );
+  if (days < CA_EXPIRY_WARNING_DAYS)
+    return warning(
+      "router-access",
+      `${where}; ${tls.certificate} expires on ${tls.notAfter.slice(0, 10)}, in ${days} day(s)`,
+      `renew it before then: put the new certificate and key in place and run up, which restarts the router`,
+    );
+  let open = false;
+  try {
+    open = process.platform !== "win32" && (statSync(join(project.root, tls.key)).mode & 0o077) !== 0;
+  } catch {
+    // read just above
+  }
+  if (open)
+    return warning(
+      "router-access",
+      `${where}; ${tls.key} can be read by other users of this machine`,
+      `restrict it to its owner: chmod 600 ${tls.key}`,
+    );
+  return ok("router-access", `${where}, with ${tls.certificate}, valid until ${tls.notAfter.slice(0, 10)}`);
+}
+
+/**
+ * The Gateway of router.gateway (D56), as up will find it: the cluster serves the Gateway API, and once up has applied
+ * the HTTPRoute, the Gateway has accepted it. A Gateway that does not let routes in from the platform's namespace, or a
+ * listener that does not exist, shows here.
+ */
+function gatewayCheck(plan: Plan, exec: Exec, root: string, flags: string[]): Check | undefined {
+  const g = plan.router?.gateway;
+  if (!g) return undefined;
+  const run = (args: string[]) => exec("kubectl", [...flags, ...args], { cwd: root, timeoutMs: 15_000 });
+  const apis = run(["api-versions"]);
+  if (apis.status !== 0)
+    return warning(
+      "router-access",
+      `the APIs of the cluster could not be listed: ${(apis.stderr || apis.stdout).trim().split("\n")[0] ?? ""}`,
+      "check the cluster, then run doctor again",
+    );
+  if (!apis.stdout.split("\n").some((l) => l.trim() === GATEWAY_API))
+    return problem(
+      "router-access",
+      `the cluster does not serve ${GATEWAY_API}: router.gateway needs the Gateway API`,
+      "install a Gateway API implementation in the cluster (its CRDs and a controller), or remove router.gateway",
+    );
+  const gateway = `${g.namespace ?? plan.namespace}/${g.name}`;
+  const r = run([
+    "--namespace",
+    plan.namespace,
+    "get",
+    "httproutes.gateway.networking.k8s.io",
+    plan.router!.name,
+    "--output",
+    'jsonpath={range .status.parents[*]}{.conditions[?(@.type=="Accepted")].status}{"\\t"}{.conditions[?(@.type=="Accepted")].message}{"\\n"}{end}',
+  ]);
+  if (r.status !== 0) {
+    if (/NotFound|not found/i.test(r.stderr))
+      return ok("router-access", `the cluster serves the Gateway API: up attaches the router to ${gateway}, for ${g.hostname}`);
+    return warning(
+      "router-access",
+      `the HTTPRoute "${plan.router!.name}" could not be read: ${(r.stderr || r.stdout).trim().split("\n")[0] ?? ""}`,
+      `check that this account may get httproutes in ${plan.namespace}`,
+    );
+  }
+  const parents = r.stdout.split("\n").filter((l) => l.trim() !== "");
+  const refused = parents.map((l) => l.split("\t")).find(([status]) => status !== "True");
+  if (parents.length === 0)
+    return warning(
+      "router-access",
+      `the HTTPRoute "${plan.router!.name}" has no answer from ${gateway} yet`,
+      `check that ${gateway} exists and that a Gateway controller runs in the cluster`,
+    );
+  if (refused)
+    return problem(
+      "router-access",
+      `${gateway} does not accept the HTTPRoute "${plan.router!.name}"${refused[1]?.trim() ? `: ${refused[1].trim()}` : ""}`,
+      `the Gateway must allow routes from the namespace ${plan.namespace} (its listeners' allowedRoutes)${g.sectionName ? `, and have a listener "${g.sectionName}"` : ""}`,
+    );
+  return ok("router-access", `${gateway} accepts the router: clients call https://${g.hostname}/graphql`);
+}
+
 /** Every check, in order; a check that depends on a failed one is left out rather than reported twice. */
 export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): Check[] {
   const exec = deps.exec ?? defaultExec;
@@ -724,6 +859,8 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
   const network = project && networkCheck(project, (deps.now ?? (() => new Date()))());
   if (network) checks.push(network);
   if (project) checks.push(...externalServerCheck(project, runtime, exec, root, deps.reach ?? defaultReach, deps.k8s));
+  const access = project && routerAccessCheck(project, runtime, (deps.now ?? (() => new Date()))());
+  if (access) checks.push(access);
 
   const portFree = deps.portFree ?? defaultPortFree;
   const loggedIn = deps.loggedIn ?? ((h: string) => dockerLoggedIn(h));
