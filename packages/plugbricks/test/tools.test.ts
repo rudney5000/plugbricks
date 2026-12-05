@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ROUTER_IMAGE } from "../src/drivers/common.js";
+import { EXTERNAL_SECRETS_API } from "../src/drivers/k8s.js";
 
 // tools.json pins the external tools of the Kubernetes end-to-end tests. Nothing is downloaded here: this checks
 // that the file is complete and coherent, so a later install step can trust it.
@@ -85,5 +86,20 @@ describe("tools.json", () => {
 
   it("router digest is the multi-architecture index the registry returned on 2026-11-17", () => {
     expect(images.router.digest).toBe("sha256:bfe6d89a89ab70975bc874dc234600fe5a6ba6d9498485465a31be4c5b9d0205");
+  });
+
+  it("External Secrets Operator (D54): a release manifest pinned by sha256, its image by digest, a version that serves the API rendered", () => {
+    const m = file.manifests["external-secrets"];
+    expect(m.url).toBe(`https://github.com/external-secrets/external-secrets/releases/download/${m.version}/external-secrets.yaml`);
+    expect(m.sha256).toBe("34cf25e951da2aeefe465e6767036272a1db1f713b9be6a1b7bc811ae9a739c2");
+    const image = images["external-secrets"];
+    expect(image.tag).toBe(m.version);
+    expect(m.image).toBe(`${image.repository}:${image.tag}`);
+    expect(image.digest).toBe("sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31");
+    expect(image.reference).toBe(`${image.repository}:${image.tag}@${image.digest}`);
+    // external-secrets.io/v1 is served from 0.16 on; plugbricks says 0.17 or later.
+    expect(EXTERNAL_SECRETS_API).toBe("external-secrets.io/v1");
+    const [major, minor] = m.version.slice(1).split(".").map(Number);
+    expect(major > 0 || minor >= 17).toBe(true);
   });
 });

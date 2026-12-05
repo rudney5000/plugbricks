@@ -2,7 +2,9 @@
 // kubernetes.secret): `up` refuses to start while the Secret is missing or lacks a key, the pods read the company's values once
 // it is complete, plugbricks creates no Secret of its own, and `down` leaves the company's Secret where it is. And a database
 // that the company runs (D55, bricks.<name>.external): the brick runs nothing, nothing is created on that server, and the API
-// that requires the capability reads and writes in it.
+// that requires the capability reads and writes in it. And the same Secret filled from a vault by the External Secrets
+// Operator (D54, stage 2, kubernetes.externalSecret), when CI installed the operator (PLUGBRICKS_E2E_EXTERNAL_SECRETS=1): the
+// vault is the operator's fake provider, a store of static values, so no vault runs here.
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,6 +12,10 @@ import { through, until } from "./helpers/graphql.js";
 import { cleanUpAfterAll, cli, kc, loadImage, names, namespaces, pkg, project, ready, viaRouter, why } from "./helpers/k8s-e2e.js";
 
 cleanUpAfterAll();
+
+/** Whether CI installed the External Secrets Operator into the cluster (the secrets shard does, from tools.json). */
+const operator = process.env.PLUGBRICKS_E2E_EXTERNAL_SECRETS === "1";
+const noOperator = operator ? "" : " (skipped: the External Secrets Operator is not installed; CI installs it)";
 
 describe("a Secret of the company's on Kubernetes (D54)", () => {
   it.skipIf(!ready)(
@@ -149,5 +155,67 @@ describe("a Secret of the company's on Kubernetes (D54)", () => {
       console.log("k8s external: no postgres here; nothing created on the company's server; orders written in it through the router");
     },
     900_000,
+  );
+
+  it.skipIf(!ready || !operator)(
+    `fills the Secret from a vault through an ExternalSecret, refuses while the store is missing, and keeps both on down${why}${noOperator}`,
+    async () => {
+      const ns = "pbtest-k8s-eso";
+      const secret = "vault-secrets";
+      const work = project(ns, []);
+      expect(cli(work, ["init", "--name", ns]).code).toBe(0);
+      expect(cli(work, ["add", "postgres"]).code).toBe(0);
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      platform.kubernetes = { namespace: ns, secret, externalSecret: { store: "corp-vault", key: "shop/prod" } };
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      const listed = JSON.parse(cli(work, ["secrets", "list", "--runtime", "k8s", "--json"]).out) as {
+        externalSecret: unknown;
+        secrets: { name: string }[];
+      };
+      expect(listed.externalSecret).toEqual({ store: "corp-vault", storeKind: "SecretStore", key: "shop/prod" });
+      const keys = listed.secrets.map((s) => s.name);
+      expect(kc(["create", "namespace", ns]).status).toBe(0);
+
+      // 1. No store yet: the operator cannot fill the Secret, up says so in its words, and nothing of the platform started.
+      const refused = cli(work, ["up"]);
+      expect(refused.code).toBe(1);
+      expect(refused.err).toContain("K8S_EXTERNAL_SECRET_NOT_READY");
+      expect(names(ns, "deployment")).toEqual([]);
+
+      // 2. The company's store: here the operator's fake provider, one secret whose JSON holds a property per key.
+      const value = "from-the-vault-1";
+      const store = join(work, "store.yaml");
+      writeFileSync(
+        store,
+        JSON.stringify({
+          apiVersion: "external-secrets.io/v1",
+          kind: "SecretStore",
+          metadata: { name: "corp-vault", namespace: ns },
+          spec: {
+            provider: {
+              fake: { data: [{ key: "shop/prod", value: JSON.stringify(Object.fromEntries(keys.map((k) => [k, value]))) }] },
+            },
+          },
+        }),
+      );
+      // The operator's admission webhook may still be getting its certificate.
+      await until("the SecretStore to be accepted", async () => kc(["apply", "--filename", store]).status === 0, 120_000);
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const env = kc(["--namespace", ns, "exec", `deployment/${ns}-postgres-db`, "--", "printenv", "PB_POSTGRES__SUPERUSER_PASSWORD"]);
+      expect(env.stdout.trim(), env.stderr).toBe(value);
+      // The operator created the Secret, owned by the ExternalSecret; plugbricks created none.
+      expect(names(ns, "secret")).toEqual([`secret/${secret}`]);
+      const owner = kc(["--namespace", ns, "get", "secret", secret, "--output", "jsonpath={.metadata.ownerReferences[0].kind}"]);
+      expect(owner.stdout).toBe("ExternalSecret");
+
+      // 3. down removes the platform, never the ExternalSecret nor its Secret.
+      expect(cli(work, ["down"]).code).toBe(0);
+      expect(names(ns, "externalsecret")).toEqual([`externalsecret.external-secrets.io/${secret}`]);
+      expect(names(ns, "secret")).toEqual([`secret/${secret}`]);
+      console.log("k8s external secret: refused without the store; the vault's values read in the pod; the operator's Secret kept");
+    },
+    600_000,
   );
 });

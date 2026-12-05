@@ -12,6 +12,7 @@ import { formatMessage } from "./messages.js";
 import { caCertificates, readCaBundle } from "./network.js";
 import { PLATFORM_DEFAULTS } from "./schemas.js";
 import { ROUTER_IMAGE } from "./drivers/common.js";
+import { EXTERNAL_SECRETS_API, externalSecretDoc } from "./drivers/k8s.js";
 import {
   dockerLoggedIn,
   imageTag,
@@ -41,6 +42,7 @@ export interface Check {
     | "network"
     | "rights"
     | "existing-secret"
+    | "external-secret"
     | "kubectl"
     | "context"
     | "cluster";
@@ -332,6 +334,12 @@ export const K8S_RIGHTS: [verb: string, resource: string][] = [
   ["list", "pods"],
 ];
 
+/** What up does with an ExternalSecret (D54, stage 2): apply it, and wait for it (get and watch). */
+export const EXTERNAL_SECRET_RIGHTS: [verb: string, resource: string][] = ["get", "create", "patch", "watch"].map((v): [string, string] => [
+  v,
+  "externalsecrets.external-secrets.io",
+]);
+
 /**
  * The Secret the company creates (D54), as up will find it: there, with every key the pods read. Only the names of its keys
  * are read. Nothing when the platform names no Secret.
@@ -345,7 +353,16 @@ function secretCheck(project: Project, exec: Exec, root: string, flags: string[]
     if (e instanceof PlugbricksError) return [];
     throw e;
   }
+  const external = externalSecretDoc(plan) !== undefined;
+  const checks = external ? [externalSecretCheck(plan, exec, root, flags)] : [];
   const r = existingSecretState((cmd, args, o) => exec(cmd, args, { ...o, timeoutMs: 15_000 }), root, flags, plan);
+  // With an ExternalSecret, up creates the Secret and fills it again: a Secret not there yet, or short of keys, is up's to fix.
+  if (external && (r.state === "not-found" || r.state === "keys-missing")) return checks;
+  return [...checks, ...existingSecretChecks(plan, r)];
+}
+
+/** What doctor says of the company's Secret (D54), from what existingSecretState read. */
+function existingSecretChecks(plan: Plan, r: ReturnType<typeof existingSecretState>): Check[] {
   switch (r.state) {
     case "none":
       return [];
@@ -374,9 +391,58 @@ function secretCheck(project: Project, exec: Exec, root: string, flags: string[]
   }
 }
 
+/**
+ * The ExternalSecret (D54, stage 2): the cluster must serve its API (the External Secrets Operator, 0.17 or later), and once
+ * up has applied it, the operator must have filled the Secret. Its Ready condition and the operator's message are read.
+ */
+function externalSecretCheck(plan: Plan, exec: Exec, root: string, flags: string[]): Check {
+  const run = (args: string[]) => exec("kubectl", [...flags, ...args], { cwd: root, timeoutMs: 15_000 });
+  const apis = run(["api-versions"]);
+  if (apis.status !== 0)
+    return warning(
+      "external-secret",
+      `the APIs of the cluster could not be listed: ${(apis.stderr || apis.stdout).trim().split("\n")[0] ?? ""}`,
+      "check the cluster, then run doctor again",
+    );
+  if (!apis.stdout.split("\n").some((l) => l.trim() === EXTERNAL_SECRETS_API))
+    return problem(
+      "external-secret",
+      `the cluster does not serve ${EXTERNAL_SECRETS_API}: the External Secrets Operator is not installed, or is older than 0.17`,
+      "install the External Secrets Operator 0.17 or later, or create the Secret with your own tools and remove kubernetes.externalSecret",
+    );
+  const es = plan.externalSecret!;
+  const name = plan.existingSecret!;
+  const where = `the ${es.storeKind} "${es.store}", key "${es.key}"`;
+  const r = run([
+    "--namespace",
+    plan.namespace,
+    "get",
+    "externalsecret",
+    name,
+    "--output",
+    'jsonpath={.status.conditions[?(@.type=="Ready")].status}{"\\n"}{.status.conditions[?(@.type=="Ready")].message}',
+  ]);
+  if (r.status !== 0) {
+    if (/NotFound|not found/i.test(r.stderr))
+      return ok("external-secret", `the External Secrets Operator answers: up creates the ExternalSecret "${name}", from ${where}`);
+    return warning(
+      "external-secret",
+      `the ExternalSecret "${name}" could not be read: ${(r.stderr || r.stdout).trim().split("\n")[0] ?? ""}`,
+      `check that this account may get externalsecrets in ${plan.namespace}`,
+    );
+  }
+  const [status = "", ...message] = r.stdout.split("\n");
+  if (status.trim() === "True") return ok("external-secret", `the ExternalSecret "${name}" is ready: it fills the Secret from ${where}`);
+  return problem(
+    "external-secret",
+    `the ExternalSecret "${name}" is not ready${message.join(" ").trim() ? `: ${message.join(" ").trim()}` : ""}`,
+    `check ${where}: the store must reach the vault and the key must hold every property that plugbricks secrets list --runtime k8s names`,
+  );
+}
+
 /** The rights up and down need (D52), each asked of `kubectl auth can-i`; the missing ones by name. */
 function rightsCheck(project: Project, exec: Exec, root: string, flags: string[], target: K8sTarget | undefined): Check {
-  let placement: { namespace: string; prefix: string };
+  let placement: { namespace: string; prefix: string; secret?: string };
   try {
     placement = k8sPlacement(project, target);
   } catch (e) {
@@ -384,9 +450,12 @@ function rightsCheck(project: Project, exec: Exec, root: string, flags: string[]
     return problem("rights", e.issues[0].message, "name a valid namespace in kubernetes.namespace of platform.json, or with --namespace");
   }
   const given = placement.prefix !== "";
+  // An ExternalSecret (D54, stage 2) is applied and waited for, as the other kinds are.
+  const external = project.platform.kubernetes?.externalSecret !== undefined && placement.secret !== undefined;
   const asked: [verb: string, resource: string, namespaced: boolean][] = [
     ...(given ? [] : [["create", "namespaces", false] as [string, string, boolean]]),
     ...K8S_RIGHTS.map(([v, r]): [string, string, boolean] => [v, r, true]),
+    ...(external ? EXTERNAL_SECRET_RIGHTS.map(([v, r]): [string, string, boolean] => [v, r, true]) : []),
   ];
   const missing: string[] = [];
   const unknown: string[] = [];

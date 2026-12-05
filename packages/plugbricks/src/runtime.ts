@@ -7,6 +7,9 @@ import {
   BRICK_LABEL,
   COMPONENT_LABEL,
   DISPOSABLE_KINDS,
+  EXTERNAL_SECRETS_API,
+  externalSecretDoc,
+  K8S_EXTERNAL_SECRET_FILE,
   K8S_NAMESPACE_FILE,
   namespaceGiven,
   K8S_RESOURCES_FILE,
@@ -526,6 +529,65 @@ export function existingSecretState(
   return { state: "complete", secret: name, keys: plan.secrets.length };
 }
 
+/** How long up waits for the External Secrets Operator to fill the Secret from the vault (D54, stage 2). */
+export const EXTERNAL_SECRET_WAIT_SECONDS = 60;
+/** Between two looks at a Secret that the operator has not updated yet. */
+const EXTERNAL_SECRET_POLL_MS = 2000;
+
+/**
+ * Applies the ExternalSecret (D54, stage 2) and waits until the operator reports it Ready and the Secret holds every key the
+ * pods read: an ExternalSecret that was Ready before this apply may not have read the new properties yet, so the keys are
+ * looked at again until the deadline. A cluster without the operator, and an ExternalSecret that the operator cannot fill
+ * (the store, the key, a property missing in the vault), are refused with nothing of the platform started.
+ */
+function applyExternalSecret(deps: RuntimeDeps, root: string, target: string[], plan: Plan): void {
+  const args = ["apply", "--filename", K8S_EXTERNAL_SECRET_FILE];
+  const r = kubectl(deps, root, target, args);
+  if (r.status !== 0) {
+    if (/no matches for kind "?ExternalSecret|resource mapping not found|ensure CRDs are installed/i.test(r.stderr + r.stdout))
+      throw new PlugbricksError([
+        issue("K8S_EXTERNAL_SECRETS_NOT_INSTALLED", "", { api: EXTERNAL_SECRETS_API, secret: plan.existingSecret! }),
+      ]);
+    throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
+  }
+  const es = plan.externalSecret!;
+  const name = plan.existingSecret!;
+  const deadline = Date.now() + EXTERNAL_SECRET_WAIT_SECONDS * 1000;
+  for (;;) {
+    const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
+    const wait = [...kubectlBase(plan), "wait", `externalsecret/${name}`, "--for=condition=Ready", `--timeout=${left}s`];
+    const w = kubectl(deps, root, target, wait);
+    const state = w.status === 0 ? existingSecretState((cmd, a) => run(deps, root, cmd, a), root, target, plan) : undefined;
+    if (state?.state === "unreadable") throw new PlugbricksError([failed("kubectl", state.command, state.result)]);
+    if (state && !state.issue) return;
+    if (state && Date.now() < deadline) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, EXTERNAL_SECRET_POLL_MS);
+      continue;
+    }
+    // The operator's own words: why the store or the vault refused.
+    const why = kubectl(deps, root, target, [
+      ...kubectlBase(plan),
+      "get",
+      "externalsecret",
+      name,
+      "--output",
+      'jsonpath={.status.conditions[?(@.type=="Ready")].message}',
+    ]);
+    const detail = (why.status === 0 ? why.stdout.trim() : "") || (state?.issue?.message ?? lastLines(w.stderr || w.stdout, 1));
+    throw new PlugbricksError([
+      issue("K8S_EXTERNAL_SECRET_NOT_READY", "", {
+        secret: name,
+        namespace: plan.namespace,
+        seconds: String(EXTERNAL_SECRET_WAIT_SECONDS),
+        detail: detail ? ` (${detail})` : "",
+        storeKind: es.storeKind,
+        store: es.store,
+        key: es.key,
+      }),
+    ]);
+  }
+}
+
 function waitForRollout(deps: RuntimeDeps, root: string, target: string[], plan: Plan, name: string): void {
   const total = rolloutTimeout(plan, name);
   // A service's waits, or the router's wait for its oidc provider: both are init containers that exit 124.
@@ -645,9 +707,14 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
     }
   } else {
     requireKubectl(deps, dir, target);
-    for (const f of [K8S_NAMESPACE_FILE, K8S_SECRET_FILE, K8S_RESOURCES_FILE]) {
+    for (const f of [K8S_NAMESPACE_FILE, K8S_SECRET_FILE, K8S_EXTERNAL_SECRET_FILE, K8S_RESOURCES_FILE]) {
       // A namespace that is given is not created (D52): generate wrote no namespace.yaml.
       if (f === K8S_NAMESPACE_FILE && namespaceGiven(plan)) continue;
+      // The ExternalSecret (D54, stage 2) is applied, then waited for until the operator has filled the Secret.
+      if (f === K8S_EXTERNAL_SECRET_FILE) {
+        if (externalSecretDoc(plan)) applyExternalSecret(deps, dir, target, plan);
+        continue;
+      }
       // The company's own Secret (D54): nothing of ours to apply unless there are pull Secrets.
       if (f === K8S_SECRET_FILE && plan.existingSecret !== undefined && !plan.registries?.length) continue;
       // Before any pod is created: a Secret that is not there, or lacks a key, would leave them in CreateContainerConfigError.

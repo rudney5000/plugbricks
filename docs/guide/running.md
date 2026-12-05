@@ -130,7 +130,35 @@ npx plugbricks up --runtime k8s --context my-cluster
   key, instead of leaving the pods in `CreateContainerConfigError`. `doctor --runtime k8s` makes the same check beforehand.
 - An export holds none of the platform's secrets: its README says which Secret to create.
 - An environment may name its own Secret (`environments/production.json`, [D53](../decisions.md)); Docker Compose keeps the
-  file in `.secrets/`. Left for later: an `ExternalSecret` rendered by plugbricks, the rotation of a secret, and SOPS.
+  file in `.secrets/`. Left for later: the rotation of a secret, and SOPS.
+
+### Filled from your vault by the External Secrets Operator
+
+When the cluster runs the [External Secrets Operator](https://external-secrets.io) (0.17 or later) and your company has set
+up a `SecretStore` (or a `ClusterSecretStore`) that reaches its vault, plugbricks can render the `ExternalSecret` that fills
+the Secret for you:
+
+```json
+{
+  "kubernetes": {
+    "namespace": "shop",
+    "secret": "shop-secrets",
+    "externalSecret": { "store": "corp-vault", "key": "shop/production" }
+  }
+}
+```
+
+- The secret `key` of the vault (a path of Vault's KV engine, a secret of a cloud secret manager holding JSON) holds **one
+  property per line of `secrets list`**, named as the variable. `secrets list --runtime k8s` says so with the key and the store.
+- `generate` writes `.generated/k8s/external-secret.yaml` (`external-secrets.io/v1`): no value, only where the values are. The
+  operator creates the Secret `shop-secrets` and owns it.
+- `up` applies it first, **waits** until the operator reports it `Ready` and the Secret holds every key (60 s at most), then
+  starts the platform. Without the operator in the cluster, or when the store cannot read a property, it refuses with the
+  operator's own message, and nothing is started. `doctor --runtime k8s` checks the operator and the `ExternalSecret` beforehand.
+- `storeKind` (`SecretStore` by default, or `ClusterSecretStore`) and `refreshInterval` (`1h` by default, a Go duration) are
+  optional. The operator reads the vault again at that interval; the pods see a new value when they restart.
+- `down` keeps the `ExternalSecret` and its Secret, as it keeps every secret. An export holds `external-secret.yaml`, and its
+  README applies and waits for it before `resources.yaml`.
 
 ## A database that your company runs
 

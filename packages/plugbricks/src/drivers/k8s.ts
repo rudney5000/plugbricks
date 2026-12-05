@@ -39,6 +39,10 @@ import {
 
 export const K8S_NAMESPACE_FILE = ".generated/k8s/namespace.yaml";
 export const K8S_RESOURCES_FILE = ".generated/k8s/resources.yaml";
+/** The ExternalSecret that fills the company's Secret (D54, stage 2): no value in it, only where the values are. */
+export const K8S_EXTERNAL_SECRET_FILE = ".generated/k8s/external-secret.yaml";
+/** The API of the External Secrets Operator that plugbricks renders: v1beta1 is no longer served since 0.17.0. */
+export const EXTERNAL_SECRETS_API = "external-secrets.io/v1";
 /** The Secret manifest holds the secret values, so it lives in .secrets/, never in .generated/. */
 export const K8S_SECRET_FILE = ".secrets/k8s-secret.yaml";
 export const K8S_SECRET_NAME = "plugbricks-secrets";
@@ -384,6 +388,30 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
 }
 
 /**
+ * The ExternalSecret of the plan (D54, stage 2), or undefined: it creates and owns the Secret the pods read, one key per
+ * variable, each read from the property of that name of the key in the company's store. Nothing to render when the
+ * platform reads no secret. Its name is the Secret's, as it is the company's name and not prefixed.
+ */
+export function externalSecretDoc(plan: Plan): Yaml | undefined {
+  const es = plan.externalSecret;
+  if (!es || plan.existingSecret === undefined || plan.secrets.length === 0) return undefined;
+  return {
+    apiVersion: EXTERNAL_SECRETS_API,
+    kind: "ExternalSecret",
+    metadata: meta(plan, plan.existingSecret),
+    spec: {
+      refreshInterval: es.refreshInterval,
+      secretStoreRef: { name: es.store, kind: es.storeKind },
+      target: { name: plan.existingSecret, creationPolicy: "Owner" },
+      data: plan.secrets
+        .map((s) => s.env)
+        .sort()
+        .map((env) => ({ secretKey: env, remoteRef: { key: es.key, property: env } })),
+    },
+  };
+}
+
+/**
  * plan -> Kubernetes manifests, in the namespace named after the platform. One Deployment and
  * one Service per service; before a consumer's container starts, its init containers wait for
  * each required capability (wait: healthy) and run the provision task. Volumes are
@@ -430,6 +458,7 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
     // A namespace that is given exists already: plugbricks neither creates nor labels it (D52).
     ...(namespaceGiven(plan) ? {} : { [K8S_NAMESPACE_FILE]: header + toYaml(namespace) }),
     [K8S_RESOURCES_FILE]: header + (docs.length ? toYamlDocuments(docs) : "# No brick installed.\n"),
+    ...(externalSecretDoc(plan) ? { [K8S_EXTERNAL_SECRET_FILE]: header + toYaml(externalSecretDoc(plan)!) } : {}),
     ...(plan.router ? { [K8S_ROUTER_CONFIG_FILE]: plan.router.config } : {}),
   };
 }

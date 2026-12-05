@@ -84,6 +84,10 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - A Secret that the company creates: `kubernetes.secret` in `platform.json` names a Secret of the namespace that the pods read;
   plugbricks then generates no value and writes no Secret, `up` refuses to start while that Secret or one of its keys is
   missing (and `doctor` says so beforehand), and `plugbricks secrets list` names the keys (D54).
+  With `kubernetes.externalSecret` (a store and a key of the company's vault), plugbricks renders the `ExternalSecret`
+  (`external-secrets.io/v1`) that fills that Secret, one property per key; `up` applies it and waits until the operator has
+  filled the Secret, and refuses with the operator's message when it cannot; `doctor` checks that the operator is installed
+  and the `ExternalSecret` ready (D54).
 - A database, a cache or a bucket that the company runs: `bricks.<name>.external` in `platform.json` (or in an environment) makes
   the brick run nothing here and create nothing on that system; each brick that requires it is given every variable it would
   receive (a `DATABASE_URL`, for example) as a secret that the company provides, from `.secrets/secrets.env` or its own Secret

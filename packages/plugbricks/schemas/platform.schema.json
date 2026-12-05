@@ -78,6 +78,7 @@
       "type": "object",
       "additionalProperties": false,
       "description": "How the platform runs on Kubernetes.",
+      "dependentRequired": { "externalSecret": ["secret"] },
       "properties": {
         "namespace": {
           "type": "string",
@@ -88,6 +89,37 @@
           "type": "string",
           "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$",
           "description": "The name of a Secret that exists in the namespace and holds every secret of the platform, one key per variable (D54; plugbricks secrets list names them): the company creates it with its own tools (External Secrets, a CSI driver, Sealed Secrets, by hand). plugbricks then generates no value and writes and applies no Secret, and up refuses to start while the Secret or one of its keys is missing. Without it, plugbricks generates the values into .secrets/ and applies a Secret of its own."
+        },
+        "externalSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["store", "key"],
+          "description": "Fill the Secret named by secret from the company's vault (D54): plugbricks renders an ExternalSecret (external-secrets.io/v1, External Secrets Operator 0.17 or later in the cluster) that creates it, one key per variable, each read from the property of the same name of key. up applies it and waits until the operator has filled the Secret. The store, and the access to the vault, are the company's.",
+          "properties": {
+            "store": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$",
+              "description": "The name of the SecretStore of the namespace (or of the ClusterSecretStore) that reaches the vault."
+            },
+            "storeKind": {
+              "enum": ["SecretStore", "ClusterSecretStore"],
+              "default": "SecretStore",
+              "description": "Whether store names a SecretStore of the namespace or a ClusterSecretStore."
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^[^\\s]+$",
+              "description": "The secret in the vault that holds every value, one property per variable (plugbricks secrets list --runtime k8s names them): a path of Vault's KV engine, the name of a secret of a cloud secret manager holding JSON."
+            },
+            "refreshInterval": {
+              "type": "string",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$",
+              "default": "1h",
+              "description": "How often the operator reads the vault again and updates the Secret, as a Go duration (1h, 15m). The pods read the new values when they restart."
+            }
+          }
         }
       }
     },

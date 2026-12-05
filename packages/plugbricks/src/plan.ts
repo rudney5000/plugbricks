@@ -239,6 +239,14 @@ export interface PlanAuthorization {
   grants: string[];
 }
 
+/** An ExternalSecret (external-secrets.io/v1) of the plan, its defaults applied (D54, stage 2). */
+export interface PlanExternalSecret {
+  store: string;
+  storeKind: "SecretStore" | "ClusterSecretStore";
+  key: string;
+  refreshInterval: string;
+}
+
 export interface Plan {
   platform: string;
   /**
@@ -256,6 +264,11 @@ export interface Plan {
    * kubernetes.secret). plugbricks generates no value, renders no Secret for them and the pods read this one. Absent: its own.
    */
   existingSecret?: string;
+  /**
+   * Kubernetes: the ExternalSecret that fills existingSecret from the company's vault (D54, stage 2, platform.json
+   * kubernetes.externalSecret). Rendered when the plan reads at least one secret; up applies it and waits for it.
+   */
+  externalSecret?: PlanExternalSecret;
   services: PlanService[];
   authorization: PlanAuthorization[];
   router?: PlanRouter;
@@ -865,6 +878,9 @@ function allowedOrigins(routerPort: number, services: PlanService[]): string[] {
   return pages.length ? pages : [`http://127.0.0.1:${routerPort}`];
 }
 
+/** How often the External Secrets Operator reads the vault again, without kubernetes.externalSecret.refreshInterval. */
+export const DEFAULT_REFRESH_INTERVAL = "1h";
+
 /** The plan of an initialised project, from its lock and installed copies. */
 export function planProject(project: Project, placement: { namespace?: string; prefix?: string; secret?: string } = {}): Plan {
   const installed = loadInstalledBricks(project);
@@ -898,5 +914,21 @@ export function planProject(project: Project, placement: { namespace?: string; p
   );
   // The mirror, the router's image and the registries' credentials (D51), then the proxy and the authorities (D63).
   const settled = applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root);
-  return placement.secret !== undefined ? { ...settled, existingSecret: placement.secret } : settled;
+  if (placement.secret === undefined) return settled;
+  // The ExternalSecret fills the company's Secret (D54, stage 2): the schema requires kubernetes.secret with it.
+  const es = project.platform.kubernetes?.externalSecret;
+  return {
+    ...settled,
+    existingSecret: placement.secret,
+    ...(es
+      ? {
+          externalSecret: {
+            store: es.store,
+            storeKind: es.storeKind ?? "SecretStore",
+            key: es.key,
+            refreshInterval: es.refreshInterval ?? DEFAULT_REFRESH_INTERVAL,
+          },
+        }
+      : {}),
+  };
 }
