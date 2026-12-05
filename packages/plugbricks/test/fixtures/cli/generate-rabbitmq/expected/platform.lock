@@ -16,7 +16,7 @@
       "volumes": []
     },
     "rabbitmq": {
-      "integrity": "sha256-b0523f7c128ead954e39428e510be58a37e8290b15adb2f1f71d650624904dee",
+      "integrity": "sha256-dd52d986b054d331e1a21c87f8761bf1360ad0a3f4f9fe59283d7cbffac0c7f2",
       "provides": [
         "queue"
       ],

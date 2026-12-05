@@ -2855,8 +2855,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 ## D54. Secrets from a vault, not only from a file
 
 - **Status:** accepted and implemented (2026-12-04), stage 1: a Secret that the company creates, on Kubernetes. Stage 2, the
-  `ExternalSecret` that fills it, implemented on 2026-12-05. Left: the rotation (`plugbricks secrets rotate`) and SOPS for
-  Compose, each its own stage. Proposed on 2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
+  `ExternalSecret` that fills it, and stage 3, the rotation (`plugbricks secrets rotate`), implemented on 2026-12-05. Left:
+  SOPS for Compose. Proposed on 2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
 - **Context:** the passwords plugbricks generates are written to `.secrets/secrets.env` and `.secrets/k8s-secret.yaml`,
   restricted to the user (D6). This is right on a laptop; in production a company keeps secrets in a vault (HashiCorp
   Vault, a cloud secret manager), rotates them, and does not let them sit in a file of a working copy.
@@ -2881,7 +2881,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     answer: as it always did). It works with any operator and does not depend on a version of a CRD.
 - **Left, and why.**
   - ~~**`ExternalSecret`.**~~ Done on 2026-12-05, stage 2 below.
-  - **Rotation.** It changes passwords of running services and restarts them: its own decision and tests.
+  - ~~**Rotation.**~~ Done on 2026-12-05, stage 3 below.
   - **SOPS for Compose.** An external tool to install and check in `doctor`: when someone needs it.
   - ~~**`doctor`** does not check the Secret yet (`up` does).~~ Done on 2026-12-04: `doctor` reads the names of its keys as `up`
     does (the same function), and says that it is missing, which keys it lacks (a `problem`, with `secrets list` as the fix),
@@ -2915,6 +2915,36 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     store is missing, then the pod reads the vault's value, the Secret is owned by the `ExternalSecret`, and `down` keeps both.
     In the operator's source (v2.15.0), the fake provider reads a `property` from the JSON value, as the cloud providers do.
   - **Not tested.** A real vault (Vault, a cloud secret manager): what differs is the store, which is the company's.
+- **Stage 3: the rotation (2026-12-05, the recommendations).** What the bricks already did decided the design: every example
+  provider's provision task sets the consumer's password again on each start (`ALTER ROLE ... PASSWORD`, `ACL SETUSER reset`,
+  a `PUT` of the user, a key replaced), so a consumer's password changes with a new value and a restart. What only the first
+  start applies (`POSTGRES_PASSWORD`, kept in the volume) needs the brick's help.
+  - **`rotation` in `plugin.json`**, per secret: `"restart"` (every start applies the current value), or `{ service, exec }`, a
+    command run in the brick's running service that reads the current value and the new one on its standard input (D6: never
+    on a command line) and exits 0 once the new one works; only for a secret the brick's own services use
+    (`ROTATION_INVALID`). A secret that is not listed is refused (`ROTATION_NOT_DECLARED`): plugbricks does not guess.
+  - **`plugbricks secrets rotate <secret>`** (the variable or what it is), under the platform lock (D16): a new value; for a
+    command, `.secrets/rotation.env` holds both values while it runs, it runs (`docker exec -i`, `kubectl exec -i`), and a
+    failure changes nothing (`ROTATION_EXEC_FAILED`); then `secrets.env`, then `up`. Docker Compose recreates every container
+    whose values changed and runs their provision tasks again; on Kubernetes no Deployment changes, since the pods read the
+    Secret, so the Deployments that read the value (its holders and the consumers whose provision task does) get a `rollout
+    restart` and are waited for. A rotation that stopped between the command and the file is refused next time
+    (`ROTATION_UNFINISHED`) until the person has kept the value that works.
+  - **What the company holds is the company's**: with its Secret (stages 1 and 2) `rotate` refuses to make a value
+    (`ROTATION_IN_COMPANY_SECRET`) and `--restart-only` (Kubernetes) restarts what reads it once the company changed it; a value
+    given for an external brick (D55) is refused (`ROTATION_GIVEN`).
+  - **The examples**: `restart` for every consumer's password and key (postgres, redis, rabbitmq, seaweedfs, keycloak's client
+    secret) and the administrators of `redis` (its server writes its ACL from the value on each start) and `seaweedfs`; a
+    command for the superuser of `postgres` (`ALTER ROLE` with `\getenv`, then a login with the new value). Not the
+    administrators of `rabbitmq` (`RABBITMQ_DEFAULT_PASS`) and `keycloak` (`KC_BOOTSTRAP_ADMIN_PASSWORD`), which only the
+    first start applies: each needs its own command, when someone needs it.
+  - **Checked.** `test/rotate.test.ts` (the values, stdin only, the order, the refusals, the restarts, the manifest's rules,
+    with a fake docker and kubectl); on a real Docker engine (run on 2026-12-05), `e2e-compose-core` (a consumer's password
+    and the superuser's rotated: the old ones refused, the new ones work, the platform provisions again) and
+    `e2e-compose-capabilities` (the administrators of redis and seaweedfs and a consumer's key rotated while it runs, the data
+    kept); on k3d in CI, `e2e-k8s-secrets` (both postgres passwords, the pods restarted, the old values refused).
+  - **Not done.** Two values valid at once (a second role or key, then a switch): the restart closes the old connections, and
+    the old pods may fail to open new ones for a few seconds.
 - **Options considered.** `ExternalSecret` first, as proposed (tied to one operator and to its API version); both modes at once
   (a larger first stage).
 - **Checked.** `test/existing-secret.test.ts` (rendering, nothing written, the checks of `up` with a fake kubectl, the listing,

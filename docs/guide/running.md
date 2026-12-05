@@ -130,7 +130,7 @@ npx plugbricks up --runtime k8s --context my-cluster
   key, instead of leaving the pods in `CreateContainerConfigError`. `doctor --runtime k8s` makes the same check beforehand.
 - An export holds none of the platform's secrets: its README says which Secret to create.
 - An environment may name its own Secret (`environments/production.json`, [D53](../decisions.md)); Docker Compose keeps the
-  file in `.secrets/`. Left for later: the rotation of a secret, and SOPS.
+  file in `.secrets/`. Left for later: SOPS.
 
 ### Filled from your vault by the External Secrets Operator
 
@@ -159,6 +159,33 @@ the Secret for you:
   optional. The operator reads the vault again at that interval; the pods see a new value when they restart.
 - `down` keeps the `ExternalSecret` and its Secret, as it keeps every secret. An export holds `external-secret.yaml`, and its
   README applies and waits for it before `resources.yaml`.
+
+## Rotating a secret
+
+```bash
+npx plugbricks secrets list                                     # the secrets, by variable and by what each is
+npx plugbricks secrets rotate postgres/orders-api/consumer_password
+npx plugbricks secrets rotate postgres/superuser_password --runtime k8s --context my-cluster
+```
+
+`secrets rotate` gives one secret a new value in `.secrets/secrets.env`, applies it as its brick says
+([`rotation`](./bricks.md#rotating-its-secrets)), and runs `up`:
+
+- A consumer's password (`restart` in the brick): the provision task sets it again when the consumer restarts. Docker Compose
+  recreates every container whose values changed; on Kubernetes the Secret is applied and the Deployments that read it are
+  restarted (`rollout restart`) and waited for.
+- A superuser's password: the brick's command changes it in the running database first, then the same. The database must be
+  running. If the command fails, nothing is changed. If plugbricks stops between the two, `.secrets/rotation.env` holds both
+  values, and the next rotation refuses until you have put the one that works in `secrets.env` and deleted that file.
+- The examples say how to rotate the passwords of every consumer, the administrators of `redis` and `seaweedfs`, and the
+  superuser of `postgres`. Not yet the administrators of `rabbitmq` and `keycloak`: `secrets rotate` refuses them and says why.
+- With [the Secret your company creates](#secrets-that-your-company-creates) the value is the company's: change it in the vault
+  (and, for a superuser, in the database), then `secrets rotate <secret> --restart-only --runtime k8s ...` restarts what reads
+  it. With an `ExternalSecret`, wait for its `refreshInterval` first, or ask the operator to read the vault again.
+- A value that you give for an external brick ([D55](../decisions.md)) is changed in your system and in `secrets.env`, then `up`.
+
+A restart closes the connections of what restarts; the old pods of a Deployment may fail to open new ones until they are
+replaced, a few seconds.
 
 ## A database that your company runs
 

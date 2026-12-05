@@ -21,7 +21,7 @@
       "volumes": []
     },
     "redis": {
-      "integrity": "sha256-b0687308851494904221e05281e28d7b1e141aeb8e8be999dc5bd904eebb8c52",
+      "integrity": "sha256-ffac5c7bc70441d1aec588870f01f4d9d2fc8b36abb84de87b561ab91986e355",
       "provides": [
         "cache"
       ],
@@ -40,7 +40,7 @@
       ]
     },
     "seaweedfs": {
-      "integrity": "sha256-74518e464567cfd0a5492e9dfea666dd92af1e665fab3b1bd14517a416df00d1",
+      "integrity": "sha256-982df121ba21abab4ec9522cc363c41d23da76308f255373f44036582e055f77",
       "provides": [
         "object-storage"
       ],

@@ -52,6 +52,7 @@ An API that stores data in PostgreSQL:
 | `authorization` | The role a token needs to query or to mutate this API ([tokens](./capabilities.md#tokens)).                  |
 | `web`           | The service that serves web pages (see below).                                                               |
 | `oidc`          | For an identity provider only: what the router needs to check its tokens.                                    |
+| `rotation`      | How each of its secrets gets a new value with `plugbricks secrets rotate` (see below).                       |
 
 ## Services
 
@@ -101,6 +102,28 @@ the variables the consumer receives:
 
 The provision task runs once per consumer, before it starts, and must be safe to run again. A platform has one provider
 per capability. [`examples/postgres`](../../packages/plugbricks/examples/postgres/plugin.json) is the complete example.
+
+## Rotating its secrets
+
+`plugbricks secrets rotate` ([running](./running.md#rotating-a-secret)) gives a secret a new value only when the brick says
+how that value is applied, secret by secret, under the name `${secrets.<name>}` gives it:
+
+```jsonc
+"rotation": {
+  "consumer_password": "restart",
+  "superuser_password": { "service": "db", "exec": ["/bin/sh", "-c", "IFS= read -r current; IFS= read -r next; ..."] }
+}
+```
+
+- `"restart"`: every start applies the current value. A provision task that sets the consumer's password again each time
+  (as all the example providers do), or a service that reads it when it starts. plugbricks writes the new value and
+  restarts what reads it.
+- A command: for a value that only the first start applied, such as a superuser's password kept in the database's volume. It
+  runs in the brick's running `service`, without a shell unless it asks for one, reads the current value then the new one on
+  its standard input (never on a command line), changes it there, and exits 0 only once the new value works. Only for a
+  secret that the brick's own services use.
+
+A secret that is not listed cannot be rotated by plugbricks: `secrets rotate` says so and changes nothing.
 
 ## Dependencies
 

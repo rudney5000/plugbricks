@@ -429,6 +429,13 @@ describe("the cache and object-storage capabilities (D41)", () => {
       }
       readStores(exec);
 
+      // A rotation while it runs (D54): the administrators' and a consumer's, each applied by a restart; the same data.
+      for (const secret of ["redis/admin_password", "seaweedfs/admin_secret_key", "seaweedfs/store-a/consumer_secret_key"]) {
+        const r = cli(work, ["secrets", "rotate", secret]);
+        expect(r.code, `${secret}: ${r.out}\n${r.err}`).toBe(0);
+      }
+      readStores(exec);
+
       // Every secret generated again, the administrators' included: the same data, the old key refused.
       const secrets = join(work, ".secrets/secrets.env");
       const value = (key: string) => new RegExp(`^${key}=(.+)$`, "m").exec(readFileSync(secrets, "utf8"))![1];

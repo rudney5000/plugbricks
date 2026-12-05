@@ -62,7 +62,7 @@ export interface ExecResult {
  * Runs a program without a shell. Injectable so tests can check the exact commands. With timeoutMs the
  * program is killed when it runs longer, and `error` is "ETIMEDOUT".
  */
-export type Exec = (cmd: string, args: string[], opts: { cwd: string; timeoutMs?: number }) => ExecResult;
+export type Exec = (cmd: string, args: string[], opts: { cwd: string; timeoutMs?: number; input?: string }) => ExecResult;
 
 export const defaultExec: Exec = (cmd, args, opts) => {
   // stdio inherited for stderr would hide it from error reports; output is captured and shown on failure.
@@ -70,6 +70,8 @@ export const defaultExec: Exec = (cmd, args, opts) => {
     cwd: opts.cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
+    // What the program reads on its standard input (a secret goes there, never on a command line, D6).
+    ...(opts.input !== undefined ? { input: opts.input } : {}),
     ...(opts.timeoutMs !== undefined ? { timeout: opts.timeoutMs, killSignal: "SIGKILL" as const } : {}),
   });
   return {
@@ -222,7 +224,7 @@ function run(deps: RuntimeDeps, root: string, cmd: string, args: string[], timeo
   return (deps.exec ?? defaultExec)(cmd, args, { cwd: root, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
 }
 
-function failed(cmd: string, args: string[], r: ExecResult): Issue {
+export function failed(cmd: string, args: string[], r: ExecResult): Issue {
   const why = lastLines(r.stderr || r.stdout);
   return issue("RUNTIME_COMMAND_FAILED", "", { command: shown(cmd, args), status: String(r.status), detail: why ? `:\n${why}` : "" });
 }
@@ -232,7 +234,7 @@ function requireTool(deps: RuntimeDeps, root: string, cmd: string, args: string[
   if (r.error || r.status !== 0) throw new PlugbricksError([issue("RUNTIME_TOOL_MISSING", "", { tool, hint })]);
 }
 
-function requireKubectl(deps: RuntimeDeps, root: string, target: string[]): void {
+export function requireKubectl(deps: RuntimeDeps, root: string, target: string[]): void {
   const r = kubectl(deps, root, target, ["version", "--client"]);
   if (r.error || r.status !== 0)
     throw new PlugbricksError([issue("RUNTIME_TOOL_MISSING", "", { tool: "kubectl", hint: "install kubectl" })]);
@@ -380,11 +382,11 @@ export function k8sTargetFlags(target: K8sTarget | undefined): string[] {
  * The only way the drivers call kubectl: the cluster flags always come first, so no command can
  * run against whatever context happens to be current.
  */
-function kubectl(deps: RuntimeDeps, root: string, target: string[], args: string[], timeoutMs?: number): ExecResult {
+export function kubectl(deps: RuntimeDeps, root: string, target: string[], args: string[], timeoutMs?: number): ExecResult {
   return run(deps, root, "kubectl", [...target, ...args], timeoutMs);
 }
 
-const kubectlBase = (plan: Plan) => ["--namespace", plan.namespace];
+export const kubectlBase = (plan: Plan) => ["--namespace", plan.namespace];
 
 /**
  * Everything plugbricks created for this platform: its label, and the platform's own (part-of), since a namespace that
@@ -588,7 +590,7 @@ function applyExternalSecret(deps: RuntimeDeps, root: string, target: string[], 
   }
 }
 
-function waitForRollout(deps: RuntimeDeps, root: string, target: string[], plan: Plan, name: string): void {
+export function waitForRollout(deps: RuntimeDeps, root: string, target: string[], plan: Plan, name: string): void {
   const total = rolloutTimeout(plan, name);
   // A service's waits, or the router's wait for its oidc provider: both are init containers that exit 124.
   const waits = k8sWaits(plan, name).length > 0;
