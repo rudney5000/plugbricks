@@ -64,6 +64,17 @@
       }
     }
   },
+  "rotation": {
+    "superuser_password": {
+      "service": "db",
+      "exec": [
+        "/bin/sh",
+        "-c",
+        "set -eu\n# plugbricks secrets rotate (D54): the current password, then the new one, on standard input; never on a command line.\nIFS= read -r current\nIFS= read -r next\nexport PGHOST=127.0.0.1 PGUSER=postgres PGDATABASE=postgres PGPASSWORD=\"$current\" NEW_PASSWORD=\"$next\"\npsql -X -q -v ON_ERROR_STOP=1 <<'SQL'\n\\getenv pw NEW_PASSWORD\nSELECT format('ALTER ROLE postgres PASSWORD %L', :'pw') \\gexec\nSQL\nPGPASSWORD=\"$next\" psql -X -q -c 'SELECT 1' >/dev/null\necho 'rotate: the password of the superuser postgres was changed'\n"
+      ]
+    },
+    "consumer_password": "restart"
+  },
   "tags": [
     "database"
   ]

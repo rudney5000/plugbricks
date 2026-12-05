@@ -83,6 +83,12 @@
       }
     }
   },
+  "rotation": {
+    "admin_access_key": "restart",
+    "admin_secret_key": "restart",
+    "consumer_access_key": "restart",
+    "consumer_secret_key": "restart"
+  },
   "tags": [
     "storage"
   ]

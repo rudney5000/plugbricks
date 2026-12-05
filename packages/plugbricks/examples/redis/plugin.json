@@ -66,6 +66,10 @@
       }
     }
   },
+  "rotation": {
+    "admin_password": "restart",
+    "consumer_password": "restart"
+  },
   "tags": [
     "cache"
   ]
