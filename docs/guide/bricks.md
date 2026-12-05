@@ -70,6 +70,11 @@ Each service needs a `name`, an `image` and a `port`.
 - **`volumes`** are kept by default when the brick is removed (`retention: "retain"`); `"delete"` marks them for
   `up --prune-volumes`.
 - **`extraPorts`** names additional ports, reachable inside the platform only.
+- **`resources`** (Kubernetes) are what the container asks for and may not exceed, as you measured them:
+  `{ "requests": { "cpu": "100m", "memory": "128Mi" }, "limits": { "memory": "256Mi" } }`. An environment may change them.
+- **`scalable`** (Kubernetes) says that more than one replica may run at once: the service keeps no state of its own. Not with
+  a volume. An environment chooses how many.
+- **`volumes[].size`** (Kubernetes) is what its claim asks for (`1Gi` without it); an environment may ask for more, never less.
 
 ## Requirements
 

@@ -21,6 +21,7 @@ import { MANIFEST_DEFAULTS, PLATFORM_DEFAULTS } from "./schemas.js";
 import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./templates.js";
 import { toYaml } from "./yaml.js";
 import { applyNetworkSettings } from "./network.js";
+import { applyKubernetesSettings, type PlanScheduling, type Resources } from "./kubernetes-settings.js";
 import { applyRouterAccess, DEFAULT_ROUTER_ADDRESS, type RouterGatewaySettings, type RouterTls } from "./router-access.js";
 import { applyImageSettings } from "./registries.js";
 
@@ -52,9 +53,13 @@ export interface BrickManifest {
     args?: string[];
     /** Additional ports of the Service (Kubernetes), e.g. a management API (D12). */
     extraPorts?: { name: string; port: number }[];
-    volumes?: { name: string; mountPath: string; retention?: "retain" | "delete" }[];
+    volumes?: { name: string; mountPath: string; retention?: "retain" | "delete"; size?: string }[];
     healthcheck?: Partial<Healthcheck> & { exec: string[] };
     env?: Record<string, string>;
+    /** Kubernetes (D57): its container's requests and limits. */
+    resources?: Resources;
+    /** Kubernetes (D57): more than one replica may run at once. */
+    scalable?: boolean;
   }[];
   /** One of the brick's services (service, path), one of its gRPC services (service, grpc, D35), or a service that runs elsewhere (url, D33). */
   subgraph?: {
@@ -130,6 +135,10 @@ export interface PlanService {
    * machine, at host.docker.internal, which a Linux Docker engine knows only when it is given (Compose's extra_hosts).
    */
   hostGateway?: true;
+  /** Kubernetes (D57): its container's requests and limits, the manifest's or platform.json's. */
+  resources?: Resources;
+  /** Kubernetes (D57): more than one pod, which also gets a PodDisruptionBudget. Absent: one. */
+  replicas?: number;
 }
 
 export interface PlanRequirement {
@@ -160,6 +169,10 @@ export interface PlanVolume {
   service: string;
   volume: string;
   retention: "retain" | "delete";
+  /** Kubernetes (D57): what its claim asks for, when the manifest or platform.json says (DEFAULT_VOLUME_SIZE otherwise). */
+  size?: string;
+  /** Kubernetes (D57): its claim's storage class, instead of the cluster's default. */
+  storageClass?: string;
 }
 
 export interface PlanSecret {
@@ -198,6 +211,10 @@ export interface PlanRouter {
   tls?: RouterTls;
   /** Kubernetes: the Gateway an HTTPRoute attaches it to, and the host name clients call (router.gateway, D56). */
   gateway?: RouterGatewaySettings;
+  /** Kubernetes (D57): more than one pod, with a PodDisruptionBudget. Absent: one. */
+  replicas?: number;
+  /** Kubernetes (D57): its container's requests and limits. */
+  resources?: Resources;
   /** Text of router-config.json. */
   config: string;
   /** sha256 of `config`: put on the container (Compose label) and on the pod (Kubernetes annotation) so that a changed configuration recreates it; the router reads its configuration once, at start. */
@@ -312,6 +329,8 @@ export interface Plan {
    * authorities that every container mounts. Absent without `network`: nothing is added to any container.
    */
   network?: PlanNetwork;
+  /** Kubernetes (D57): the nodes every pod runs on, and the taints it tolerates. */
+  scheduling?: PlanScheduling;
 }
 
 export interface PlanNetwork {
@@ -686,7 +705,14 @@ export function buildPlan(
         const ref = { brick, service: s.name, name: v.name };
         const vname = P + volumeName(ref);
         names.add("volume", vname, `${brick}/${s.name}/${v.name}`, `volume ${v.name} of ${brick}/${s.name}`);
-        volumes.push({ name: vname, brick, service: s.name, volume: v.name, retention: v.retention ?? MANIFEST_DEFAULTS.retention });
+        volumes.push({
+          name: vname,
+          brick,
+          service: s.name,
+          volume: v.name,
+          retention: v.retention ?? MANIFEST_DEFAULTS.retention,
+          ...(v.size !== undefined ? { size: v.size } : {}),
+        });
         return { volume: vname, mountPath: v.mountPath };
       });
       services.push({
@@ -707,6 +733,7 @@ export function buildPlan(
           : {}),
         // A system of the company's (D55) may run on this machine, at host.docker.internal: Compose gives that name.
         ...(requires.some((cap) => externals.has(providers.get(cap)!)) ? { hostGateway: true as const } : {}),
+        ...(s.resources ? { resources: s.resources } : {}),
       });
     }
   }
@@ -958,11 +985,15 @@ export function planProject(project: Project, placement: { namespace?: string; p
     externals,
   );
   // The mirror, the router's image and the registries' credentials (D51), then the proxy and the authorities (D63).
-  // Then how clients reach the router (D56).
-  const settled = applyRouterAccess(
-    applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root),
+  // Then how clients reach the router (D56), and what Kubernetes gives each pod (D57).
+  const settled = applyKubernetesSettings(
+    applyRouterAccess(
+      applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root),
+      project.platform,
+      project.root,
+    ),
     project.platform,
-    project.root,
+    installed,
   );
   if (placement.secret === undefined) return settled;
   // The ExternalSecret fills the company's Secret (D54, stage 2): the schema requires kubernetes.secret with it.

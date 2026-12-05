@@ -224,8 +224,8 @@ come after step 3.
 What plugbricks needs so that a company runs it, not only a developer on a laptop. Written on 2026-11-28 from what the
 code does today (each decision says where it was checked): every item is a **proposed** decision, D51 to D64, with its
 recommendation and the questions that are the owner's. None starts before its decision is accepted; D51 and D52 were
-accepted and implemented on 2026-11-29, D63, D53, D54 (stage 1) and D55 (stage 1) on 2026-12-04, D56 (stage 1) on 2026-12-05;
-D57 and D59 were accepted on 2026-12-05.
+accepted and implemented on 2026-11-29, D63, D53, D54 (stage 1) and D55 (stage 1) on 2026-12-04, D56 (stage 1) and D57 (stage 1) on 2026-12-05;
+D59 was accepted on 2026-12-05.
 
 Today plugbricks is good for starting, developing and demonstrating a federated platform: one command gives the
 services, the router, tokens and roles, and checks between them. What a company asks in addition, and what is missing:
@@ -239,7 +239,7 @@ services, the router, tokens and roles, and checks between them. What a company 
 | Secrets in a vault, rotated | done on Kubernetes for a Secret the company creates (D54, accepted and implemented on 2026-12-04): `kubernetes.secret`, `secrets list`, the `ExternalSecret` that fills it, and `secrets rotate` (2026-12-05); left: SOPS | D54 |
 | Its own database, object storage, cache, identity provider | done for a database, a cache or a bucket that the company runs and describes (D55, accepted and implemented on 2026-12-04): `bricks.<name>.external`; left: plugbricks creating the role and the database, and an identity provider | D55 |
 | TLS and an entry point for clients | done, stage 1 (D56, accepted and implemented on 2026-12-05): `router.gateway` (an HTTPRoute) on Kubernetes, `router.tls` and `router.address` on Compose; left: an Ingress, a test through a real Gateway controller | D56 |
-| Kubernetes fit for production | one replica, no resources, no NetworkPolicy, 1Gi volumes (D57 accepted on 2026-12-05, NetworkPolicies on request first; not implemented) | D57 |
+| Kubernetes fit for production | done, stage 1 (D57, accepted and implemented on 2026-12-05): resources, replicas with a PodDisruptionBudget, volume sizes and classes, node selector and tolerations; left: NetworkPolicies (on request first), the services' securityContext | D57 |
 | Metrics, traces, logs | none (the router's are off, D9) | D58 |
 | Backups that are restored | volumes kept, never backed up (D59 accepted on 2026-12-05: a local folder by default, optional age encryption; not implemented) | D59 |
 | Changes reviewed: breaking schema changes, upgrades, a CI check | composition only; `remove` then `add` | D60 |
@@ -255,7 +255,7 @@ A phase starts when the decisions of the one before are accepted; inside a phase
 | Phase | What it gives | Decisions | Why in this order |
 | --- | --- | --- | --- |
 | **E1. Unblock** | It installs and pulls inside a company network | D51 registries (done), D52 namespace (done), D63 proxies and authorities (done at run time; the `create` templates at build time are left) | Small, and without them nothing else can be tried there |
-| **E2. Run in production** | A platform a company can put in front of users | D53 environments (done), D54 secrets (stage 1 done), D55 external providers (stage 1 done), D56 TLS and entry point (stage 1 done), D57 Kubernetes (accepted), D59 backups (accepted) | D53 is done: the others are values per environment, and join its overlay |
+| **E2. Run in production** | A platform a company can put in front of users | D53 environments (done), D54 secrets (stage 1 done), D55 external providers (stage 1 done), D56 TLS and entry point (stage 1 done), D57 Kubernetes (stage 1 done), D59 backups (accepted) | D53 is done: the others are values per environment, and join its overlay |
 | **E3. Operate it** | Seeing it run, and changing it safely | D58 observability, D60 schema evolution and the CI check | Needs E2's environments to be worth it |
 | **E4. Scale and trust** | Many teams, an audited supply chain, a stable product | D61 signatures and SBOM, D62 brick catalogue, D64 product contract | 1.0 (D64) closes the phase |
 | **EA. Coming from Apollo** | A team on Apollo Federation adopts plugbricks without starting over | D66 import, D65 Apollo Router as the router (a study first), D67 no router | Beside E1 to E4, not after them: D66 builds on D33 and can come first; D65 starts with its study; D67 needs D53's addresses |

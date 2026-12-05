@@ -16,6 +16,7 @@ import { applyEnvironment, activeEnvironment } from "./environment.js";
 import { checkNetworkSettings, type NetworkSettings } from "./network.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
+import type { BrickKubernetesSettings, Resources, Toleration } from "./kubernetes-settings.js";
 import { dependencyScopes } from "./authorization.js";
 import { composeSubgraphs, composerVersion, type FederationLock, type SubgraphInput } from "./federation.js";
 import { writeFileAtomic } from "./fsutil.js";
@@ -55,13 +56,22 @@ export interface Platform {
   /** The registries pulled from with credentials, and the name of each one's credentials in .secrets/registries/ (D51). */
   registries?: Record<string, { secret?: string }>;
   /** Kubernetes: an existing namespace to use as it is, and the prefix "<name>-" on every runtime name (D52). */
-  kubernetes?: { namespace?: string; secret?: string; externalSecret?: ExternalSecretSettings };
+  kubernetes?: {
+    namespace?: string;
+    secret?: string;
+    externalSecret?: ExternalSecretSettings;
+    /** The router's replicas and resources, and where every pod runs (D57). */
+    router?: { replicas?: number; resources?: Resources };
+    nodeSelector?: Record<string, string>;
+    tolerations?: Toleration[];
+  };
   /** A mirror per source registry, and whether only the listed registries are allowed (D51). */
   images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };
   /** The way out of a company network (D63): a proxy and a bundle of certification authorities, given to every container. */
   network?: NetworkSettings;
   /** webPort: the loopback port of a web brick's pages (D17), written by add. */
-  bricks: Record<string, { source: string; enabled?: boolean; webPort?: number; external?: boolean }>;
+  /** kubernetes: the replicas, resources and volumes of its services on Kubernetes (D57). */
+  bricks: Record<string, { source: string; enabled?: boolean; webPort?: number; external?: boolean; kubernetes?: BrickKubernetesSettings }>;
 }
 
 /**

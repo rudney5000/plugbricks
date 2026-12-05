@@ -103,6 +103,10 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   Compose, `router.tls` makes it serve HTTPS only with a certificate and key of the project (read in place, the router running
   as the key's owner), and `router.address` publishes it beyond this machine, never without TLS; `router.allowedOrigins` adds
   the origins of pages served elsewhere (D56).
+- Kubernetes for production: a manifest gives each service its `resources` and says whether it is `scalable`, and each volume
+  its `size`; `bricks.<name>.kubernetes` (usually in an environment) sets a service's replicas and resources and a volume's
+  size and storage class, `kubernetes.router` the router's, and `kubernetes.nodeSelector` and `kubernetes.tolerations` place
+  every pod; two replicas or more get a `PodDisruptionBudget`, deleted by `up` once back to one (D57, stage 1).
 
 ### Writing a service
 

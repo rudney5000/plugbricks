@@ -25,6 +25,14 @@ export const MESSAGES = {
   IMAGE_FLOATING_TAG: 'image "{image}" uses floating tag "{tag}"; pin an exact version such as 1.2.3 or a sha256 digest',
   ROUTER_IMAGE_NOT_DIGEST:
     'router.image "{image}" must be pinned by a sha256 digest (name:version@sha256:...): plugbricks checked one router version, and only a digest says it is that one',
+  SCALABLE_WITH_VOLUMES:
+    'service "{service}" cannot be scalable: it has a volume, and a volume has one writer. Keep one replica, or keep its data in a capability (a database) instead (D57)',
+  RESOURCES_REQUEST_ABOVE_LIMIT: "the {kind} request {request} is above its limit {limit}: Kubernetes would refuse it",
+  KUBERNETES_UNKNOWN_SERVICE: 'the brick "{brick}" has no service "{service}" (its services: {known})',
+  KUBERNETES_UNKNOWN_VOLUME: 'the service "{service}" of "{brick}" has no volume "{volume}" (its volumes: {known})',
+  KUBERNETES_REPLICAS_NOT_SCALABLE:
+    'the service "{service}" of "{brick}" cannot run {replicas} replicas: its manifest does not say it is scalable (D57)',
+  KUBERNETES_VOLUME_TOO_SMALL: 'the volume "{volume}" of "{brick}/{service}" cannot ask for {size}: its brick asks for {least} at least',
   ROUTER_ADDRESS_INVALID:
     'router.address "{address}" is not an IP address: write the address of this machine to publish the router on, such as 0.0.0.0 (every interface) or 10.0.0.5',
   ROUTER_ADDRESS_WITHOUT_TLS:
