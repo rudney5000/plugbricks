@@ -7,7 +7,15 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import { doctor, type Check, type DoctorDeps } from "../src/doctor.js";
-import { checkNetworkSettings, networkEnv, noProxyList, readCaBundle, type NetworkSettings } from "../src/network.js";
+import {
+  checkNetworkSettings,
+  dockerBuildArgs,
+  dockerBuildText,
+  networkEnv,
+  noProxyList,
+  readCaBundle,
+  type NetworkSettings,
+} from "../src/network.js";
 import type { Plan } from "../src/plan.js";
 import type { Exec, ExecResult } from "../src/runtime.js";
 import { COMPANY_CA, SECOND_CA } from "./helpers/authorities.js";
@@ -451,5 +459,92 @@ describe("doctor and the network settings", () => {
     expect(c.state).toBe("problem");
     expect(c.detail).toContain("certs/nothing.pem");
     expect(c.fix).toContain("certs/nothing.pem");
+  });
+});
+
+describe("building the images of create (D63, stage 2)", () => {
+  it("adds nothing to docker build without network", () => {
+    expect(dockerBuildArgs(root, {}, "demo/a:0.1.0", "services/a/Dockerfile")).toEqual([
+      "build",
+      "-t",
+      "demo/a:0.1.0",
+      "-f",
+      "services/a/Dockerfile",
+      ".",
+    ]);
+  });
+
+  it("gives the proxy as Docker's predefined build arguments, and the bundle as a build secret", () => {
+    const args = dockerBuildArgs(root, { network: NETWORK }, "demo/a:0.1.0", "services/a/Dockerfile");
+    const noProxy = "localhost,127.0.0.1,::1,.corp.example,10.0.0.0/8";
+    expect(args).toEqual([
+      "build",
+      "-t",
+      "demo/a:0.1.0",
+      "-f",
+      "services/a/Dockerfile",
+      ...["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"].flatMap((k) => ["--build-arg", `${k}=${PROXY}`]),
+      ...["NO_PROXY", "no_proxy"].flatMap((k) => ["--build-arg", `${k}=${noProxy}`]),
+      "--secret",
+      "id=plugbricks-ca,src=certs/company-ca.pem",
+      ".",
+    ]);
+    // Never the bundle's content, never a value that a shell would read as something else.
+    expect(dockerBuildText(args)).toBe(`docker ${args.join(" ")}`);
+  });
+
+  it("refuses a bundle that holds a private key, as for the containers", () => {
+    writeFileSync(join(root, "certs/company-ca.pem"), company + KEY);
+    expect(() => dockerBuildArgs(root, { network: NETWORK }, "demo/a:0.1.0", "services/a/Dockerfile")).toThrow(
+      /NETWORK_CA_PRIVATE_KEY|private key/,
+    );
+  });
+
+  it("create prints the command from where the person is, and doctor gives the same", () => {
+    setNetwork({ caCertificates: "certs/company-ca.pem", proxy: { https: PROXY } });
+    let out = "";
+    expect(
+      main(["create", "inventory", "--kind", "api", "--dir", "demo"], { cwd: work, stdout: (s) => (out += s + "\n"), stderr: () => {} }),
+    ).toBe(0);
+    const line = /^ {2}(docker build .*)$/m.exec(out)![1];
+    expect(line).toContain("-f demo/services/inventory-api/Dockerfile");
+    expect(line).toContain("--build-arg HTTPS_PROXY=http://proxy.corp.example:3128");
+    expect(line).toContain("--secret id=plugbricks-ca,src=demo/certs/company-ca.pem");
+    expect(line.endsWith(" demo")).toBe(true);
+    const checks = doctor(root, "compose", {
+      exec: (cmd, args) =>
+        ({
+          status: args.includes("inspect") ? 1 : 0,
+          stdout: args[0] === "version" ? "29.8.0 linux\n" : args.includes("version") ? "5.8.0\n" : "",
+          stderr: "",
+        }) as ExecResult,
+      nodeVersion: "22.23.5",
+      portFree: () => true,
+    });
+    expect(checks.find((c) => c.id === "images")?.fix).toBe(
+      line
+        .replace(" demo/services/", " services/")
+        .replace("src=demo/certs/", "src=certs/")
+        .replace(/ demo$/, " ."),
+    );
+  });
+
+  it("the Dockerfiles of create mount the bundle only while they download, and never keep it", () => {
+    const templates = join(pkg, "templates/api");
+    for (const [dir, variable, command] of [
+      ["service", "NODE_EXTRA_CA_CERTS", "npm ci"],
+      ["service-python", "PIP_CERT", "pip install"],
+      ["service-go", "SSL_CERT_FILE", "go mod download"],
+    ]) {
+      const text = readFileSync(join(templates, dir, "Dockerfile.tmpl"), "utf8");
+      const runs = text.split("\nRUN ").filter((r) => r.includes(command));
+      expect(runs.length, dir).toBeGreaterThan(0);
+      for (const r of runs) {
+        expect(r).toContain("--mount=type=secret,id=plugbricks-ca,target=/etc/plugbricks/ca/ca-bundle.pem,required=false");
+        expect(r).toContain(`then export ${variable}=/etc/plugbricks/ca/ca-bundle.pem; fi;`);
+      }
+      // No ENV and no COPY of the bundle: it never reaches a layer.
+      expect(text).not.toMatch(/^(ENV|COPY).*(ca-bundle|plugbricks-ca)/m);
+    }
   });
 });
