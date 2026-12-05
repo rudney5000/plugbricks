@@ -95,6 +95,9 @@ export interface BrickManifest {
       ready: { exec: string[]; image?: string; intervalSeconds?: number };
       provision: { image: string; command: string[]; scripts?: string; env?: Record<string, string> };
       inject: Record<string, string>;
+      /** D59: the commands that save and put back a consumer's data, in the provider's running service. */
+      backup?: DataCommand;
+      restore?: DataCommand;
     }
   >;
   requires?: Record<string, { wait?: "healthy" | "started"; timeoutSeconds?: number; optional?: boolean }>;
@@ -108,6 +111,15 @@ export type ManifestRotation = "restart" | { service: string; exec: string[] };
 // ---------- plan ----------
 
 /** A value: literal text and secret references (by environment variable name), in order. */
+/** How long a backup or restore command may run when its manifest does not say (D59). */
+export const DATA_COMMAND_TIMEOUT_SECONDS = 3600;
+
+/** A command of a capability run in its provider's container (D59). */
+export interface DataCommand {
+  exec: string[];
+  timeoutSeconds?: number;
+}
+
 export type Part = string | { secret: string };
 export type Value = Part[];
 
@@ -154,6 +166,8 @@ export interface PlanRequirement {
   /** Present when the consumer waits until the capability is ready (wait: healthy). */
   wait?: { name: string; image: string; exec: string[]; intervalSeconds: number; timeoutSeconds: number };
   provision: { name: string; image: string; command: string[]; env: Record<string, Value>; scripts?: string };
+  /** D59: the provider's commands for this consumer's data, templates resolved; absent when the capability has none. */
+  data?: { backup: Required<DataCommand>; restore: Required<DataCommand> };
 }
 
 export interface PlanScripts {
@@ -673,7 +687,20 @@ export function buildPlan(
       };
       names.add("service", provision.name, `${brick}/requires/${cap}`, `provision task of ${brick} for ${cap}`);
       names.add(`container/${brick}`, initContainerName("provision", cap), `provision/${cap}`, `init container of ${brick}`);
-      requirements.push({ consumer: brick, capability: cap, provider, providerService: vars["provider.host"], wait, provision });
+      const command = (c: DataCommand): Required<DataCommand> => ({
+        exec: c.exec.map((a) => textOf(resolveValue(a, "dataCommand", vars, secret))),
+        timeoutSeconds: c.timeoutSeconds ?? DATA_COMMAND_TIMEOUT_SECONDS,
+      });
+      const data = p.backup && p.restore ? { backup: command(p.backup), restore: command(p.restore) } : undefined;
+      requirements.push({
+        consumer: brick,
+        capability: cap,
+        provider,
+        providerService: vars["provider.host"],
+        wait,
+        provision,
+        ...(data ? { data } : {}),
+      });
       // The provider's web origin (D20), for what a consumer must compare with what the browser sees, e.g. an issuer.
       const providerOrigin = webPorts[provider] !== undefined ? `http://127.0.0.1:${webPorts[provider]}` : undefined;
       for (const [k, v] of Object.entries(p.inject)) {

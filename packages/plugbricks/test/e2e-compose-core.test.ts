@@ -643,3 +643,55 @@ describe("a platform with no subgraph", () => {
     300_000,
   );
 });
+
+describe("backup and restore (D59)", () => {
+  it.skipIf(!ready)(
+    `saves the API's database with the provider's command, and puts it back after the data changed${why}`,
+    async () => {
+      buildExampleApis();
+      const name = "pbtest-backup";
+      const port = 14112;
+      const work = project(name, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code, args.join(" ")).toBe(0);
+      routerPort(work, port);
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      await routerReady(port);
+      const ask = (label: string, query: string) => through(port, label, query);
+      const totals = async () =>
+        ((await ask("the orders", "{ orders(limit: 500) { total } }")).body.data.orders as { total: number }[])
+          .map((o) => o.total)
+          .sort((a, b) => a - b);
+
+      await ask("an order to keep", "mutation { createOrder(total: 41) { id } }");
+      const kept = await totals();
+      expect(kept).toContain(41);
+      const saved = cli(work, ["backup"]);
+      expect(saved.code, `${saved.out}\n${saved.err}`).toBe(0);
+      const folder = join(work, /Backup in (.+)$/m.exec(saved.out)![1]);
+      const description = JSON.parse(readFileSync(join(folder, "backup.json"), "utf8"));
+      expect(description.entries.map((e: { consumer: string; bytes: number }) => e.consumer)).toEqual(["orders-api"]);
+      // pg_dump's custom format begins with its signature.
+      expect(readFileSync(join(folder, "orders-api.database.backup")).subarray(0, 5).toString()).toBe("PGDMP");
+
+      // The data changes after the backup: an order more.
+      await ask("an order made after the backup", "mutation { createOrder(total: 99) { id } }");
+      expect(await totals()).toContain(99);
+
+      const restored = cli(work, ["restore", "orders-api", folder]);
+      expect(restored.code, `${restored.out}\n${restored.err}`).toBe(0);
+      expect(restored.out).toContain("Started again: orders-api-app");
+      // The API is back, with the data of the backup: the later order is gone, the kept one is there.
+      await until("the API to answer again", async () => (await totals().catch(() => undefined)) !== undefined, 120_000);
+      expect(await totals()).toEqual(kept);
+      console.log(`backup: ${description.entries[0].bytes} bytes saved, restored to ${kept.length} orders`);
+    },
+    600_000,
+  );
+});

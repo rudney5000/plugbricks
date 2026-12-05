@@ -111,6 +111,10 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   its brick, of the bricks that require its capabilities and, for a subgraph or the identity provider, the router; the router
   takes in everyone, on its port. What goes out is left alone. `up` deletes them once turned off; `doctor` asks for the rights
   on `networkpolicies` (D57, stage 2).
+- `plugbricks backup [<brick>...]` saves what the bricks store, with the commands their providers declare
+  (`provides.<cap>.backup` and `restore`; the example `postgres` uses `pg_dump` and `pg_restore`), into a dated folder of
+  `.backups/` (or `--to`, or `backup.folder`) restricted to you, with the sha256 of each file; `plugbricks restore <brick>
+  <backup>` checks them, stops the brick, puts its data back and starts it again (D59, stage 1).
 - A manifest's `services[].security {user, group, readOnlyRootFilesystem}` runs that service restricted on Kubernetes, as
   the router is: its user (never root), no capability, no privilege escalation, the default seccomp profile, its volumes
   given to its group, and with a read-only root an empty `/tmp` (D57, stage 3).

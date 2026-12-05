@@ -240,6 +240,19 @@
         }
       }
     },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "D59: where plugbricks backup writes, usually per environment.",
+      "properties": {
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "default": ".backups",
+          "description": "A folder of this machine, relative to the project or absolute; created restricted to you, like .secrets/. Inside the project, a .gitignore keeps it out of git."
+        }
+      }
+    },
     "network": {
       "type": "object",
       "additionalProperties": false,

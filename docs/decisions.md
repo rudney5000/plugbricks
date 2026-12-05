@@ -3158,8 +3158,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D59. Backup and restore of what the bricks store
 
-- **Status:** accepted (2026-12-05), not implemented: the proposal below, with the owner's answers. Proposed on 2026-11-28.
-  Phase E2.
+- **Status:** accepted (2026-12-05), with the owner's answers below. Stage 1 implemented on 2026-12-06: `backup` and
+  `restore` into a folder of the machine, with the provider's own commands (see "Stage 1" below). Left: age encryption, an
+  object storage, a schedule, and the commands of the other example providers. Proposed on 2026-11-28. Phase E2.
 - **Context:** the volumes are kept across `down` and `remove` (D3) and deleted only on request, but there is no backup:
   a disk lost, a wrong migration or a deleted volume loses the data of PostgreSQL, RabbitMQ, Redis or SeaweedFS.
 - **Proposal.** `provides.<cap>.backup` and `restore` in the manifest, tasks in the model of `provision`: the brick knows
@@ -3171,6 +3172,28 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Owner's answers (the recommendations).** By default an archive goes to a folder of the machine; to an object storage
   only when an environment says so. Encryption is optional, with an age key that the environment names; an archive sent to
   an object storage without a key is refused.
+- **Stage 1, as built.**
+  - **A command in the provider's running service, not a task in its image.** `provides.<cap>.backup.exec` writes the
+    backup on its standard output, `provides.<cap>.restore.exec` reads it on its standard input; both or neither. They run
+    with `docker exec` or `kubectl exec`, once per consumer, like the rotation commands of D54: the provider's own tool
+    reaches its data as its administrator inside its container (PostgreSQL's local socket), so no password is passed, no
+    volume is mounted twice, and both runtimes do the same. Only `${consumer.name}` is replaced; never a secret. The bytes go
+    straight between the program and a file (`Exec` takes a `stdoutFile` and a `stdinFile`), never through memory.
+  - **A backup is a folder**, `<platform>-<UTC time>` in `.backups/` (or `--to`, or `backup.folder` of platform.json, which
+    an environment may set): `<consumer>.<capability>.backup` per entry, mode 600, and `backup.json` (format 1: platform,
+    time, runtime, and per entry the consumer, capability, provider, its version, the file, its size and sha256). The folder
+    of backups is restricted to the user as `.secrets/` is, and gets a `.gitignore` inside the project. A failed command, or
+    one that wrote nothing while exiting 0, leaves no folder: a partial backup would be restored as if whole.
+  - **`restore <brick> <backup>`** checks every file against its sha256 and refuses a backup that names another provider
+    for that capability, before anything stops. It then stops the brick's services (`docker stop`; on Kubernetes scale to
+    zero and wait until the pods are gone), runs the restore command on each file, and starts them again (`docker start`;
+    scale back and wait for the rollout) **even when a command failed**, saying both. The backup may come from another
+    platform (production into staging): only the consumer and capability must match.
+  - The example `postgres` saves with `pg_dump --format=custom` and restores with `pg_restore --clean --if-exists
+    --single-transaction --exit-on-error`: all or nothing.
+  - Both commands take the platform lock (D16). `--json` prints the result alone; the commands run go to standard error.
+  - **Checked** on a real Docker (`e2e-compose-core`) and on k3d in CI (`e2e-k8s-core`): an order made, a backup, another
+    order, a restore: the API answers again with the first order only.
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 

@@ -22,6 +22,7 @@ import {
 import { isEnvironmentName, withEnvironment } from "./environment.js";
 import { listSecrets, secretsListText } from "./secrets-list.js";
 import { rotateSecret } from "./rotate.js";
+import { backup, restore } from "./backup.js";
 import { liveStatusText } from "./live.js";
 import { startAdmin } from "./admin/server.js";
 import { platformOidcIssuer } from "./plan.js";
@@ -82,6 +83,11 @@ Commands:
   secrets rotate <secret> [--restart-only]
                          Give a secret of the platform a new value, apply it where the brick says, and restart what
                          reads it (<secret>: its variable or what it is, as secrets list prints them)
+  backup [<brick>...] [--to <folder>]
+                         Save what the bricks store, as their providers say, into a dated folder of .backups/
+                         (or backup.folder of platform.json): every consumer's data, or that of the bricks named
+  restore <brick> <backup>
+                         Put a brick's data back from a backup folder; its services are stopped meanwhile
   export <dir> [--with-secrets]
                          Write the Compose file or the Kubernetes manifests into <dir>, to run without plugbricks;
                          no secret value unless --with-secrets; <dir> must not exist yet
@@ -114,6 +120,7 @@ Options:
   -y, --yes              With add: also add what the brick needs from bricks/, without asking
   --restart-only         With secrets rotate on Kubernetes: restart what reads a secret whose value changed elsewhere
                          (in the Secret your company creates), without generating one
+  --to <folder>          With backup: the folder to write the backup into, instead of backup.folder or .backups/
   --with-secrets         With export: also write the secret values (.env or secret.yaml), ignored by a .gitignore
   --kind api|web         With create: a GraphQL subgraph or a web brick
   --lang node|python|go  With create --kind api: the language of its service (default node)
@@ -213,6 +220,7 @@ export function main(argv: string[], io: Io): number {
           image: { type: "string" },
           lang: { type: "string" },
           "with-secrets": { type: "boolean" },
+          to: { type: "string" },
           "restart-only": { type: "boolean" },
           "no-follow": { type: "boolean" },
           port: { type: "string" },
@@ -249,9 +257,9 @@ export function main(argv: string[], io: Io): number {
       }
     };
     if (values.name !== undefined) optionFor("name", "init");
-    if (values.json !== undefined) optionFor("json", "status", "secrets");
+    if (values.json !== undefined) optionFor("json", "status", "secrets", "backup", "restore");
     if (values.runtime !== undefined)
-      optionFor("runtime", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export", "secrets");
+      optionFor("runtime", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export", "secrets", "backup", "restore");
     for (const opt of ["port", "dev", "issuer", "client-id", "ui-dir"] as const) {
       if (values[opt] !== undefined) optionFor(opt, "admin");
     }
@@ -265,6 +273,7 @@ export function main(argv: string[], io: Io): number {
     if (values.image !== undefined) optionFor("image", "create");
     if (values.lang !== undefined) optionFor("lang", "create");
     if (values["with-secrets"] !== undefined) optionFor("with-secrets", "export");
+    if (values.to !== undefined) optionFor("to", "backup");
     if (values["restart-only"] !== undefined) optionFor("restart-only", "secrets");
     if (values["no-follow"] !== undefined) optionFor("no-follow", "dev");
     const runtime = (values.runtime ?? "compose") as Runtime;
@@ -273,12 +282,12 @@ export function main(argv: string[], io: Io): number {
     }
     for (const opt of ["context", "kubeconfig", "allow-context"] as const) {
       if (values[opt] === undefined) continue;
-      optionFor(opt, "up", "down", "status", "admin", "doctor", "logs", "exec", "secrets");
+      optionFor(opt, "up", "down", "status", "admin", "doctor", "logs", "exec", "secrets", "backup", "restore");
       if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: `--${opt} only applies with --runtime k8s` });
     }
     // The environment (D53): --env, or PLUGBRICKS_ENV for the commands that read one. The commands that change
     // platform.json ignore the variable (it is set for a whole shell) and refuse the option.
-    const ENVIRONMENT_COMMANDS = ["generate", "up", "down", "status", "doctor", "logs", "exec", "export", "secrets"];
+    const ENVIRONMENT_COMMANDS = ["generate", "up", "down", "status", "doctor", "logs", "exec", "export", "secrets", "backup", "restore"];
     if (values.env !== undefined) optionFor("env", ...ENVIRONMENT_COMMANDS);
     const fromVariable = process.env.PLUGBRICKS_ENV?.trim();
     const environment = values.env ?? (ENVIRONMENT_COMMANDS.includes(command) && fromVariable ? fromVariable : undefined);
@@ -286,7 +295,21 @@ export function main(argv: string[], io: Io): number {
       throw new PlugbricksError([issue("ENVIRONMENT_NAME_INVALID", "", { name: environment })]);
     }
     if (values.namespace !== undefined) {
-      optionFor("namespace", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export", "secrets");
+      optionFor(
+        "namespace",
+        "generate",
+        "up",
+        "down",
+        "status",
+        "admin",
+        "doctor",
+        "logs",
+        "exec",
+        "export",
+        "secrets",
+        "backup",
+        "restore",
+      );
       if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: "--namespace only applies with --runtime k8s" });
     }
     if (values["allow-context"] !== undefined && values["allow-context"] !== values.context) {
@@ -299,7 +322,8 @@ export function main(argv: string[], io: Io): number {
       allowContext: values["allow-context"],
       namespace: values.namespace,
     };
-    const deps: RuntimeDeps = { ...io.runtime, k8s, log: (l) => io.stdout(l) };
+    // With --json, standard output holds the JSON alone: the commands run are said on standard error.
+    const deps: RuntimeDeps = { ...io.runtime, k8s, log: (l) => (values.json ? io.stderr(l) : io.stdout(l)) };
 
     // Commands that change the platform run one at a time, from a terminal or from the admin (D16).
     const inEnvironment = <T>(fn: () => T): T => withEnvironment(environment, fn);
@@ -513,6 +537,26 @@ export function main(argv: string[], io: Io): number {
               `No secret value was written: give the ${r.plan.secrets.length} secret(s) of ${runtime === "k8s" ? "secret.example.yaml" : ".env.example"} a value before you run it.`,
             );
           io.stdout("README.md there says how to run it; the images it names must be reachable by your runtime.");
+          return 0;
+        }
+        case "backup": {
+          // Read-only for the platform, but one command at a time (D16): a backup during an up would save half of it.
+          const r = withPlatformLock(root, "backup", () => backup(root, runtime, args, { to: values.to }, deps));
+          if (values.json) io.stdout(JSON.stringify(r, null, 2));
+          else {
+            for (const e of r.entries) io.stdout(`${e.consumer} (${e.capability} of ${e.provider}): ${e.bytes} bytes`);
+            io.stdout(`Backup in ${r.folder}`);
+          }
+          return 0;
+        }
+        case "restore": {
+          only(2, "a brick and a backup folder");
+          const r = withPlatformLock(root, `restore ${args[0]}`, () => restore(root, runtime, args[0], resolve(io.cwd, args[1]), deps));
+          if (values.json) io.stdout(JSON.stringify(r, null, 2));
+          else {
+            io.stdout(`${r.consumer}: ${r.restored.map((x) => `${x.capability} (${x.provider})`).join(", ")} put back`);
+            if (r.restarted.length) io.stdout(`Started again: ${r.restarted.join(", ")}`);
+          }
           return 0;
         }
         case "secrets": {

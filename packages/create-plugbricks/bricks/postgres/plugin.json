@@ -61,6 +61,27 @@
       },
       "inject": {
         "DATABASE_URL": "postgres://${consumer.name}:${secrets.consumer_password}@${provider.host}:${provider.port}/${consumer.name}"
+      },
+      "backup": {
+        "exec": [
+          "pg_dump",
+          "--username=postgres",
+          "--format=custom",
+          "--no-password",
+          "--dbname=${consumer.name}"
+        ]
+      },
+      "restore": {
+        "exec": [
+          "pg_restore",
+          "--username=postgres",
+          "--no-password",
+          "--clean",
+          "--if-exists",
+          "--single-transaction",
+          "--exit-on-error",
+          "--dbname=${consumer.name}"
+        ]
       }
     }
   },

@@ -55,7 +55,9 @@ export function project(name: string, bricks: string[]): string {
 export function cli(work: string, args: string[]): { code: number; out: string; err: string } {
   const out: string[] = [];
   const err: string[] = [];
-  const cluster = ["up", "down"].includes(args[0]) ? ["--runtime", "k8s", "--context", context, "--kubeconfig", kubeconfig] : [];
+  const cluster = ["up", "down", "backup", "restore"].includes(args[0])
+    ? ["--runtime", "k8s", "--context", context, "--kubeconfig", kubeconfig]
+    : [];
   const code = main([...args, ...cluster], { cwd: work, stdout: (l) => out.push(l), stderr: (l) => err.push(l) });
   return { code, out: out.join("\n"), err: err.join("\n") };
 }

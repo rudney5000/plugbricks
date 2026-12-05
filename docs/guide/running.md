@@ -236,6 +236,29 @@ npx plugbricks secrets rotate postgres/superuser_password --runtime k8s --contex
 A restart closes the connections of what restarts; the old pods of a Deployment may fail to open new ones until they are
 replaced, a few seconds.
 
+## Backups
+
+A provider that says how (`backup` and `restore` in its manifest, as the example `postgres` does) lets you save what each
+of its consumers stores, and put it back ([D59](../decisions.md)). The platform must be running.
+
+```bash
+npx plugbricks backup                                  # every consumer's data
+npx plugbricks backup orders-api                       # one brick's
+npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
+```
+
+- A backup is a dated folder in `.backups/`: one file per consumer and capability, written by the provider's own tool
+  (`pg_dump` for PostgreSQL), and `backup.json`, which holds the sha256 of each one. `.backups/` is restricted to you, like
+  `.secrets/`, and never committed: it holds the platform's data.
+- Elsewhere: `--to <folder>`, or `"backup": { "folder": "/mnt/backups/demo" }` in `platform.json` or in an environment.
+  Copy the folders to another machine yourself: a backup kept on the disk it saves is lost with it.
+- `restore` checks every file against its sha256, **stops the brick's services**, has the provider put its data back (the
+  example `postgres` replaces the database in one transaction), and starts them again, even when the restore fails. The
+  provider must be the brick that made the backup.
+- With `--runtime k8s` (and `--context`), the commands run in the provider's pod, and the brick is scaled to zero meanwhile.
+- Not yet: encryption, an object storage, a schedule. A command that saves nothing it was told to is refused (an empty
+  backup), but only putting a backup back proves it: try one now and then on a copy of the platform.
+
 ## A database that your company runs
 
 The bricks `postgres`, `redis` or `seaweedfs` run a container, which suits a laptop. In production a company has its own managed
