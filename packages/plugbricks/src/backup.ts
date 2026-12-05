@@ -6,7 +6,19 @@
 // machine restricted to the current user, like .secrets/. Restoring stops the consumer's services first, so that nothing
 // writes meanwhile, and starts them again whatever happens.
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { composeContainer } from "./attach.js";
@@ -64,6 +76,8 @@ export interface BackupResult {
   /** The backup's folder, as the user would type it: relative to the project when it is inside. */
   folder: string;
   entries: BackupEntry[];
+  /** The older backups deleted by --keep or backup.keep, by folder name. */
+  removed: string[];
 }
 
 export interface RestoreResult {
@@ -176,7 +190,7 @@ export function backup(
   root: string,
   runtime: Runtime,
   bricks: string[],
-  opts: { to?: string; now?: () => Date } = {},
+  opts: { to?: string; keep?: number; now?: () => Date } = {},
   deps: RuntimeDeps = {},
 ): BackupResult {
   const { plan, target, versions } = planFor(root, runtime, deps);
@@ -254,8 +268,42 @@ export function backup(
     entries,
   };
   writeFileAtomic(join(dir, BACKUP_FILE), JSON.stringify(description, null, 2) + "\n");
+  const keep = opts.keep ?? project.platform.backup?.keep;
+  const removed = keep === undefined ? [] : pruneBackups(base, basename(dir), description, keep);
   const shown = relative(project.root, dir);
-  return { folder: shown.startsWith("..") || isAbsolute(shown) ? dir : shown, entries };
+  return { folder: shown.startsWith("..") || isAbsolute(shown) ? dir : shown, entries, removed };
+}
+
+/** What a backup holds: its consumers and capabilities, as one key. */
+const holds = (d: BackupDescription) =>
+  d.entries
+    .map((e) => `${e.consumer}/${e.capability}`)
+    .sort()
+    .join(",");
+
+/**
+ * Keeps the `keep` newest backups of this platform that hold the same data as the one just made, and deletes the older
+ * ones. Only folders plugbricks made (the platform's name and a time, with a backup.json of that platform): nothing else in
+ * the folder is touched, and a backup of fewer bricks never takes the place of a whole one.
+ */
+function pruneBackups(base: string, folder: string, made: BackupDescription, keep: number): string[] {
+  // A platform's name holds lower-case letters, digits and dashes only: nothing to escape.
+  const name = new RegExp(`^${made.platform}-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}Z$`);
+  const same = readdirSync(base)
+    // The backup just made is always one of those kept, whatever the clock said before.
+    .filter((f) => name.test(f) && f !== folder)
+    .filter((f) => {
+      try {
+        const d = JSON.parse(readFileSync(join(base, f, BACKUP_FILE), "utf8")) as BackupDescription;
+        return d.format === 1 && d.platform === made.platform && holds(d) === holds(made);
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+  const old = same.slice(0, Math.max(0, same.length - (keep - 1)));
+  for (const f of old) rmSync(join(base, f), { recursive: true, force: true });
+  return old;
 }
 
 /** A backup's description, checked: every file it names is there, unchanged. */

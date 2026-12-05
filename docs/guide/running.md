@@ -267,7 +267,17 @@ npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
   `--identity <file>` (made by `age-keygen`), and decrypts into a temporary folder of yours before it stops anything, so a
   wrong key changes nothing. `age` must be installed where you run `backup` and `restore`, and only then. Keep the key
   apart from the backups: one lost with the other is no backup.
-- Not yet: an object storage, a schedule. A command that saves nothing it was told to is refused (an empty
+- **On a schedule**: plugbricks runs no daemon; the machine's own scheduler runs `backup`, with `--keep <n>` (or
+  `"keep": 7` in `backup`) so that only the n newest backups of the same bricks stay. It deletes only folders it made for
+  this platform, and never the one it has just written. A crontab line, every night at 02:30:
+
+  ```bash
+  30 2 * * * cd /srv/demo && npx plugbricks backup --env production --keep 7 >> /var/log/plugbricks-backup.log 2>&1
+  ```
+
+  A failed backup exits with 1 and keeps nothing: watch for it as for any job. On Kubernetes the same line runs on a machine
+  that holds the context (`--runtime k8s --context …`).
+- Not yet: an object storage, a CronJob in the cluster. A command that saves nothing it was told to is refused (an empty
   backup), but only putting a backup back proves it: try one now and then on a copy of the platform.
 
 ## A database that your company runs

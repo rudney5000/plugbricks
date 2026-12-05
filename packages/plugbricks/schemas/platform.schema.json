@@ -251,6 +251,11 @@
           "default": ".backups",
           "description": "A folder of this machine, relative to the project or absolute; created restricted to you, like .secrets/. Inside the project, a .gitignore keeps it out of git."
         },
+        "keep": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "D59: after each backup, keep the n newest backups of the same bricks in the folder and delete the older ones (what plugbricks backup --keep does). Without it, nothing is deleted."
+        },
         "recipients": {
           "type": "array",
           "minItems": 1,

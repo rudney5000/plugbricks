@@ -4,7 +4,7 @@
 // fake kubectl: e2e-compose-core and e2e-k8s-core run the real PostgreSQL.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { backup, backupName, restore } from "../src/backup.js";
@@ -177,6 +177,44 @@ describe("backup", () => {
     expect(p.code, p.err).toBe(0);
     expect(JSON.parse(p.out).folder).toMatch(/prod-backups/);
     expect(cli(["up", "--to", other], fakeDocker(f)).err).toContain('--to only applies to "plugbricks backup"');
+  });
+
+  it("keeps the n newest backups of the same bricks, and touches nothing else in the folder", () => {
+    const f: Fake = { calls: [], restored: [] };
+    const at = (minute: number) => () => new Date(`2026-12-06T10:${String(minute).padStart(2, "0")}:00Z`);
+    for (const minute of [1, 2, 3]) backup(root, "compose", [], { now: at(minute) }, { exec: fakeDocker(f) });
+    const base = join(root, ".backups");
+    // Not ours to delete: another platform's backup, a folder of the user's, and a backup of other data.
+    mkdirSync(join(base, "other-2026-12-06T09-00-00Z"));
+    mkdirSync(join(base, "notes"));
+    mkdirSync(join(base, "demo-2026-12-06T09-00-00Z"));
+    writeFileSync(
+      join(base, "demo-2026-12-06T09-00-00Z/backup.json"),
+      JSON.stringify({ format: 1, platform: "demo", entries: [{ consumer: "keycloak", capability: "database" }] }),
+    );
+    const r = cli(["backup", "--keep", "2"], fakeDocker(f));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("Older backups deleted: demo-2026-12-06T10-01-00Z, demo-2026-12-06T10-02-00Z");
+    const left = readdirSync(base);
+    expect(left).toHaveLength(6);
+    expect(left).toEqual(
+      expect.arrayContaining([
+        ".gitignore",
+        "demo-2026-12-06T09-00-00Z",
+        "demo-2026-12-06T10-03-00Z",
+        basename(/Backup in (.+)$/m.exec(r.out)![1]),
+        "notes",
+        "other-2026-12-06T09-00-00Z",
+      ]),
+    );
+    // From platform.json (or an environment) too, and refused when it is not a number of backups.
+    const file = join(root, "platform.json");
+    const p = JSON.parse(readFileSync(file, "utf8"));
+    p.backup = { keep: 1 };
+    writeFileSync(file, JSON.stringify(p, null, 2));
+    expect(backup(root, "compose", [], { now: at(59) }, { exec: fakeDocker(f) }).removed).toHaveLength(2);
+    expect(cli(["backup", "--keep", "0"], fakeDocker(f)).err).toContain("--keep must be a whole number of backups");
+    expect(cli(["restore", "orders-api", base, "--keep", "1"], fakeDocker(f)).err).toContain('--keep only applies to "plugbricks backup"');
   });
 
   it("on Kubernetes, runs the command in the provider's Deployment", () => {

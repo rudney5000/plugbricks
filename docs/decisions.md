@@ -3160,8 +3160,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 - **Status:** accepted (2026-12-05), with the owner's answers below. Stage 1 implemented on 2026-12-06: `backup` and
   `restore` into a folder of the machine, with the provider's own commands (see "Stage 1" below). Stage 2 on 2026-12-06:
-  age encryption (see "Stage 2" below). Left: an object storage, a schedule, and the commands of the other example
-  providers. Proposed on 2026-11-28. Phase E2.
+  age encryption (see "Stage 2" below). Stage 3 on 2026-12-06: the number of backups kept, for a backup run on a schedule
+  (see "Stage 3" below). Left: an object storage, a CronJob in the cluster (a question for the owner, below), and
+  SeaweedFS. Proposed on 2026-11-28. Phase E2.
 - **Context:** the volumes are kept across `down` and `remove` (D3) and deleted only on request, but there is no backup:
   a disk lost, a wrong migration or a deleted volume loses the data of PostgreSQL, RabbitMQ, Redis or SeaweedFS.
 - **Proposal.** `provides.<cap>.backup` and `restore` in the manifest, tasks in the model of `provision`: the brick knows
@@ -3212,6 +3213,22 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - The owner's rule for an object storage (an archive sent there without a key is refused) waits for that stage.
   - **Checked** by unit tests with a fake age, and in `e2e-compose-core` in CI with the real one: a key from `age-keygen`,
     an encrypted backup that holds no clear `PGDMP`, a restore refused without the key and done with it.
+- **Stage 3, as built: a schedule is the machine's.** `backup --keep <n>` (or `backup.keep`, an environment's) deletes,
+  after a backup that succeeded, the older backups that hold the same consumers and capabilities, keeping the n newest; the
+  one just made always stays, whatever the clock said before (a test met a clock behind the names of older folders).
+  Only folders named `<platform>-<time>` whose `backup.json` is of this platform are candidates: another platform's, the
+  user's own folders, a backup of fewer bricks are never deleted. The guide shows a crontab line; plugbricks runs no daemon.
+  - **What the other example providers keep.** Keycloak keeps its realms in PostgreSQL: the `database` backup of its
+    consumer `keycloak` holds them. Redis is a cache, NATS keeps nothing (no JetStream), RabbitMQ's queues hold messages in
+    transit whose definitions the provision task recreates: none declares a backup. SeaweedFS holds real data (a bucket
+    per consumer) but its image offers no command that writes a bucket on its standard output; it waits for a way that a
+    test proves.
+  - **The owner's question: a CronJob in the cluster.** The proposal said "a Kubernetes CronJob rendered from the same
+    task". Stage 1 made a backup a command run *in* the provider's pod from outside (`kubectl exec`), which a CronJob cannot
+    do without an image holding plugbricks (or kubectl) and the rights to exec into the platform's pods: a powerful
+    account inside the cluster. Recommendation: keep the schedule on a machine that holds the context (cron, a CI
+    schedule), and render a CronJob only once the object storage exists, as a pod of the provider's image that writes to
+    it directly. Not built until the owner answers.
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 
