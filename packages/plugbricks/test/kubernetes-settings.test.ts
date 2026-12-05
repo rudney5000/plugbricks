@@ -10,6 +10,7 @@ import { main } from "../src/cli.js";
 import { quantity } from "../src/kubernetes-settings.js";
 import { validateManifest } from "../src/manifest.js";
 import type { Exec, ExecResult } from "../src/runtime.js";
+import { toYaml, type Yaml } from "../src/yaml.js";
 
 /** What JSON.parse gives: a project file edited in place. */
 type Json = ReturnType<typeof JSON.parse>;
@@ -187,6 +188,54 @@ describe("generate for Kubernetes", () => {
   });
 });
 
+describe("NetworkPolicies (stage 2)", () => {
+  const platformLabels = { "app.kubernetes.io/managed-by": "plugbricks", "app.kubernetes.io/part-of": "demo" };
+  const brick = (name: string) => ({ podSelector: { matchLabels: { ...platformLabels, "plugbricks/brick": name } } });
+  const router = { podSelector: { matchLabels: { ...platformLabels, "plugbricks/component": "router" } } };
+  const policy = (name: string, owner: Record<string, string>, ingress: Yaml[]) =>
+    toYaml({
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name, namespace: "demo", labels: { ...platformLabels, ...owner, "plugbricks/service": name } },
+      spec: { podSelector: { matchLabels: { "plugbricks/service": name } }, policyTypes: ["Ingress"], ingress },
+    }).trim();
+
+  it("none unless asked for", () => {
+    expect(cli(["generate", "--runtime", "k8s"]).code).toBe(0);
+    expect(docs().some((d) => d.includes("kind: NetworkPolicy"))).toBe(false);
+  });
+
+  it("one per pod: a provider takes in its brick and its consumers, a subgraph the router too, the router everyone on its port", () => {
+    platform((p) => (p.kubernetes = { networkPolicies: true }));
+    const r = cli(["generate", "--runtime", "k8s"]);
+    expect(r.code, r.err).toBe(0);
+    expect(doc("NetworkPolicy", "postgres-db")).toBe(
+      policy("postgres-db", { "plugbricks/brick": "postgres" }, [{ from: [brick("postgres"), brick("orders-api")] }]),
+    );
+    expect(doc("NetworkPolicy", "orders-api-app")).toBe(
+      policy("orders-api-app", { "plugbricks/brick": "orders-api" }, [{ from: [brick("orders-api"), router] }]),
+    );
+    expect(doc("NetworkPolicy", "router")).toBe(
+      policy("router", { "plugbricks/component": "router" }, [{ ports: [{ protocol: "TCP", port: 3002 }] }]),
+    );
+    // Docker Compose reads none of it.
+    expect(cli(["generate"]).code).toBe(0);
+    expect(readFileSync(join(root, ".generated/compose/compose.yaml"), "utf8")).not.toContain("NetworkPolicy");
+  });
+
+  it("the identity provider takes in its consumers and the router, which reads its keys", () => {
+    cpSync(join(pkg, "examples", "keycloak"), join(root, "bricks", "keycloak"), { recursive: true });
+    expect(cli(["add", "keycloak"]).code).toBe(0);
+    platform((p) => (p.kubernetes = { networkPolicies: true }));
+    const r = cli(["generate", "--runtime", "k8s"]);
+    expect(r.code, r.err).toBe(0);
+    // The API requires oidc too: it reads the provider's keys itself.
+    expect(doc("NetworkPolicy", "keycloak-app")).toBe(
+      policy("keycloak-app", { "plugbricks/brick": "keycloak" }, [{ from: [brick("keycloak"), brick("orders-api"), router] }]),
+    );
+  });
+});
+
 describe("up on Kubernetes", () => {
   const ok = (stdout = ""): ExecResult => ({ status: 0, stdout, stderr: "" }) as ExecResult;
   const fake =
@@ -196,14 +245,18 @@ describe("up on Kubernetes", () => {
       return args.includes("get-contexts") ? ok("corp\n") : ok();
     };
   const budgets = (calls: string[]) => calls.filter((c) => c.includes("delete poddisruptionbudget"));
+  const policies = (calls: string[]) => calls.filter((c) => c.includes("delete networkpolicy"));
 
-  it("deletes the PodDisruptionBudgets of the services back to one replica, and only those", () => {
+  it("deletes the PodDisruptionBudgets of the services back to one replica and the NetworkPolicies once off, and only those", () => {
     platform((p) => {
       p.bricks["orders-api"].kubernetes = { services: { app: { replicas: 2 } } };
-      p.kubernetes = { router: { replicas: 2 } };
+      p.kubernetes = { router: { replicas: 2 }, networkPolicies: true };
     });
     const calls: string[] = [];
     expect(cli(["up", "--runtime", "k8s", "--context", "corp"], fake(calls)).code).toBe(0);
+    expect(policies(calls)).toEqual([
+      "kubectl --context corp --namespace demo delete networkpolicy --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/service,plugbricks/service notin (orders-api-app,postgres-db,router) --ignore-not-found",
+    ]);
     expect(budgets(calls)).toEqual([
       "kubectl --context corp --namespace demo delete poddisruptionbudget --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/service,plugbricks/service notin (orders-api-app,router) --ignore-not-found",
     ]);
@@ -213,6 +266,9 @@ describe("up on Kubernetes", () => {
     });
     const again: string[] = [];
     expect(cli(["up", "--runtime", "k8s", "--context", "corp"], fake(again)).code).toBe(0);
+    expect(policies(again)).toEqual([
+      "kubectl --context corp --namespace demo delete networkpolicy --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/service --ignore-not-found",
+    ]);
     expect(budgets(again)).toEqual([
       "kubectl --context corp --namespace demo delete poddisruptionbudget --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/service --ignore-not-found",
     ]);

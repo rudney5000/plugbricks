@@ -176,3 +176,82 @@ describe("the router in front of clients on Kubernetes (D56)", () => {
     900_000,
   );
 });
+
+describe("NetworkPolicies drawn from the plan (D57, stage 2)", () => {
+  it.skipIf(!ready)(
+    `lets in only what the plan connects: a pod of no brick reaches the router, never the database; off again, it does${why}`,
+    async () => {
+      const ns = "pbtest-k8s-policies";
+      loadImage("orders-api");
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const file = join(work, "platform.json");
+      const set = (on: boolean) => {
+        const platform = JSON.parse(readFileSync(file, "utf8"));
+        platform.kubernetes = { ...platform.kubernetes, networkPolicies: on };
+        writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      };
+      set(true);
+      // up waits for every rollout: the API's provision task reached the database through its policy.
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const policies = () => kc(["--namespace", ns, "get", "networkpolicy", "--output", "name"]).stdout.trim().split("\n").filter(Boolean);
+      expect(policies().sort()).toEqual([
+        "networkpolicy.networking.k8s.io/orders-api-app",
+        "networkpolicy.networking.k8s.io/postgres-db",
+        "networkpolicy.networking.k8s.io/router",
+      ]);
+      // The router reaches the API, and the API the database, with the policies in place (the pre-flight is a federated read).
+      await viaRouter(ns, async (port) => {
+        const answer = await through(port, "orders behind the policies", "{ orders(limit: 1) { id } }");
+        expect(answer.status).toBe(200);
+        expect(answer.body.errors).toBeUndefined();
+      });
+
+      // A pod of no brick, in the same namespace, with the database's own image (pg_isready, and BusyBox's wget).
+      const run = kc([
+        "--namespace",
+        ns,
+        "run",
+        "stranger",
+        "--image=postgres:16.4-alpine",
+        "--restart=Never",
+        "--command",
+        "--",
+        "sleep",
+        "900",
+      ]);
+      expect(run.status, run.stderr).toBe(0);
+      try {
+        const started = kc(["--namespace", ns, "wait", "--for=condition=Ready", "pod/stranger", "--timeout=120s"]);
+        expect(started.status, started.stderr).toBe(0);
+        const inStranger = (...command: string[]) => kc(["--namespace", ns, "exec", "stranger", "--", ...command]).status;
+        const database = () => inStranger("pg_isready", "--host", "postgres-db", "--port", "5432", "--timeout", "3");
+        const router = () => inStranger("wget", "-q", "-T", "3", "-O", "/dev/null", "http://router:4000/health/ready");
+        // The cluster's network plugin programs a policy within seconds: asked again until it answers as expected.
+        const settles = async (what: string, check: () => boolean) => until(what, async () => check(), 120_000);
+        // Its name is resolved (DNS goes out, which the policies leave alone); the router answers, the database does not.
+        await settles("the router to answer a pod of no brick", () => router() === 0);
+        await settles("the database to refuse a pod of no brick", () => database() !== 0);
+        expect(database(), "pg_isready: 2 is no answer").toBe(2);
+
+        // Off: up deletes the policies, and the database answers anyone in the namespace again.
+        set(false);
+        expect(cli(work, ["up"]).code).toBe(0);
+        expect(policies()).toEqual([]);
+        await settles("the database to answer once the policies are gone", () => database() === 0);
+      } finally {
+        kc(["--namespace", ns, "delete", "pod", "stranger", "--ignore-not-found", "--wait=false"]);
+      }
+      expect(cli(work, ["down"]).code).toBe(0);
+      console.log("policies: the router open, the database closed to a pod of no brick; open again without them");
+    },
+    900_000,
+  );
+});
