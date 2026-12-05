@@ -461,9 +461,15 @@ function k8sChecks(project: Project | undefined, exec: Exec, root: string, targe
  * kinds plugbricks renders, read pods for a rollout, and, without a namespace that is given, create the namespace.
  */
 export const K8S_RIGHTS: [verb: string, resource: string][] = [
-  ...["deployments.apps", "services", "configmaps", "secrets", "persistentvolumeclaims", "poddisruptionbudgets.policy"].flatMap((r) =>
-    ["get", "create", "patch", "delete"].map((v): [string, string] => [v, r]),
-  ),
+  ...[
+    "deployments.apps",
+    "services",
+    "configmaps",
+    "secrets",
+    "persistentvolumeclaims",
+    "poddisruptionbudgets.policy",
+    "networkpolicies.networking.k8s.io",
+  ].flatMap((r) => ["get", "create", "patch", "delete"].map((v): [string, string] => [v, r])),
   ["list", "pods"],
 ];
 

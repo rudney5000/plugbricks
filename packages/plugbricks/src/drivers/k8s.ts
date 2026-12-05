@@ -61,7 +61,7 @@ export const K8S_ROUTER_CONFIG_FILE = `.generated/k8s/${ROUTER_CONFIG_FILE}`;
 /** Name of the router's ConfigMap. */
 export const ROUTER_CONFIGMAP = `${ROUTER_NAME}-config`;
 /** Kinds `up` deletes for removed bricks and `down` deletes for all. Never PersistentVolumeClaim, never Secret. */
-export const DISPOSABLE_KINDS = "deployment,service,configmap,poddisruptionbudget";
+export const DISPOSABLE_KINDS = "deployment,service,configmap,poddisruptionbudget,networkpolicy";
 
 /** Size a PersistentVolumeClaim requests when neither its manifest nor platform.json says (D57). */
 export const VOLUME_SIZE = DEFAULT_VOLUME_SIZE;
@@ -256,6 +256,41 @@ function disruptionBudget(
       spec: { maxUnavailable: 1, selector: { matchLabels: { [SERVICE_LABEL]: name } } },
     },
   ];
+}
+
+/**
+ * The NetworkPolicies of kubernetes.networkPolicies (D57, stage 2): one per pod, named after its service, so that a pod
+ * takes in only what the plan draws. A service is reached by the pods of its own brick, by the pods of the bricks that
+ * require one of its capabilities (their provision tasks and waits run in those pods), and by the router when it is a
+ * subgraph or the identity provider whose keys the router reads. The router is the platform's way in: every pod and the
+ * Gateway call it, on its port only. Only what comes in: what goes out (DNS, the company's servers, its proxy) is left
+ * alone. Labelled with its service, so that `up` deletes the policy of a service that is gone.
+ */
+export function networkPolicies(plan: Plan): Yaml[] {
+  if (!plan.networkPolicies) return [];
+  const brickPods = (brick: string) => ({ podSelector: { matchLabels: labels(plan, brick) } });
+  const routerPods = { podSelector: { matchLabels: { ...labels(plan), [COMPONENT_LABEL]: ROUTER_NAME } } };
+  const policy = (name: string, metadata: { labels: Record<string, string> }, ingress: Yaml[]): Yaml => ({
+    apiVersion: "networking.k8s.io/v1",
+    kind: "NetworkPolicy",
+    metadata: { name, namespace: plan.namespace, labels: { ...metadata.labels, [SERVICE_LABEL]: name } },
+    spec: { podSelector: { matchLabels: { [SERVICE_LABEL]: name } }, policyTypes: ["Ingress"], ingress },
+  });
+  const docs = plan.services.map((s) => {
+    const consumers = [...new Set(plan.requirements.filter((r) => r.providerService === s.name).map((r) => r.consumer))]
+      .filter((b) => b !== s.brick)
+      .sort();
+    const byRouter =
+      plan.router !== undefined && (plan.router.subgraphs.some((g) => g.service === s.name) || plan.router.auth?.service === s.name);
+    return policy(s.name, meta(plan, s.name, s.brick), [
+      { from: [brickPods(s.brick), ...consumers.map(brickPods), ...(byRouter ? [routerPods] : [])] },
+    ]);
+  });
+  if (plan.router)
+    docs.push(
+      policy(plan.router.name, routerMeta(plan, plan.router.name), [{ ports: [{ protocol: "TCP", port: ROUTER_CONTAINER_PORT }] }]),
+    );
+  return docs;
 }
 
 function deployment(s: PlanService, plan: Plan): Yaml {
@@ -525,6 +560,7 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
     ...plan.services.flatMap((s) => disruptionBudget(plan, s.name, s.replicas, meta(plan, s.name, s.brick))),
     ...(plan.router ? routerDocs(plan.router, plan) : []),
     ...(plan.router ? disruptionBudget(plan, plan.router.name, plan.router.replicas, routerMeta(plan, plan.router.name)) : []),
+    ...networkPolicies(plan),
   ];
   return {
     // A namespace that is given exists already: plugbricks neither creates nor labels it (D52).

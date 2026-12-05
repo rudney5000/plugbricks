@@ -107,6 +107,10 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   its `size`; `bricks.<name>.kubernetes` (usually in an environment) sets a service's replicas and resources and a volume's
   size and storage class, `kubernetes.router` the router's, and `kubernetes.nodeSelector` and `kubernetes.tolerations` place
   every pod; two replicas or more get a `PodDisruptionBudget`, deleted by `up` once back to one (D57, stage 1).
+- `kubernetes.networkPolicies` renders one `NetworkPolicy` per pod, drawn from the plan: a service takes in only the pods of
+  its brick, of the bricks that require its capabilities and, for a subgraph or the identity provider, the router; the router
+  takes in everyone, on its port. What goes out is left alone. `up` deletes them once turned off; `doctor` asks for the rights
+  on `networkpolicies` (D57, stage 2).
 
 ### Writing a service
 

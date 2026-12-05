@@ -64,6 +64,8 @@ export interface Platform {
     router?: { replicas?: number; resources?: Resources };
     nodeSelector?: Record<string, string>;
     tolerations?: Toleration[];
+    /** One NetworkPolicy per pod, drawn from the plan: each takes in only what the plan connects to it (D57, stage 2). */
+    networkPolicies?: boolean;
   };
   /** A mirror per source registry, and whether only the listed registries are allowed (D51). */
   images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };

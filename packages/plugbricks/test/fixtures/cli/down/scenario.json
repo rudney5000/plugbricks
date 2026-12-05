@@ -33,7 +33,7 @@
       ],
       "commands": [
         "kubectl --context test-cluster version --client",
-        "kubectl --context test-cluster --namespace demo delete deployment,service,configmap,poddisruptionbudget --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --ignore-not-found",
+        "kubectl --context test-cluster --namespace demo delete deployment,service,configmap,poddisruptionbudget,networkpolicy --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --ignore-not-found",
         "kubectl --context test-cluster --namespace demo delete httproutes.gateway.networking.k8s.io --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found"
       ]
     }

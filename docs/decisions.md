@@ -3061,8 +3061,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 - **Status:** accepted (2026-12-05), with the NetworkPolicies on request in a first version (the owner's answer: the
   recommendation). Stage 1 implemented on 2026-12-05: resources, replicas and their PodDisruptionBudget, volume sizes and
-  storage classes, `nodeSelector` and `tolerations` (see "Stage 1" below). Left: the NetworkPolicies (stage 2) and the
-  `securityContext` of the services (stage 3). Proposed on 2026-11-28. Phase E2.
+  storage classes, `nodeSelector` and `tolerations` (see "Stage 1" below). Stage 2 implemented on 2026-12-06: the
+  NetworkPolicies on request, for what comes into a pod (see "Stage 2" below). Left: the `securityContext` of the services
+  (stage 3), and what goes out of a pod. Proposed on 2026-11-28. Phase E2.
 - **Context:** the Deployments run one replica (`replicas: 1`), set no resource requests or limits, and no
   `NetworkPolicy` exists; every volume claim asks for `1Gi` (`VOLUME_SIZE`) of the default storage class; only the
   router's pod sets a `securityContext` (non-root, read-only root filesystem).
@@ -3102,6 +3103,27 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     `up` shows its message. The guide says so.
   - **Verified:** on k3d in CI, two replicas of the example API ready behind the router with their budget, the resources
     and node selector on the pod, a `2Gi` claim; then one replica and no budget (`e2e-k8s-core`).
+- **Stage 2, as built.** `kubernetes.networkPolicies: true` renders one `NetworkPolicy` (`networking.k8s.io/v1`) per pod,
+  named after its service and labelled with it, in `resources.yaml`.
+  - **Per pod, not a namespace-wide deny.** A policy that selects a pod already refuses whatever it does not list, and a
+    namespace given by the company (D52) may hold other platforms' pods, which plugbricks must not touch.
+  - **A service** takes in the pods of its own brick, the pods of every brick that requires one of its capabilities (their
+    provision tasks and waits are init containers of those pods), and the router when it is a subgraph or the identity
+    provider whose keys it reads (D19). Every peer is selected with the platform's labels, so another platform in the same
+    namespace with a brick of the same name is not let in. Ports are not narrowed: a provider's extra ports (D12) are its
+    consumers' too.
+  - **The router** takes in everyone, on its container port only: every service calls it (`GRAPHQL_URL`), and so does the
+    company's Gateway (D56), from a namespace plugbricks does not know. Its probes use that port.
+  - **Ingress only.** What goes out is not restricted: DNS, the company's servers (D55), its proxy (D63) and the internet
+    are not in the plan, and a forgotten one would break the platform, which is the owner's reason for "on request first".
+    Egress rules wait for a way to declare a brick's ways out.
+  - `up` deletes the policies the plan no longer has (all of them once turned off), as it does the budgets;
+    `networkpolicy` is one of the kinds `up` and `down` delete; `doctor` asks for the rights on `networkpolicies` (the
+    `edit` role has them). Docker Compose reads none of it.
+  - **Checked by `e2e-k8s-network`** on k3d in CI, whose network plugin enforces NetworkPolicies (not on the author's
+    machine, which holds no cluster): `up` with the policies (the API's provision
+    task reaching the database), a federated read through the router; a pod of no brick in the namespace resolves names and
+    reaches the router but not the database; turned off, `up` deletes the policies and the database answers it.
 
 ## D58. Observability: metrics, traces and logs, by a brick
 

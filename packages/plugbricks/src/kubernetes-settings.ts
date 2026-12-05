@@ -110,6 +110,7 @@ export function applyKubernetesSettings(
       router?: { replicas?: number; resources?: Resources };
       nodeSelector?: Record<string, string>;
       tolerations?: Toleration[];
+      networkPolicies?: boolean;
     };
   },
   manifests: Map<string, BrickManifest>,
@@ -192,5 +193,6 @@ export function applyKubernetesSettings(
         }
       : {}),
     ...(Object.keys(scheduling).length ? { scheduling } : {}),
+    ...(k?.networkPolicies ? { networkPolicies: true as const } : {}),
   };
 }

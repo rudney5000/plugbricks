@@ -232,6 +232,11 @@
               }
             }
           }
+        },
+        "networkPolicies": {
+          "type": "boolean",
+          "default": false,
+          "description": "Kubernetes (D57): one NetworkPolicy per pod, drawn from the plan. A service takes in only the pods of its brick, of the bricks that require its capabilities and, for a subgraph or the identity provider, the router; the router takes in everyone, on its port. What goes out is left alone. A cluster whose network plugin does not enforce NetworkPolicies ignores them."
         }
       }
     },

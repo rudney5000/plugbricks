@@ -64,6 +64,21 @@ usually in an environment ([D57](../decisions.md)). In `environments/production.
 - `nodeSelector` and `tolerations` apply to every pod of the platform, the router's included.
 - Docker Compose reads none of it.
 
+### Network rules
+
+`"kubernetes": { "networkPolicies": true }` gives every pod of the platform a `NetworkPolicy` drawn from the plan
+([D57](../decisions.md)): plugbricks knows which brick talks to which, so you do not write them.
+
+- A service takes in the pods of its own brick, the pods of the bricks that require one of its capabilities (their
+  provision tasks and waits run there), and the router when it is a subgraph or the identity provider whose keys it reads.
+  Nothing else, from this namespace or another: a database answers only its consumers.
+- The router takes in everyone, on its port only: the services call it, and so does the company's Gateway.
+- **What goes out is left alone**: DNS, the servers of the company (D55), its proxy (D63), the internet. A policy for it
+  would break the platform the day a brick calls an address the plan does not know.
+- Turned off, `up` deletes them. A cluster whose network plugin does not enforce NetworkPolicies (some do not) accepts and
+  ignores them: k3s enforces them.
+- An account limited to a namespace needs the rights on `networkpolicies`, which `doctor` checks; the `edit` role has them.
+
 ## Your own registry: Harbor, GitLab, Artifactory
 
 Three optional fields of `platform.json` ([D51](../decisions.md)); without them, nothing changes.

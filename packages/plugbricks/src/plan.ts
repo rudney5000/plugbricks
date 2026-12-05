@@ -331,6 +331,8 @@ export interface Plan {
   network?: PlanNetwork;
   /** Kubernetes (D57): the nodes every pod runs on, and the taints it tolerates. */
   scheduling?: PlanScheduling;
+  /** Kubernetes (D57, stage 2): one NetworkPolicy per pod, which takes in only what the plan connects to it. */
+  networkPolicies?: true;
 }
 
 export interface PlanNetwork {
