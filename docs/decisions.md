@@ -2986,8 +2986,24 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   that a company seldom gives a tool, and that would have to reach the machine that runs `up` (or a task in the cluster: the
   open question of the proposal). The mode where the DBA prepares them needs none, so no administrator credential passes
   through plugbricks. One bucket per consumer or a shared one is the DBA's choice here, and only matters if provision comes.
-- **Left.** Provision against an external server; `oidc` (the roles and the tokens of D22 are set up in the provider itself);
-  `doctor` checking that the server answers from inside the platform (the rule of D33: `host.docker.internal`, no loopback).
+- **Left.** Provision against an external server; `oidc` (the roles and the tokens of D22 are set up in the provider itself).
+  ~~`doctor` checking that the server answers~~: done on 2026-12-05, below.
+- **`doctor` and a server on this machine (2026-12-05).** Writing the check found a gap: on Docker Compose a consumer could not
+  reach a server of this machine, since a Linux engine knows `host.docker.internal` only when it is given (checked:
+  `getent hosts host.docker.internal` fails in a container without `host-gateway`, and answers the bridge's gateway with it).
+  - **The consumers of a brick served elsewhere get `extra_hosts: host.docker.internal:host-gateway`** on Compose
+    (`PlanService.hostGateway`), as the router does for a subgraph of this machine (D33). Always, not only for such an
+    address: the address is in a secret, which the plan does not read, and the name is harmless where it is not used.
+  - **`doctor` reads each given address** from `.secrets/secrets.env` (its host and port, and its scheme's port when it names
+    none; never a user or a password in what it prints). `localhost`, `127.x` and `::1` are a problem: they name the
+    consumer's own container (D33's rule). On Compose it opens a TCP connection from this machine (3 s, nothing sent), with
+    `host.docker.internal` translated to the gateway of Docker's bridge as `schema check` does: refused or silent is a
+    problem, a name this machine does not know a warning (the containers may know it). On Kubernetes nothing is tried, the
+    cluster's names not being this machine's, and the company's Secret (D54) is not read. A value not given yet is named.
+  - **Checked.** `test/external-provider.test.ts` (the rendering, the host and port only, the gateway, the refusals, Kubernetes)
+    and, on a real Docker engine (run on 2026-12-05), `e2e-compose-created`: a PostgreSQL of its own published on the bridge's
+    gateway with the DBA's role and database; doctor sees it answer, up runs only the consumer, which reads and writes in it
+    through `host.docker.internal`, and once the server is stopped doctor says so without the password.
 - **Options considered.** `provides.<cap>.external` in the manifest, as proposed (two bricks for one capability, and no
   switch by environment); the host and the port given and the rest by template (the company would have to name its roles and
   databases as plugbricks does).

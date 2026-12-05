@@ -214,7 +214,13 @@ npx plugbricks up --runtime k8s --context my-cluster --env production
 - Behind a proxy ([`network.proxy`](#behind-a-company-proxy)), add your server to `network.noProxy`
   (`db.corp.example.com`, or `.corp.example.com`): plugbricks cannot know its address, which is in a secret, and an HTTP
   client such as the one of an S3 library would otherwise send its calls to the proxy.
-- `doctor` leaves the brick's images out, and `status --runtime` shows it as served by a system of your own.
+- A server on your own machine is `host.docker.internal` in the address (never `localhost`, which is the consumer's own
+  container): on Docker Compose the consumers of an external brick are given that name, a Linux engine included.
+- `doctor` reads the host and port of each address you gave in `.secrets/secrets.env` (never the user or the password). It
+  reports an address on `localhost` and, on Docker Compose, tries to connect to each server from this machine, with
+  `host.docker.internal` as the gateway of Docker's bridge. On Kubernetes it tries nothing, since the cluster's names are not
+  your machine's, and it does not read the Secret your company creates. It leaves the brick's images out, and
+  `status --runtime` shows the brick as served by a system of your own.
 - A brick that serves a subgraph or web pages, or provides `oidc`, cannot be external. Left for later: plugbricks creating the
   role and the database itself, and an identity provider of your own.
 

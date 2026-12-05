@@ -430,3 +430,103 @@ describe("a subgraph that runs elsewhere (D33)", () => {
     600_000,
   );
 });
+
+// A database that the company runs (D55), here on this machine: a PostgreSQL container of its own published on the address of
+// Docker's bridge, with the role and the database its DBA made. The consumer reaches it as host.docker.internal, which a Linux
+// engine knows only because plugbricks gives it to the consumers of a brick served elsewhere; doctor tries it beforehand.
+describe("a database that the company runs, on this machine (D55)", () => {
+  const name = "pbtest-extdb";
+  const server = "pbtest-extdb-server";
+  const port = 14121;
+
+  afterAll(() => {
+    spawnSync("docker", ["rm", "--force", server], { encoding: "utf8" });
+  });
+
+  it.skipIf(!ready)(
+    `reaches it at host.docker.internal, runs no postgres here, and doctor says whether it answers${why}`,
+    async () => {
+      const gateway = spawnSync("docker", ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      spawnSync("docker", ["rm", "--force", server], { encoding: "utf8" });
+      const started = spawnSync(
+        "docker",
+        [
+          "run",
+          "--detach",
+          "--name",
+          server,
+          "--env",
+          "POSTGRES_PASSWORD=admin-pw",
+          "--publish",
+          `${gateway}:${port}:5432`,
+          "postgres:16.4-alpine",
+        ],
+        { encoding: "utf8" },
+      );
+      expect(started.status, started.stderr).toBe(0);
+      const psql = (sql: string) =>
+        // Over TCP: while the image initialises, a temporary server answers on its socket only, then stops.
+        spawnSync("docker", ["exec", server, "psql", "-h", "127.0.0.1", "-U", "postgres", "-tAc", sql], { encoding: "utf8" });
+      await until("the company's database to accept connections", async () => psql("select 1").status === 0, 120_000);
+      for (const sql of ["CREATE ROLE shop LOGIN PASSWORD 'shop-pw'", "CREATE DATABASE shop OWNER shop"]) {
+        const r = psql(sql);
+        expect(r.status, r.stderr).toBe(0);
+      }
+
+      const work = project(name, ["shop"]);
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "postgres"],
+        ["add", "shop"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      platform.bricks.postgres.external = true;
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      expect(cli(work, ["generate"]).code).toBe(1);
+      const secrets = join(work, ".secrets/secrets.env");
+      writeFileSync(
+        secrets,
+        readFileSync(secrets, "utf8") + `PB_POSTGRES__SHOP__DATABASE_URL=postgres://shop:shop-pw@host.docker.internal:${port}/shop\n`,
+      );
+
+      const doctorSays = () => {
+        const r = cli(work, ["doctor"]);
+        return r.out.split("\n").find((l) => l.includes("PB_POSTGRES__SHOP__DATABASE_URL")) ?? r.out;
+      };
+      expect(doctorSays()).toMatch(/^\s+ok\s+1 address\(es\) of a brick served elsewhere answer: host.docker.internal:14121/);
+
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      expect(containersOf(name, "--format", "{{.Names}}").trim().split("\n")).toEqual([`${name}-shop-api-1`]);
+      const q = spawnSync(
+        "docker",
+        [
+          "compose",
+          "--project-name",
+          name,
+          "exec",
+          "-T",
+          "shop-api",
+          "sh",
+          "-c",
+          'psql "$DATABASE_URL" -Atc "select current_user, current_database()"',
+        ],
+        { encoding: "utf8" },
+      );
+      expect(q.stdout.trim(), q.stderr).toBe("shop|shop");
+
+      // Stopped: doctor says so, without the password.
+      expect(spawnSync("docker", ["stop", server], { encoding: "utf8" }).status).toBe(0);
+      const said = doctorSays();
+      expect(said).toContain("does not answer from this machine");
+      expect(said).not.toContain("shop-pw");
+      expect(cli(work, ["down"]).code).toBe(0);
+      console.log(`company database at host.docker.internal:${port}: reached by the consumer; doctor saw it answer, then stop`);
+    },
+    600_000,
+  );
+});

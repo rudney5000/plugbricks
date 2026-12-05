@@ -124,6 +124,11 @@ export interface PlanService {
    * 127.0.0.1 by Compose (and the local port of a kubectl port-forward on Kubernetes); `path` its entry page.
    */
   web?: { port: number; path: string };
+  /**
+   * Its brick requires a capability served elsewhere (D55), whose address the company gives in a secret: it may be on this
+   * machine, at host.docker.internal, which a Linux Docker engine knows only when it is given (Compose's extra_hosts).
+   */
+  hostGateway?: true;
 }
 
 export interface PlanRequirement {
@@ -693,6 +698,8 @@ export function buildPlan(
         ...(m.web?.service === s.name && webPorts[brick] !== undefined
           ? { web: { port: webPorts[brick], path: m.web.path ?? MANIFEST_DEFAULTS.webPath } }
           : {}),
+        // A system of the company's (D55) may run on this machine, at host.docker.internal: Compose gives that name.
+        ...(requires.some((cap) => externals.has(providers.get(cap)!)) ? { hostGateway: true as const } : {}),
       });
     }
   }

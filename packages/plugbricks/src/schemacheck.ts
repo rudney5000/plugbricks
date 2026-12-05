@@ -165,7 +165,7 @@ export function compareSchemas(file: string, service: string): SchemaDifference[
 }
 
 /** How this machine reaches host.docker.internal: the gateway of Docker's bridge on Linux, the loopback elsewhere. */
-function hostAddress(exec: Exec, root: string): string {
+export function hostAddress(exec: Exec, root: string): string {
   if (process.platform !== "linux") return "127.0.0.1";
   const r = exec("docker", ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"], {
     cwd: root,

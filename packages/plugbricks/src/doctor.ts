@@ -7,7 +7,8 @@ import { join, resolve } from "node:path";
 import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, isBrickExternal, type Project } from "./platform.js";
 import { defaultExec, existingSecretState, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
 import { planProject, type Plan } from "./plan.js";
-import { isRestrictedToCurrentUser, type RestrictOptions } from "./secrets.js";
+import { isRestrictedToCurrentUser, readSecrets, SECRETS_DIR, SECRETS_FILE, type RestrictOptions } from "./secrets.js";
+import { hostAddress } from "./schemacheck.js";
 import { formatMessage } from "./messages.js";
 import { caCertificates, readCaBundle } from "./network.js";
 import { PLATFORM_DEFAULTS } from "./schemas.js";
@@ -43,6 +44,7 @@ export interface Check {
     | "rights"
     | "existing-secret"
     | "external-secret"
+    | "external-server"
     | "kubectl"
     | "context"
     | "cluster";
@@ -56,6 +58,8 @@ export interface DoctorDeps {
   exec?: Exec;
   /** Whether a TCP port of 127.0.0.1 is free; tests pass their own. */
   portFree?: (port: number) => boolean;
+  /** Whether a TCP connection to host:port opens from this machine (D55); tests pass their own. */
+  reach?: Reach;
   /** The Node version to check; tests pass their own. */
   nodeVersion?: string;
   k8s?: K8sTarget;
@@ -74,6 +78,133 @@ const problem = (id: Check["id"], detail: string, fix: string): Check => ({ id, 
 function defaultPortFree(port: number): boolean {
   const script = `require("net").createServer().once("error", () => process.exit(1)).listen(${port}, "127.0.0.1", () => process.exit(0));`;
   return spawnSync(process.execPath, ["-e", script], { timeout: 5000 }).status === 0;
+}
+
+/** A TCP connection to host:port, opened or refused with the system's code (ECONNREFUSED, ENOTFOUND, ETIMEDOUT). */
+export type Reach = (host: string, port: number) => { ok: true } | { ok: false; code: string };
+
+/** In a child process, the CLI being synchronous: 3 s to open the connection, closed at once, nothing sent. */
+function defaultReach(host: string, port: number): { ok: true } | { ok: false; code: string } {
+  const script = `
+    const [host, port] = process.argv.slice(1);
+    const s = require("net").connect({ host, port: Number(port), timeout: 3000 });
+    s.once("connect", () => { process.stdout.write("ok"); s.destroy(); });
+    s.once("timeout", () => { process.stdout.write("ETIMEDOUT"); s.destroy(); });
+    s.once("error", (e) => process.stdout.write(String(e.code ?? e.message)));`;
+  const r = spawnSync(process.execPath, ["-e", script, host, String(port)], { encoding: "utf8", timeout: 8000 });
+  const out = (r.stdout ?? "").trim();
+  return out === "ok" ? { ok: true } : { ok: false, code: out || "ETIMEDOUT" };
+}
+
+/** The port of an address whose scheme says it, when the address names none. */
+const SCHEME_PORTS: Record<string, number> = {
+  postgres: 5432,
+  postgresql: 5432,
+  redis: 6379,
+  rediss: 6379,
+  amqp: 5672,
+  amqps: 5671,
+  http: 80,
+  https: 443,
+};
+const LOOPBACK_HOST = /^(localhost|127(\.\d{1,3}){3}|::1|0\.0\.0\.0)$/i;
+
+/**
+ * The systems of the company's (D55): every address given for a consumer must be one a container can reach. Read from
+ * .secrets/secrets.env (by its host and port only: never a value, a user or a password in what is printed). A loopback
+ * address names the consumer's own container; on Docker Compose the server must accept a connection from this machine,
+ * host.docker.internal being the gateway of Docker's bridge. On Kubernetes the cluster's names are not this machine's:
+ * nothing is tried, and an address in the company's Secret is not read at all.
+ */
+function externalServerCheck(
+  project: Project,
+  runtime: Runtime,
+  exec: Exec,
+  root: string,
+  reach: Reach,
+  target: K8sTarget | undefined,
+): Check[] {
+  let plan: Plan;
+  try {
+    plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, target) : {});
+  } catch (e) {
+    if (e instanceof PlugbricksError) return [];
+    throw e;
+  }
+  const given = plan.secrets.filter((s) => s.given);
+  if (given.length === 0 || (runtime === "k8s" && plan.existingSecret !== undefined)) return [];
+  const read = readSecrets(join(project.root, SECRETS_DIR, SECRETS_FILE));
+  if (!read.ok) return [];
+  const missing = given.filter((s) => !read.values.has(s.env)).map((s) => s.env);
+  if (missing.length)
+    return [
+      problem(
+        "external-server",
+        `${missing.length} value(s) of a brick served elsewhere not given yet: ${missing.join(", ")}`,
+        `write one PB_NAME=value line each in ${SECRETS_DIR}/${SECRETS_FILE}: plugbricks secrets list names them`,
+      ),
+    ];
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  const reached: string[] = [];
+  let gateway: string | undefined;
+  for (const s of given) {
+    const value = read.values.get(s.env)!;
+    if (!value.includes("://")) continue;
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      warnings.push(`${s.env} is not an address doctor can read`);
+      continue;
+    }
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    const port = url.port ? Number(url.port) : SCHEME_PORTS[url.protocol.slice(0, -1)];
+    if (!host || port === undefined) continue;
+    const where = `${host}:${port} (${s.env})`;
+    if (LOOPBACK_HOST.test(host)) {
+      problems.push(
+        `${where} names the ${runtime === "k8s" ? "pod" : "container"} itself${runtime === "compose" ? ": a server on this machine is host.docker.internal" : ""}`,
+      );
+      continue;
+    }
+    if (runtime === "k8s") {
+      if (host === "host.docker.internal")
+        warnings.push(`${where}: a pod knows host.docker.internal only on some clusters (Docker Desktop's)`);
+      else reached.push(where);
+      continue;
+    }
+    const asked = host === "host.docker.internal" ? (gateway ??= hostAddress(exec, root)) : host;
+    const r = reach(asked, port);
+    if (r.ok) reached.push(where);
+    else if (r.code === "ENOTFOUND" || r.code === "EAI_AGAIN") warnings.push(`${where}: this machine does not know the name ${host}`);
+    else problems.push(`${where} does not answer from this machine (${r.code})`);
+  }
+  if (problems.length)
+    return [
+      problem(
+        "external-server",
+        problems.join("; "),
+        `start the server, or correct the address in ${SECRETS_DIR}/${SECRETS_FILE} (plugbricks secrets list names it)`,
+      ),
+    ];
+  if (warnings.length)
+    return [
+      warning(
+        "external-server",
+        warnings.join("; "),
+        "check that the platform's containers reach it: plugbricks up waits for nothing of it",
+      ),
+    ];
+  if (reached.length === 0) return [];
+  return [
+    ok(
+      "external-server",
+      runtime === "k8s"
+        ? `${reached.length} address(es) of a brick served elsewhere, read but not tried from here (the cluster's names are not this machine's): ${reached.join(", ")}`
+        : `${reached.length} address(es) of a brick served elsewhere answer: ${reached.join(", ")}`,
+    ),
+  ];
 }
 
 /** `>=22.12.0` against `22.23.5`; true when the range has another form, which this check does not read. */
@@ -592,6 +723,7 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
 
   const network = project && networkCheck(project, (deps.now ?? (() => new Date()))());
   if (network) checks.push(network);
+  if (project) checks.push(...externalServerCheck(project, runtime, exec, root, deps.reach ?? defaultReach, deps.k8s));
 
   const portFree = deps.portFree ?? defaultPortFree;
   const loggedIn = deps.loggedIn ?? ((h: string) => dockerLoggedIn(h));
