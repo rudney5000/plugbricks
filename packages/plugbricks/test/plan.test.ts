@@ -182,9 +182,19 @@ describe("plan", () => {
   it("gives the provider one secret of its own and each consumer its own password", () => {
     const p = plan([example("postgres"), consumer("shop"), consumer("billing")]);
     expect(p.secrets).toEqual([
-      { env: "PB_POSTGRES__BILLING__CONSUMER_PASSWORD", key: "postgres/billing/consumer_password" },
-      { env: "PB_POSTGRES__SHOP__CONSUMER_PASSWORD", key: "postgres/shop/consumer_password" },
-      { env: "PB_POSTGRES__SUPERUSER_PASSWORD", key: "postgres/superuser_password" },
+      // How each is rotated (D54) comes from the provider's manifest: a consumer's password is set again on every start.
+      { env: "PB_POSTGRES__BILLING__CONSUMER_PASSWORD", key: "postgres/billing/consumer_password", rotation: { kind: "restart" } },
+      { env: "PB_POSTGRES__SHOP__CONSUMER_PASSWORD", key: "postgres/shop/consumer_password", rotation: { kind: "restart" } },
+      {
+        env: "PB_POSTGRES__SUPERUSER_PASSWORD",
+        key: "postgres/superuser_password",
+        rotation: {
+          kind: "exec",
+          service: "postgres-db",
+          container: "db",
+          exec: ["/bin/sh", "-c", expect.stringContaining("ALTER ROLE postgres")],
+        },
+      },
     ]);
     const shop = p.services.find((s) => s.name === "shop-api")!;
     expect(shop.env.DATABASE_URL).toEqual([

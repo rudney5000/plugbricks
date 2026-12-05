@@ -70,6 +70,9 @@
       }
     }
   },
+  "rotation": {
+    "client_secret": "restart"
+  },
   "requires": {
     "database": {
       "wait": "healthy",

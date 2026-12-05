@@ -1,7 +1,7 @@
 import { checkImagePin } from "./image.js";
 import { issue, type Issue } from "./issues.js";
 import { MANIFEST_SCHEMA_ID, manifestSchema, schemaIssues } from "./schemas.js";
-import { allowedList, parseTemplate, type TemplateContext } from "./templates.js";
+import { allowedList, parseTemplate, secretsIn, type TemplateContext } from "./templates.js";
 
 /** Variables plugbricks sets on the service of a web brick when the platform has a router (D17). */
 export const WEB_ENV = ["GRAPHQL_URL", "PUBLIC_GRAPHQL_URL"] as const;
@@ -145,6 +145,7 @@ export function validateManifest(manifest: unknown): ValidationResult {
     authorization?: { queries?: string; mutations?: string };
     web?: { service: string; path?: string };
     oidc?: { issuerPath: string; jwksPath: string; audience: string };
+    rotation?: Record<string, "restart" | { service: string; exec: string[] }>;
   };
   const issues: ManifestIssue[] = [];
   const names = new Set<string>();
@@ -222,5 +223,46 @@ export function validateManifest(manifest: unknown): ValidationResult {
     }
   }
 
+  checkRotation(m, issues);
   return issues.length ? { ok: false, issues } : { ok: true };
+}
+
+/**
+ * The rotation of the secrets (D54): each one listed must be a secret the manifest uses, and a command runs in one of the
+ * brick's services and only for a secret those services use (a secret generated per consumer has no service of its own
+ * that holds it).
+ */
+function checkRotation(
+  m: {
+    services: { name: string; env?: Record<string, string> }[];
+    provides?: Record<string, { provision: { env?: Record<string, string> }; inject: Record<string, string> }>;
+    rotation?: Record<string, "restart" | { service: string; exec: string[] }>;
+  },
+  issues: ManifestIssue[],
+): void {
+  if (!m.rotation) return;
+  // The context does not matter here: a secret is ${secrets.<name>} wherever it is allowed.
+  const used = (values: Record<string, string> | undefined, context: TemplateContext) =>
+    Object.values(values ?? {}).flatMap((v) => secretsIn(v, context));
+  const own = new Set(m.services.flatMap((s) => used(s.env, "serviceEnv")));
+  const all = new Set([
+    ...own,
+    ...Object.values(m.provides ?? {}).flatMap((p) => [...used(p.provision.env, "provisionEnv"), ...used(p.inject, "inject")]),
+  ]);
+  for (const [name, r] of Object.entries(m.rotation)) {
+    const at = `/rotation/${name}`;
+    if (!all.has(name)) {
+      issues.push(issue("ROTATION_INVALID", at, { secret: name, reason: "no ${secrets." + name + "} of this manifest names it" }));
+      continue;
+    }
+    if (r === "restart") continue;
+    if (!m.services.some((s) => s.name === r.service)) issues.push(issue("UNKNOWN_SERVICE", `${at}/service`, { name: r.service }));
+    else if (!own.has(name))
+      issues.push(
+        issue("ROTATION_INVALID", at, {
+          secret: name,
+          reason: "a command runs only for a secret that the brick's own services use; this one is generated per consumer",
+        }),
+      );
+  }
 }

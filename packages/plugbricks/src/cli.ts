@@ -21,6 +21,7 @@ import {
 } from "./platform.js";
 import { isEnvironmentName, withEnvironment } from "./environment.js";
 import { listSecrets, secretsListText } from "./secrets-list.js";
+import { rotateSecret } from "./rotate.js";
 import { liveStatusText } from "./live.js";
 import { startAdmin } from "./admin/server.js";
 import { platformOidcIssuer } from "./plan.js";
@@ -78,6 +79,9 @@ Commands:
   secrets list [--runtime k8s] [--json]
                          The secrets the platform reads, by name (never a value): with kubernetes.secret, the keys of
                          the Secret you create (D54)
+  secrets rotate <secret> [--restart-only]
+                         Give a secret of the platform a new value, apply it where the brick says, and restart what
+                         reads it (<secret>: its variable or what it is, as secrets list prints them)
   export <dir> [--with-secrets]
                          Write the Compose file or the Kubernetes manifests into <dir>, to run without plugbricks;
                          no secret value unless --with-secrets; <dir> must not exist yet
@@ -108,6 +112,8 @@ Options:
                          secret is read from PLUGBRICKS_OIDC_CLIENT_SECRET
   --prune-volumes        With up: delete the volumes listed in pendingDeletion of platform.lock
   -y, --yes              With add: also add what the brick needs from bricks/, without asking
+  --restart-only         With secrets rotate on Kubernetes: restart what reads a secret whose value changed elsewhere
+                         (in the Secret your company creates), without generating one
   --with-secrets         With export: also write the secret values (.env or secret.yaml), ignored by a .gitignore
   --kind api|web         With create: a GraphQL subgraph or a web brick
   --lang node|python|go  With create --kind api: the language of its service (default node)
@@ -202,6 +208,7 @@ export function main(argv: string[], io: Io): number {
           image: { type: "string" },
           lang: { type: "string" },
           "with-secrets": { type: "boolean" },
+          "restart-only": { type: "boolean" },
           "no-follow": { type: "boolean" },
           port: { type: "string" },
           dev: { type: "boolean" },
@@ -253,6 +260,7 @@ export function main(argv: string[], io: Io): number {
     if (values.image !== undefined) optionFor("image", "create");
     if (values.lang !== undefined) optionFor("lang", "create");
     if (values["with-secrets"] !== undefined) optionFor("with-secrets", "export");
+    if (values["restart-only"] !== undefined) optionFor("restart-only", "secrets");
     if (values["no-follow"] !== undefined) optionFor("no-follow", "dev");
     const runtime = (values.runtime ?? "compose") as Runtime;
     if (!RUNTIMES.includes(runtime)) {
@@ -260,7 +268,7 @@ export function main(argv: string[], io: Io): number {
     }
     for (const opt of ["context", "kubeconfig", "allow-context"] as const) {
       if (values[opt] === undefined) continue;
-      optionFor(opt, "up", "down", "status", "admin", "doctor", "logs", "exec");
+      optionFor(opt, "up", "down", "status", "admin", "doctor", "logs", "exec", "secrets");
       if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: `--${opt} only applies with --runtime k8s` });
     }
     // The environment (D53): --env, or PLUGBRICKS_ENV for the commands that read one. The commands that change
@@ -503,8 +511,28 @@ export function main(argv: string[], io: Io): number {
           return 0;
         }
         case "secrets": {
+          if (args[0] === "rotate") {
+            // A new value, applied, and what reads it restarted (D54): one change at a time, like up (D16).
+            if (args.length < 2) throw usage("USAGE_MISSING_ARGUMENT", "", { command: "secrets rotate", argument: "a secret" });
+            if (args.length > 2) throw usage("USAGE_UNEXPECTED_ARGUMENT", "", { command: "secrets rotate", argument: args[2] });
+            const r = withPlatformLock(root, `secrets rotate ${args[1]}`, () =>
+              rotateSecret(root, runtime, args[1], { restartOnly: values["restart-only"] }, deps),
+            );
+            if (values.json) io.stdout(JSON.stringify(r, null, 2));
+            else {
+              io.stdout(
+                r.how === "restart-only"
+                  ? `${r.secret.key} (${r.secret.env}): its new value is read`
+                  : `${r.secret.key} (${r.secret.env}) has a new value${r.how === "exec" ? ", changed in its service first" : ""}`,
+              );
+              if (r.restarted.length) io.stdout(`Restarted: ${r.restarted.join(", ")}`);
+            }
+            return 0;
+          }
+          if (values["restart-only"] !== undefined)
+            throw usage("USAGE_INVALID_OPTION", "", { detail: '--restart-only only applies to "plugbricks secrets rotate"' });
           // Read-only (D54): the secrets the platform reads, by name; never a value.
-          if (args[0] !== "list") throw usage("USAGE_MISSING_ARGUMENT", "", { command, argument: "list" });
+          if (args[0] !== "list") throw usage("USAGE_MISSING_ARGUMENT", "", { command, argument: "list or rotate" });
           if (args.length > 1) throw usage("USAGE_UNEXPECTED_ARGUMENT", "", { command, argument: args[1] });
           const list = listSecrets(root, runtime, k8s);
           if (values.json) io.stdout(JSON.stringify(list, null, 2));
