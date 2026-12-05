@@ -609,8 +609,14 @@ function applyRoute(deps: RuntimeDeps, root: string, target: string[]): void {
 }
 
 /**
+ * An account without rights on HTTPRoutes, such as one bound to the "edit" role where the Gateway API is installed (k3s
+ * installs it with Traefik): it could not have created the router's HTTPRoute either, so it has none to delete.
+ */
+const ROUTE_FORBIDDEN = /forbidden/i;
+
+/**
  * Deletes the router's HTTPRoute, for a platform that no longer asks for one (or for `down`). A cluster without the Gateway
- * API has none to delete.
+ * API has none to delete, nor has an account that may not touch HTTPRoutes.
  */
 function deleteRoute(deps: RuntimeDeps, root: string, target: string[], namespace: string, platform: string): void {
   const args = [
@@ -623,7 +629,9 @@ function deleteRoute(deps: RuntimeDeps, root: string, target: string[], namespac
     "--ignore-not-found",
   ];
   const r = kubectl(deps, root, target, args);
-  if (r.status !== 0 && !NO_ROUTE_API.test(r.stderr + r.stdout)) throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
+  const said = r.stderr + r.stdout;
+  if (r.status !== 0 && !NO_ROUTE_API.test(said) && !ROUTE_FORBIDDEN.test(said))
+    throw new PlugbricksError([failed("kubectl", [...target, ...args], r)]);
 }
 
 export function waitForRollout(deps: RuntimeDeps, root: string, target: string[], plan: Plan, name: string): void {

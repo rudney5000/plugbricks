@@ -11,6 +11,7 @@ import { main } from "../src/cli.js";
 import { doctor } from "../src/doctor.js";
 import { checkRouterAccess, readRouterTls } from "../src/router-access.js";
 import type { Exec, ExecResult } from "../src/runtime.js";
+import { ensureSecretsDir } from "../src/secrets.js";
 import { toYaml } from "../src/yaml.js";
 
 const pkg = fileURLToPath(new URL("../", import.meta.url));
@@ -49,6 +50,8 @@ const fail = (stderr: string): ExecResult => ({ status: 1, stdout: "", stderr })
 interface Cluster {
   /** The cluster has no Gateway API: the kind and the resource are unknown. */
   noGatewayApi?: boolean;
+  /** The account may not touch HTTPRoutes, as one bound to the "edit" role. */
+  noRouteRights?: boolean;
   /** doctor: what the HTTPRoute's parents say, "status\tmessage" per line; undefined: not applied yet. */
   parents?: string;
 }
@@ -63,6 +66,10 @@ function fakeKubectl(calls: string[], c: Cluster = {}): Exec {
     if (has("apply", "--filename", ROUTE) && c.noGatewayApi)
       return fail(
         `error: resource mapping not found for name: "router" namespace: "demo" from "${ROUTE}": no matches for kind "HTTPRoute" in version "gateway.networking.k8s.io/v1"\nensure CRDs are installed first`,
+      );
+    if (has("delete", "httproutes.gateway.networking.k8s.io") && c.noRouteRights)
+      return fail(
+        'Error from server (Forbidden): httproutes.gateway.networking.k8s.io is forbidden: User "system:serviceaccount:demo:limited" cannot list resource "httproutes" in API group "gateway.networking.k8s.io" in the namespace "demo"',
       );
     if (has("delete", "httproutes.gateway.networking.k8s.io") && c.noGatewayApi)
       return fail('error: the server doesn\'t have a resource type "httproutes"');
@@ -81,7 +88,8 @@ beforeEach(() => {
   expect(cli(["init", "--name", "demo"]).code).toBe(0);
   expect(cli(["add", "postgres"]).code).toBe(0);
   expect(cli(["add", "orders-api"]).code).toBe(0);
-  mkdirSync(join(root, ".secrets"), { mode: 0o700 });
+  // Restricted as plugbricks does it: chmod 700, or on Windows a DACL for this user only.
+  expect(ensureSecretsDir(root).ok).toBe(true);
   mkdirSync(join(root, ".secrets/tls"), { mode: 0o700 });
   for (const f of ["router.crt", "router.key", "other.key"])
     cpSync(join(pkg, "test/fixtures/router-tls", f), join(root, ".secrets/tls", f));
@@ -118,14 +126,16 @@ describe("the fields of router access", () => {
   });
 
   it("reads the certificate and its key, and refuses a key that is not the certificate's, a missing file, a key in the certificate", () => {
-    const tls = readRouterTls(root, TLS, "linux");
+    // Windows has no uid: its files read as root's, which only Linux refuses.
+    const os = process.platform === "win32" ? "win32" : "linux";
+    const tls = readRouterTls(root, TLS, os);
     const st = statSync(join(root, TLS.key));
-    expect(tls).toMatchObject({ ...TLS, user: `${st.uid}:${st.gid}` });
+    if (os === "linux") expect(tls).toMatchObject({ ...TLS, user: `${st.uid}:${st.gid}` });
     expect(tls.notAfter.startsWith("2126-")).toBe(true);
     expect(readRouterTls(root, TLS, "darwin").user).toBeUndefined();
     const code = (settings: { certificate: string; key: string }) => {
       try {
-        readRouterTls(root, settings, "linux");
+        readRouterTls(root, settings, os);
         return "accepted";
       } catch (e) {
         return (e as { issues: { code: string }[] }).issues[0].code;
@@ -266,6 +276,11 @@ describe("Kubernetes", () => {
     setRouter({ gateway: undefined });
     expect(cli(["up", ...k8s], fakeKubectl([], { noGatewayApi: true })).code).toBe(0);
     expect(cli(["down", ...k8s], fakeKubectl([], { noGatewayApi: true })).code).toBe(0);
+  });
+
+  it('an account that may not touch HTTPRoutes (the "edit" role) runs up and down of a platform without router.gateway', () => {
+    expect(cli(["up", ...k8s], fakeKubectl([], { noRouteRights: true })).code).toBe(0);
+    expect(cli(["down", ...k8s], fakeKubectl([], { noRouteRights: true })).code).toBe(0);
   });
 
   it("doctor: the Gateway API, the route accepted or not by the Gateway, and the rights on HTTPRoutes", () => {
