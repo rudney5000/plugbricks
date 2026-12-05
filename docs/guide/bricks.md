@@ -75,6 +75,10 @@ Each service needs a `name`, an `image` and a `port`.
 - **`scalable`** (Kubernetes) says that more than one replica may run at once: the service keeps no state of its own. Not with
   a volume. An environment chooses how many.
 - **`volumes[].size`** (Kubernetes) is what its claim asks for (`1Gi` without it); an environment may ask for more, never less.
+- **`security`** (Kubernetes) says the service runs restricted, as you tried it: `{ "user": 1000, "readOnlyRootFilesystem": true }`.
+  It then runs as that user (never root, `group` is the user's number without it), with no capability, no privilege
+  escalation and the runtime's default seccomp profile; its volumes are given to its group. With `readOnlyRootFilesystem`,
+  it writes only to its volumes and to `/tmp`, an empty folder of its own. Without `security`, it runs as its image says.
 
 ## Requirements
 

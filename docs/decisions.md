@@ -3062,8 +3062,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Status:** accepted (2026-12-05), with the NetworkPolicies on request in a first version (the owner's answer: the
   recommendation). Stage 1 implemented on 2026-12-05: resources, replicas and their PodDisruptionBudget, volume sizes and
   storage classes, `nodeSelector` and `tolerations` (see "Stage 1" below). Stage 2 implemented on 2026-12-06: the
-  NetworkPolicies on request, for what comes into a pod (see "Stage 2" below). Left: the `securityContext` of the services
-  (stage 3), and what goes out of a pod. Proposed on 2026-11-28. Phase E2.
+  NetworkPolicies on request, for what comes into a pod (see "Stage 2" below). Stage 3 implemented on 2026-12-06: the
+  `securityContext` of the services whose brick declares it (see "Stage 3" below). Left: what goes out of a pod. Proposed on 2026-11-28. Phase E2.
 - **Context:** the Deployments run one replica (`replicas: 1`), set no resource requests or limits, and no
   `NetworkPolicy` exists; every volume claim asks for `1Gi` (`VOLUME_SIZE`) of the default storage class; only the
   router's pod sets a `securityContext` (non-root, read-only root filesystem).
@@ -3124,6 +3124,21 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     machine, which holds no cluster): `up` with the policies (the API's provision
     task reaching the database), a federated read through the router; a pod of no brick in the namespace resolves names and
     reaches the router but not the database; turned off, `up` deletes the policies and the database answers it.
+- **Stage 3, as built.** `services[].security {user, group?, readOnlyRootFilesystem?}` in the manifest: the brick's author
+  says as which user the image runs and whether it writes outside its volumes, since only the author tried it.
+  - The container gets the router's restrictions: `runAsNonRoot`, `runAsUser` and `runAsGroup` (the user's number without
+    a group), `allowPrivilegeEscalation: false`, every capability dropped, the `RuntimeDefault` seccomp profile, and
+    `readOnlyRootFilesystem` when asked. The user is a number and never 0: `runAsNonRoot` cannot check a user name.
+  - **Its volumes are given to its group** (`fsGroup`, with `fsGroupChangePolicy: OnRootMismatch` so that a large volume is
+    not walked at every start); without volumes, no `fsGroup`.
+  - **A read-only root gets an empty `/tmp`** (an `emptyDir`), which most runtimes write to, unless one of its volumes is there.
+  - **The init containers are left alone**: the waits and provision tasks of its capabilities run in their providers' images,
+    which this brick does not know. The platform therefore does not meet the "restricted" Pod Security Standard as a whole
+    yet; a provider's manifest could say the same of its tasks later.
+  - Not in platform.json: how an image runs is the brick's, not the operator's. Docker Compose reads none of it (only the
+    router runs restricted there, as before).
+  - **Checked by `e2e-k8s-core`** on k3d in CI: the example API declared as user 1000 with a read-only root runs as
+    1000:1000 with an empty capability set, cannot write to its own home, writes to `/tmp`, and answers through the router.
 
 ## D58. Observability: metrics, traces and logs, by a brick
 

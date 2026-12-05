@@ -21,7 +21,7 @@ import { MANIFEST_DEFAULTS, PLATFORM_DEFAULTS } from "./schemas.js";
 import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./templates.js";
 import { toYaml } from "./yaml.js";
 import { applyNetworkSettings } from "./network.js";
-import { applyKubernetesSettings, type PlanScheduling, type Resources } from "./kubernetes-settings.js";
+import { applyKubernetesSettings, type PlanScheduling, type Resources, type Security } from "./kubernetes-settings.js";
 import { applyRouterAccess, DEFAULT_ROUTER_ADDRESS, type RouterGatewaySettings, type RouterTls } from "./router-access.js";
 import { applyImageSettings } from "./registries.js";
 
@@ -60,6 +60,8 @@ export interface BrickManifest {
     resources?: Resources;
     /** Kubernetes (D57): more than one replica may run at once. */
     scalable?: boolean;
+    /** Kubernetes (D57, stage 3): it runs restricted, as this user. */
+    security?: Security;
   }[];
   /** One of the brick's services (service, path), one of its gRPC services (service, grpc, D35), or a service that runs elsewhere (url, D33). */
   subgraph?: {
@@ -139,6 +141,8 @@ export interface PlanService {
   resources?: Resources;
   /** Kubernetes (D57): more than one pod, which also gets a PodDisruptionBudget. Absent: one. */
   replicas?: number;
+  /** Kubernetes (D57, stage 3): its brick says it runs restricted, as this user. */
+  security?: Security;
 }
 
 export interface PlanRequirement {
@@ -736,6 +740,7 @@ export function buildPlan(
         // A system of the company's (D55) may run on this machine, at host.docker.internal: Compose gives that name.
         ...(requires.some((cap) => externals.has(providers.get(cap)!)) ? { hostGateway: true as const } : {}),
         ...(s.resources ? { resources: s.resources } : {}),
+        ...(s.security ? { security: { ...s.security } } : {}),
       });
     }
   }

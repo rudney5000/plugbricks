@@ -79,6 +79,13 @@ usually in an environment ([D57](../decisions.md)). In `environments/production.
   ignores them: k3s enforces them.
 - An account limited to a namespace needs the rights on `networkpolicies`, which `doctor` checks; the `edit` role has them.
 
+### Services that run restricted
+
+A brick whose manifest gives a service `security` (its user, and whether its root filesystem may be read-only, see
+[Writing a brick](bricks.md)) runs that service on Kubernetes as the router runs: never as root, with no capability and
+no privilege escalation ([D57](../decisions.md)). Nothing to set in `platform.json`: only the brick's author knows how its
+image runs. The waits and provision tasks in its pod run as their own images say.
+
 ## Your own registry: Harbor, GitLab, Artifactory
 
 Three optional fields of `platform.json` ([D51](../decisions.md)); without them, nothing changes.

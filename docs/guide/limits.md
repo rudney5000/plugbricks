@@ -18,7 +18,9 @@ What plugbricks does not do today. The reasons are in the [decisions](../decisio
 - On Kubernetes the cluster pulls the images: an image you build has to be imported into it or pushed to a registry.
 - On Kubernetes the NetworkPolicies are on request (`kubernetes.networkPolicies`) and only for what comes into a pod: what
   goes out (DNS, the company's servers, its proxy, the internet) is not restricted. A cluster whose network plugin does not
-  enforce NetworkPolicies ignores them. Only the router's pod runs with a restricted `securityContext`.
+  enforce NetworkPolicies ignores them.
+- On Kubernetes a service runs restricted only when its brick declares `security`; the waits and provision tasks of its
+  capabilities run as their images say.
   Replicas are fixed: there is no autoscaling. There are no metrics and no tracing.
 
 ## Bricks

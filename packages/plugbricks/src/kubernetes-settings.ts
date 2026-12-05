@@ -33,6 +33,13 @@ export interface BrickKubernetesSettings {
   services?: Record<string, ServiceSettings>;
 }
 
+/** How a service runs when its brick says it can run restricted (D57, stage 3). */
+export interface Security {
+  user: number;
+  group?: number;
+  readOnlyRootFilesystem?: boolean;
+}
+
 export interface Toleration {
   key?: string;
   operator?: "Equal" | "Exists";
