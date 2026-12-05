@@ -188,6 +188,74 @@ describe("generate for Kubernetes", () => {
   });
 });
 
+describe("services that run restricted (stage 3)", () => {
+  it("the manifest says as which user, never root, and nothing else", () => {
+    const issues = (security: unknown) => {
+      const r = validateManifest({
+        name: "thing",
+        version: "1.0.0",
+        services: [{ name: "app", image: "example/app:1.2.3", port: 80, security }],
+      });
+      return r.ok ? [] : r.issues.map((i) => i.path);
+    };
+    expect(issues({ user: 1000 })).toEqual([]);
+    expect(issues({ user: 1000, group: 0, readOnlyRootFilesystem: true })).toEqual([]);
+    expect(issues({ user: 0 })).toEqual(["/services/0/security/user"]);
+    expect(issues({ readOnlyRootFilesystem: true }).length).toBeGreaterThan(0);
+    expect(issues({ user: 1000, privileged: true }).length).toBeGreaterThan(0);
+  });
+
+  it("renders the router's restrictions as the brick's user, an empty /tmp with a read-only root, and its volumes to its group", () => {
+    edit(join(root, "bricks/orders-api/plugin.json"), (m) => {
+      m.services[0].security = { user: 1000, readOnlyRootFilesystem: true };
+    });
+    edit(join(root, "bricks/postgres/plugin.json"), (m) => {
+      m.services[0].security = { user: 70, group: 71 };
+    });
+    // The manifests changed: installed again.
+    expect(cli(["remove", "orders-api"]).code).toBe(0);
+    expect(cli(["remove", "postgres"]).code).toBe(0);
+    expect(cli(["add", "postgres"]).code).toBe(0);
+    expect(cli(["add", "orders-api"]).code).toBe(0);
+    const r = cli(["generate", "--runtime", "k8s"]);
+    expect(r.code, r.err).toBe(0);
+    const app = doc("Deployment", "orders-api-app")!;
+    expect(app).toContain(
+      toYaml({
+        securityContext: {
+          runAsNonRoot: true,
+          runAsUser: 1000,
+          runAsGroup: 1000,
+          readOnlyRootFilesystem: true,
+          allowPrivilegeEscalation: false,
+          capabilities: { drop: ["ALL"] },
+          seccompProfile: { type: "RuntimeDefault" },
+        },
+      })
+        .trim()
+        .replace(/^/gm, "          "),
+    );
+    expect(app).toContain("            - name: plugbricks-tmp\n              mountPath: /tmp\n");
+    expect(app).toContain("        - name: plugbricks-tmp\n          emptyDir: {}\n");
+    // No volume: no fsGroup.
+    expect(app).not.toContain("fsGroup");
+    const db = doc("Deployment", "postgres-db")!;
+    expect(db).toContain("      securityContext:\n        fsGroup: 71\n        fsGroupChangePolicy: OnRootMismatch\n");
+    expect(db).toContain("            runAsUser: 70\n            runAsGroup: 71\n");
+    expect(db).not.toContain("readOnlyRootFilesystem");
+    expect(db).not.toContain("plugbricks-tmp");
+    // The init containers (the API's wait and provision, in the database's image) are not the API's to restrict.
+    const init = app.slice(app.indexOf("initContainers:"), app.indexOf("      containers:"));
+    expect(init).not.toContain("securityContext");
+    // Docker Compose reads none of it.
+    expect(cli(["generate"]).code).toBe(0);
+    // Only the router runs as a user of its own there, as before.
+    const compose = readFileSync(join(root, ".generated/compose/compose.yaml"), "utf8");
+    expect(compose.match(/^ {4}user: /gm)).toEqual(["    user: "]);
+    expect(compose.match(/^ {4}cap_drop:/gm)).toEqual(["    cap_drop:"]);
+  });
+});
+
 describe("NetworkPolicies (stage 2)", () => {
   const platformLabels = { "app.kubernetes.io/managed-by": "plugbricks", "app.kubernetes.io/part-of": "demo" };
   const brick = (name: string) => ({ podSelector: { matchLabels: { ...platformLabels, "plugbricks/brick": name } } });

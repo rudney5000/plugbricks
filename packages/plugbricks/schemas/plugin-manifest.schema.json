@@ -297,6 +297,31 @@
           "type": "boolean",
           "default": false,
           "description": "Kubernetes (D57): more than one replica of this service may run at once (an environment chooses how many). Only for a service without volumes: a volume has one writer."
+        },
+        "security": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["user"],
+          "description": "Kubernetes (D57): this service runs restricted, as its author tried it: as this user (never root), with no capability, no privilege escalation and the runtime's default seccomp profile; its volumes are given to its group. Without it, the service runs as its image says.",
+          "properties": {
+            "user": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "The numeric user the image runs as, such as 1000 for the user node of the Node.js images. Never 0 (root)."
+            },
+            "group": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647,
+              "description": "The numeric group; its volumes belong to it. The user's number without it."
+            },
+            "readOnlyRootFilesystem": {
+              "type": "boolean",
+              "default": false,
+              "description": "The service writes only to its volumes and /tmp: its root filesystem is read-only, and /tmp an empty folder of its own."
+            }
+          }
         }
       }
     },

@@ -293,13 +293,48 @@ export function networkPolicies(plan: Plan): Yaml[] {
   return docs;
 }
 
+/** The empty folder at /tmp of a service with a read-only root filesystem (D57, stage 3): no claim is named so. */
+const TMP_VOLUME = "plugbricks-tmp";
+
+/**
+ * A service whose brick says it runs restricted (D57, stage 3): what the router has, as the brick's user. Its volumes are
+ * given to its group (fsGroup, changed only when their root does not belong to it already), and with a read-only root
+ * filesystem it gets an empty /tmp, unless one of its volumes is there. The init containers (the waits and provision tasks
+ * of its capabilities, in their providers' images) are not the brick's to restrict.
+ */
+function restricted(s: PlanService): { pod?: Yaml; container?: Yaml; tmp: boolean } {
+  const sec = s.security;
+  if (!sec) return { tmp: false };
+  const group = sec.group ?? sec.user;
+  return {
+    pod: s.volumes.length ? { fsGroup: group, fsGroupChangePolicy: "OnRootMismatch" } : undefined,
+    container: {
+      runAsNonRoot: true,
+      runAsUser: sec.user,
+      runAsGroup: group,
+      readOnlyRootFilesystem: sec.readOnlyRootFilesystem ? true : undefined,
+      allowPrivilegeEscalation: false,
+      capabilities: { drop: ["ALL"] },
+      seccompProfile: { type: "RuntimeDefault" },
+    },
+    tmp: sec.readOnlyRootFilesystem === true && !s.volumes.some((v) => v.mountPath === "/tmp"),
+  };
+}
+
 function deployment(s: PlanService, plan: Plan): Yaml {
   const init = initContainers(s, plan);
+  const sec = restricted(s);
   const podLabels = { ...labels(plan, s.brick), [SERVICE_LABEL]: s.name };
   const volumes = [
     ...s.volumes.map((v) => ({ name: v.volume, persistentVolumeClaim: { claimName: v.volume } })),
+    ...(sec.tmp ? [{ name: TMP_VOLUME, emptyDir: {} }] : []),
     ...init.volumes,
     ...caVolumes(plan),
+  ];
+  const mounts = [
+    ...s.volumes.map((v) => ({ name: v.volume, mountPath: v.mountPath })),
+    ...(sec.tmp ? [{ name: TMP_VOLUME, mountPath: "/tmp" }] : []),
+    ...caMounts(plan),
   ];
   return {
     apiVersion: "apps/v1",
@@ -314,6 +349,7 @@ function deployment(s: PlanService, plan: Plan): Yaml {
         metadata: { labels: podLabels, annotations: caAnnotations(plan) },
         spec: {
           ...scheduling(plan),
+          securityContext: sec.pod,
           imagePullSecrets: imagePullSecrets([s.image, ...init.containers.map((c) => (c as { image: string }).image)], plan),
           initContainers: init.containers.length ? init.containers : undefined,
           containers: [
@@ -331,10 +367,8 @@ function deployment(s: PlanService, plan: Plan): Yaml {
               // Readiness only, never liveness: a slow dependency must not get the pod killed.
               readinessProbe: s.healthcheck ? probe(s, false) : undefined,
               startupProbe: s.healthcheck && s.healthcheck.startPeriodSeconds > 0 ? probe(s, true) : undefined,
-              volumeMounts:
-                s.volumes.length || plan.network?.ca
-                  ? [...s.volumes.map((v) => ({ name: v.volume, mountPath: v.mountPath })), ...caMounts(plan)]
-                  : undefined,
+              volumeMounts: mounts.length ? mounts : undefined,
+              securityContext: sec.container,
             },
           ],
           volumes: volumes.length ? volumes : undefined,

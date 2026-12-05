@@ -798,4 +798,49 @@ describe("Kubernetes for production (D57)", () => {
     },
     900_000,
   );
+
+  it.skipIf(!ready)(
+    `runs a service restricted as its brick says: its user, no capability, a read-only root and an empty /tmp, still answering${why}`,
+    async () => {
+      loadImage("orders-api");
+      const ns = "pbtest-k8s-restricted";
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      // The image runs as node (1000) and writes nothing outside /tmp: its author says so.
+      const manifest = join(work, "orders-api/plugin.json");
+      const m = JSON.parse(readFileSync(manifest, "utf8"));
+      m.services[0].security = { user: 1000, readOnlyRootFilesystem: true };
+      writeFileSync(manifest, JSON.stringify(m, null, 2) + "\n");
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+
+      const inApi = (script: string) => kc(["--namespace", ns, "exec", "deployment/orders-api-app", "--", "sh", "-c", script]);
+      const who = inApi("id -u; id -g");
+      expect(who.status, who.stderr).toBe(0);
+      expect(who.stdout.trim().split("\n")).toEqual(["1000", "1000"]);
+      // The root filesystem refuses a write, even in node's own home; /tmp takes one.
+      const home = inApi("touch /home/node/written");
+      expect(home.status).not.toBe(0);
+      expect(home.stderr).toMatch(/read-only/i);
+      const tmp = inApi("touch /tmp/written && echo ok");
+      expect(tmp.stdout.trim(), tmp.stderr).toBe("ok");
+      // No capability is left: the bounding set of the process is empty.
+      const caps = inApi("grep CapBnd /proc/1/status");
+      expect(caps.stdout).toMatch(/CapBnd:\s+0+\s*$/);
+      await viaRouter(ns, async (port) => {
+        const answer = await through(port, "orders from a restricted service", "{ orders(limit: 1) { id } }");
+        expect(answer.status).toBe(200);
+        expect(answer.body.errors).toBeUndefined();
+      });
+      expect(cli(work, ["down"]).code).toBe(0);
+      console.log("restricted: the API as 1000, no capability, a read-only root and a writable /tmp, answering through the router");
+    },
+    900_000,
+  );
 });
