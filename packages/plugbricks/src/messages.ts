@@ -25,6 +25,22 @@ export const MESSAGES = {
   IMAGE_FLOATING_TAG: 'image "{image}" uses floating tag "{tag}"; pin an exact version such as 1.2.3 or a sha256 digest',
   ROUTER_IMAGE_NOT_DIGEST:
     'router.image "{image}" must be pinned by a sha256 digest (name:version@sha256:...): plugbricks checked one router version, and only a digest says it is that one',
+  ROUTER_ADDRESS_INVALID:
+    'router.address "{address}" is not an IP address: write the address of this machine to publish the router on, such as 0.0.0.0 (every interface) or 10.0.0.5',
+  ROUTER_ADDRESS_WITHOUT_TLS:
+    'router.address "{address}" publishes the router beyond this machine: give it router.tls (a certificate and its key) too, plugbricks never serves GraphQL in clear over a network (D56)',
+  ROUTER_TLS_PATH_INVALID: 'router.tls.{field}: "{path}" must be a path inside the project, such as .secrets/tls/router.{field}.pem',
+  ROUTER_TLS_FILE_MISSING: 'router.tls.{field}: the file "{path}" does not exist: put the PEM file there',
+  ROUTER_TLS_INVALID: 'router.tls.{field}: "{path}" cannot be used: {reason}',
+  ROUTER_TLS_KEY_MISMATCH: 'router.tls: the key "{key}" is not the private key of the certificate "{certificate}"',
+  ROUTER_TLS_KEY_ROOT:
+    'router.tls.key: "{path}" belongs to root. The router runs as the owner of its key, never as root: give the file to your user (chown) and keep it readable by its owner only (chmod 600)',
+  ROUTER_COMPOSE_ONLY:
+    "{fields}: Docker Compose only. On Kubernetes the router's Service is not published, and the Gateway holds the certificate: give router.gateway instead, in the environment that runs on Kubernetes (D53)",
+  ROUTER_GATEWAY_KUBERNETES_ONLY:
+    "router.gateway: Kubernetes only. On Docker Compose the router serves TLS itself: give router.tls (and router.address) instead, in the environment that runs on Compose (D53)",
+  ROUTER_GATEWAY_INVALID: 'router.gateway.{field} "{value}" is not valid: {reason}',
+  ROUTER_ORIGIN_INVALID: 'router.allowedOrigins: "{origin}" is not an origin: {reason}',
   IMAGE_MIRROR_INVALID:
     'the mirror of {registry} is "{prefix}", which names no registry: write the host of the mirror first, such as harbor.example.com/dockerhub',
   IMAGE_REGISTRY_NOT_LISTED:
@@ -94,6 +110,8 @@ export const MESSAGES = {
     'the Secret "{secret}" (kubernetes.secret in platform.json) does not exist in the namespace {namespace}: create it with your own tools (External Secrets, a CSI driver, kubectl), with the keys that "plugbricks secrets list --runtime k8s" names; nothing was started',
   K8S_SECRET_KEYS_MISSING:
     'the Secret "{secret}" in the namespace {namespace} lacks {count} key(s): {names}; "plugbricks secrets list --runtime k8s" names every key the platform reads; nothing was started',
+  K8S_GATEWAY_API_NOT_INSTALLED:
+    "router.gateway: the cluster does not know the HTTPRoute of the Gateway API ({api}). Install a Gateway API implementation in the cluster (its CRDs and a controller), or remove router.gateway",
   K8S_EXTERNAL_SECRETS_NOT_INSTALLED:
     'the cluster does not know the kind ExternalSecret of {api} (kubernetes.externalSecret in platform.json): install the External Secrets Operator, 0.17 or later, or create the Secret "{secret}" with your own tools and remove kubernetes.externalSecret; nothing was started',
   K8S_EXTERNAL_SECRET_NOT_READY:
@@ -223,6 +241,8 @@ export const MESSAGES = {
   SERVICE_HAS_NO_CONTAINER: '"{name}" of platform "{platform}" has no container yet; start the platform with "plugbricks up"',
   EXPORT_DIR_NOT_EMPTY: '"{dir}" exists and is not empty: an export never overwrites; name a folder that does not exist yet',
   EXPORT_DIR_IN_PLATFORM: '"{dir}" is inside "{folder}", which plugbricks rewrites or keeps private; name a folder outside it',
+  EXPORT_ROUTER_TLS:
+    "router.tls cannot be exported for Docker Compose: the key stays on this machine, and the router runs as its owner here. Export with an environment without router.tls and router.address (D53), and give the copy its own TLS",
   EXPORT_SECRETS_MISSING:
     'cannot copy the secrets: {names} are not in .secrets/secrets.env; run "plugbricks generate" first, or export without --with-secrets',
   CAPABILITY_IN_USE: 'cannot remove "{brick}": capability "{capability}" is still required by {consumers}',

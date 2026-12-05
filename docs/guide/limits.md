@@ -10,8 +10,9 @@ What plugbricks does not do today. The reasons are in the [decisions](../decisio
 
 ## Running
 
-- The router is published on `127.0.0.1` only (Compose) or as a `ClusterIP` Service (Kubernetes): no Ingress, no TLS.
-  Put your own proxy in front of it.
+- The router is opened to clients by TLS on Compose and by an `HTTPRoute` to your Gateway on Kubernetes
+  ([running](./running.md#clients-outside-this-machine-tls-and-an-entry-point)); no `Ingress` is rendered, and the
+  traffic through a real Gateway controller is not tested yet (only the route that plugbricks applies).
 - Inside the platform, services talk in plain text.
 - On Docker Compose the router has no health check: `up` can return a moment before it answers.
 - On Kubernetes the cluster pulls the images: an image you build has to be imported into it or pushed to a registry.

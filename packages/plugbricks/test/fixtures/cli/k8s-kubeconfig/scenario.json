@@ -62,6 +62,7 @@
         "kubectl --kubeconfig <kubeconfig> --context test-cluster apply --filename .secrets/k8s-secret.yaml",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/brick --ignore-not-found",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found",
+        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete httproutes.gateway.networking.k8s.io --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete persistentvolumeclaim cache-redis-data --ignore-not-found"
       ]
     },
@@ -77,7 +78,8 @@
       ],
       "commands": [
         "kubectl --kubeconfig <kubeconfig> --context test-cluster version --client",
-        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --ignore-not-found"
+        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --ignore-not-found",
+        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete httproutes.gateway.networking.k8s.io --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found"
       ]
     }
   ]

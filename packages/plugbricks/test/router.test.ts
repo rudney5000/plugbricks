@@ -195,6 +195,7 @@ describe("rendering rules on a hand-made plan", () => {
     subgraphs,
     external: [],
     hostGateway: false,
+    address: "127.0.0.1",
     allowedOrigins: ["http://127.0.0.1:4000"],
   });
 

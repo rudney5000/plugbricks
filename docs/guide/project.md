@@ -30,7 +30,7 @@ A brick may also declare `tags` (`api`, `graphql`, `database`, `queue`, …) in 
 
 `plugbricks` keeps these in a project:
 
-- `platform.json` — what you want: installed bricks and where each came from, and `router.port` (default 4000, 1024 to 65535): the port the router is published on, on `127.0.0.1` only, with Docker Compose, and the port of its ClusterIP Service on Kubernetes.
+- `platform.json` — what you want: installed bricks and where each came from, and `router.port` (default 4000, 1024 to 65535): the port the router is published on, on `127.0.0.1` unless `router.address` says otherwise, with Docker Compose, and the port of its ClusterIP Service on Kubernetes. `router.tls`, `router.address`, `router.gateway` and `router.allowedOrigins` open it to clients ([running](./running.md#clients-outside-this-machine-tls-and-an-entry-point)).
 - `platform.lock` — what was resolved: versions, an integrity hash per brick, which brick provides each capability, wait settings with their defaults made explicit, the volumes kept after a removal (`retainedVolumes`) and the volumes marked for deletion (`pendingDeletion`). A driver deletes only the volumes in `pendingDeletion`, and only with `up --prune-volumes` (milestone 3); see the [decisions](../decisions.md). Deterministic: the same `add` twice leaves identical files.
 - `.platform/bricks/<name>/` — a copy of each installed brick; `status` reports a copy that was edited.
 - `.generated/<runtime>/` — what `generate` (and `up`) writes from the lock and the copies: `compose/compose.yaml`, or `k8s/namespace.yaml` and `k8s/resources.yaml`, and `router-config.json` beside them when an installed brick serves a subgraph. Never edited, never committed (the folder ignores itself).

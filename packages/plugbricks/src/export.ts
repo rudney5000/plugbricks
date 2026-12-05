@@ -7,6 +7,7 @@ import {
   renderK8sSecret,
   secretName,
   K8S_EXTERNAL_SECRET_FILE,
+  K8S_ROUTE_FILE,
   K8S_NAMESPACE_FILE,
   K8S_RESOURCES_FILE,
 } from "./drivers/k8s.js";
@@ -14,6 +15,7 @@ import { writeFileAtomic } from "./fsutil.js";
 import { issue } from "./issues.js";
 import { planProject, type Plan } from "./plan.js";
 import { registryConfigs } from "./registries.js";
+import { checkRouterRuntime, DEFAULT_ROUTER_ADDRESS } from "./router-access.js";
 import { PlugbricksError, readProject } from "./platform.js";
 import { COMPOSE_ENV_FILE, k8sPlacement, type Runtime } from "./runtime.js";
 import { readSecrets, writePrivateFile } from "./secrets.js";
@@ -81,6 +83,9 @@ export function exportPlatform(
 ): ExportResult {
   const project = readProject(root);
   const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, { namespace: opts.namespace }) : {});
+  checkRouterRuntime(plan, runtime);
+  // The router's key stays on this machine, and the user it runs as is this machine's (D56): the copy brings its own TLS.
+  if (runtime === "compose" && plan.router?.tls) throw new PlugbricksError([issue("EXPORT_ROUTER_TLS", "", {})]);
   const dir = resolve(out);
   checkTarget(project.root, dir);
 
@@ -148,6 +153,8 @@ export function exportPlatform(
     put(K8S_RESOURCES_FILE.slice(".generated/k8s/".length), files[K8S_RESOURCES_FILE]);
     // The ExternalSecret (D54, stage 2) holds no value: only where the values are.
     if (files[K8S_EXTERNAL_SECRET_FILE]) put(K8S_EXTERNAL_SECRET_FILE.slice(".generated/k8s/".length), files[K8S_EXTERNAL_SECRET_FILE]);
+    // The entry point for clients (D56): the HTTPRoute to the company's Gateway.
+    if (files[K8S_ROUTE_FILE]) put(K8S_ROUTE_FILE.slice(".generated/k8s/".length), files[K8S_ROUTE_FILE]);
     // The pull Secrets of the registries (D51) go with the other secrets: their values with --with-secrets only.
     if ((!external && names.length) || plan.registries?.length) {
       if (opts.withSecrets) {
@@ -206,7 +213,9 @@ export function exportReadme(plan: Plan, runtime: Runtime, o: { withSecrets: boo
       "docker compose down        # stop it; the volumes are kept",
       "```",
       "",
-      `The router is published on 127.0.0.1 only${plan.router ? ` (port ${plan.router.port})` : ""}: change the \`ports\` of \`compose.yaml\` to open it, and put your own proxy with TLS in front of it.`,
+      plan.router && plan.router.address !== DEFAULT_ROUTER_ADDRESS
+        ? `The router is published on ${plan.router.address}, port ${plan.router.port}.`
+        : `The router is published on 127.0.0.1 only${plan.router ? ` (port ${plan.router.port})` : ""}: change the \`ports\` of \`compose.yaml\` to open it, and put your own proxy with TLS in front of it.`,
       "",
     );
   } else {
@@ -225,6 +234,8 @@ export function exportReadme(plan: Plan, runtime: Runtime, o: { withSecrets: boo
         `kubectl wait --namespace ${plan.namespace} externalsecret/${plan.existingSecret} --for=condition=Ready --timeout=60s`,
       );
     steps.push("kubectl apply -f resources.yaml");
+    const gateway = plan.router?.gateway;
+    if (gateway) steps.push("kubectl apply -f route.yaml");
     lines.push(
       `Everything lives in the namespace \`${plan.namespace}\`${namespaceGiven(plan) ? ", which must exist already" : ""}. ${
         filled
@@ -244,7 +255,9 @@ export function exportReadme(plan: Plan, runtime: Runtime, o: { withSecrets: boo
       ...steps,
       "```",
       "",
-      "Nothing is exposed outside the cluster: the router is a `ClusterIP` Service. Add your own Ingress, with TLS, in front of it.",
+      gateway
+        ? `Clients call \`https://${gateway.hostname}/graphql\`: \`route.yaml\` attaches the router to the Gateway \`${gateway.namespace ? `${gateway.namespace}/` : ""}${gateway.name}\`, which holds the certificate and must allow routes from \`${plan.namespace}\`. Only \`/graphql\` goes to the router.`
+        : "Nothing is exposed outside the cluster: the router is a `ClusterIP` Service. Attach it to your Gateway (`router.gateway` in platform.json), or put your own entry point, with TLS, in front of it.",
       "",
     );
   }

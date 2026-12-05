@@ -9,6 +9,7 @@ import {
   type Value,
 } from "../plan.js";
 import { isText, PlugbricksError } from "../platform.js";
+import { GATEWAY_API, ROUTER_PUBLIC_PATH } from "../router-access.js";
 import { toYaml, toYamlDocuments, type Yaml } from "../yaml.js";
 import {
   NETWORK_CA_ANNOTATION,
@@ -43,6 +44,8 @@ export const K8S_RESOURCES_FILE = ".generated/k8s/resources.yaml";
 export const K8S_EXTERNAL_SECRET_FILE = ".generated/k8s/external-secret.yaml";
 /** The API of the External Secrets Operator that plugbricks renders: v1beta1 is no longer served since 0.17.0. */
 export const EXTERNAL_SECRETS_API = "external-secrets.io/v1";
+/** The HTTPRoute that attaches the router to the company's Gateway (D56): applied apart, since its API is not built in. */
+export const K8S_ROUTE_FILE = ".generated/k8s/route.yaml";
 /** The Secret manifest holds the secret values, so it lives in .secrets/, never in .generated/. */
 export const K8S_SECRET_FILE = ".secrets/k8s-secret.yaml";
 export const K8S_SECRET_NAME = "plugbricks-secrets";
@@ -412,6 +415,32 @@ export function externalSecretDoc(plan: Plan): Yaml | undefined {
 }
 
 /**
+ * The HTTPRoute of router.gateway (D56): the Gateway's listener for the host name sends /graphql, and nothing else, to
+ * the router's Service. The Gateway holds the certificate; the router's health endpoints stay inside the cluster.
+ */
+export function routeDoc(plan: Plan): Yaml | undefined {
+  const r = plan.router;
+  if (!r?.gateway) return undefined;
+  const g = r.gateway;
+  return {
+    apiVersion: GATEWAY_API,
+    kind: "HTTPRoute",
+    metadata: routerMeta(plan, r.name),
+    spec: {
+      parentRefs: [
+        {
+          name: g.name,
+          ...(g.namespace !== undefined ? { namespace: g.namespace } : {}),
+          ...(g.sectionName !== undefined ? { sectionName: g.sectionName } : {}),
+        },
+      ],
+      hostnames: [g.hostname],
+      rules: [{ matches: [{ path: { type: "Exact", value: ROUTER_PUBLIC_PATH } }], backendRefs: [{ name: r.name, port: r.port }] }],
+    },
+  };
+}
+
+/**
  * plan -> Kubernetes manifests, in the namespace named after the platform. One Deployment and
  * one Service per service; before a consumer's container starts, its init containers wait for
  * each required capability (wait: healthy) and run the provision task. Volumes are
@@ -459,6 +488,7 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
     ...(namespaceGiven(plan) ? {} : { [K8S_NAMESPACE_FILE]: header + toYaml(namespace) }),
     [K8S_RESOURCES_FILE]: header + (docs.length ? toYamlDocuments(docs) : "# No brick installed.\n"),
     ...(externalSecretDoc(plan) ? { [K8S_EXTERNAL_SECRET_FILE]: header + toYaml(externalSecretDoc(plan)!) } : {}),
+    ...(routeDoc(plan) ? { [K8S_ROUTE_FILE]: header + toYaml(routeDoc(plan)!) } : {}),
     ...(plan.router ? { [K8S_ROUTER_CONFIG_FILE]: plan.router.config } : {}),
   };
 }

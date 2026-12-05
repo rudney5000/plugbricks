@@ -214,6 +214,22 @@ jobs:
           done
           echo "PLUGBRICKS_E2E_EXTERNAL_SECRETS=1" >> "$GITHUB_ENV"
 
+      # The CustomResourceDefinitions of the Gateway API, for the HTTPRoute of D56 (the network shard only): the release
+      # manifest pinned in tools.json, checked against its sha256 before it is applied. It holds no image and no controller.
+      - name: Install the Gateway API CRDs (sha256 from tools.json)
+        if: matrix.shard == 'network'
+        run: |
+          file="$RUNNER_TEMP/gateway-api.yaml"
+          pin() { node -p "require('./tools.json').$1"; }
+          curl --fail --silent --show-error --location --output "$file" "$(pin 'manifests["gateway-api"].url')"
+          echo "$(pin 'manifests["gateway-api"].sha256')  $file" | sha256sum --check --strict -
+          if grep -q "image:" "$file"; then echo "the manifest holds an image"; exit 1; fi
+          k() { kubectl --kubeconfig "$PLUGBRICKS_K8S_KUBECONFIG" --context "$PLUGBRICKS_K8S_CONTEXT" "$@"; }
+          # k3s's Traefik may have installed an older copy: these CRDs take over its fields.
+          k apply --server-side --force-conflicts --filename "$file"
+          k wait --for=condition=Established crd/httproutes.gateway.networking.k8s.io --timeout=60s
+          echo "PLUGBRICKS_E2E_GATEWAY_API=1" >> "$GITHUB_ENV"
+
       # One retry, for these tests only: the first call from a pod to a Service that has just been created can fail on a
       # cluster whose network is not yet programmed, and a failed run costs six minutes. A test that failed twice fails the
       # job; one that passed on its second try is named in the next step, as a warning, so that it is never hidden.

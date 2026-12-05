@@ -98,6 +98,11 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   (D55).
   On Docker Compose those consumers are given `host.docker.internal`, for a server on the machine itself, and `doctor` checks
   each address given (a `localhost` refused; the server tried from this machine, by host and port only) (D55).
+- The router in front of clients: on Kubernetes, `router.gateway` attaches it to the company's Gateway with an `HTTPRoute`
+  (`/graphql` only, for one host name), applied and taken away by `up`, deleted by `down`, checked by `doctor`; on Docker
+  Compose, `router.tls` makes it serve HTTPS only with a certificate and key of the project (read in place, the router running
+  as the key's owner), and `router.address` publishes it beyond this machine, never without TLS; `router.allowedOrigins` adds
+  the origins of pages served elsewhere (D56).
 
 ### Writing a service
 

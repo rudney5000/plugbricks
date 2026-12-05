@@ -1,4 +1,5 @@
 import type { Plan, PlanService, Value } from "../plan.js";
+import { ROUTER_TLS_CERTIFICATE_PATH, ROUTER_TLS_KEY_PATH } from "../router-access.js";
 
 /**
  * Shell script run by every wait task (Compose) and wait init container (Kubernetes). It runs the
@@ -93,8 +94,16 @@ export const ROUTER_AUTH_PATH = `${ROUTER_CONFIG_DIR}/${ROUTER_AUTH_FILE}`;
  * tokens (D19), CONFIG_PATH to its router.yaml ("Values in the config file have higher priority than environment
  * variables", logged by the router 0.372.0).
  */
-export function routerEnv(allowedOrigins: string[], auth = false): Record<string, string> {
-  const env = { ...ROUTER_ENV, CORS_ALLOW_ORIGINS: allowedOrigins.join(","), ...(auth ? { CONFIG_PATH: ROUTER_AUTH_PATH } : {}) };
+export function routerEnv(allowedOrigins: string[], auth = false, tls = false): Record<string, string> {
+  const env = {
+    ...ROUTER_ENV,
+    CORS_ALLOW_ORIGINS: allowedOrigins.join(","),
+    ...(auth ? { CONFIG_PATH: ROUTER_AUTH_PATH } : {}),
+    // Compose with router.tls (D56): HTTPS only, a plain HTTP request is refused (checked with the router 0.372.0).
+    ...(tls
+      ? { TLS_SERVER_ENABLED: "true", TLS_SERVER_CERT_FILE: ROUTER_TLS_CERTIFICATE_PATH, TLS_SERVER_KEY_FILE: ROUTER_TLS_KEY_PATH }
+      : {}),
+  };
   return Object.fromEntries(Object.entries(env).sort(([a], [b]) => a.localeCompare(b)));
 }
 
@@ -112,7 +121,7 @@ export function serviceEnv(s: PlanService, plan: Plan, internalGraphql: string):
   const env: Record<string, Value> = {
     ...s.env,
     GRAPHQL_URL: [internalGraphql],
-    PUBLIC_GRAPHQL_URL: [`http://127.0.0.1:${plan.router.port}/graphql`],
+    PUBLIC_GRAPHQL_URL: [`${plan.router.tls ? "https" : "http"}://127.0.0.1:${plan.router.port}/graphql`],
   };
   return Object.fromEntries(Object.entries(env).sort(([a], [b]) => a.localeCompare(b)));
 }

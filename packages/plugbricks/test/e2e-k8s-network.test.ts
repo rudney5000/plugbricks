@@ -2,11 +2,24 @@
 // HTTPS server signed by a company authority made here, a probe, a subgraph that runs elsewhere), with what is Kubernetes':
 // the bundle in a ConfigMap mounted in every pod, the names of the cluster in NO_PROXY, and readiness probes that must keep
 // passing with the proxy set (the wget of BusyBox sends even localhost to the proxy when http_proxy is set).
-import { readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { through, until } from "./helpers/graphql.js";
-import { cleanUpAfterAll, cli, kc, project, ready, viaRouter, why, workRoot } from "./helpers/k8s-e2e.js";
+import {
+  cleanUpAfterAll,
+  cli,
+  context,
+  kc,
+  kubeconfig,
+  loadImage,
+  pkg,
+  project,
+  ready,
+  viaRouter,
+  why,
+  workRoot,
+} from "./helpers/k8s-e2e.js";
 import { company, GIVEN_SCRIPT, openssl, OUTSIDE_SCRIPT, PROXY, SECURE_SCRIPT, writeNetworkLab } from "./helpers/network-lab.js";
 import { readCaBundle } from "../src/network.js";
 
@@ -104,6 +117,61 @@ describe("company networks on Kubernetes (D63)", () => {
       );
 
       expect(cli(work, ["down"]).code).toBe(0);
+    },
+    900_000,
+  );
+});
+
+/** Whether CI installed the Gateway API's CRDs into the cluster (the network shard does, from tools.json). */
+const gatewayApi = process.env.PLUGBRICKS_E2E_GATEWAY_API === "1";
+const noGatewayApi = gatewayApi ? "" : " (skipped: the Gateway API is not installed; CI installs its CRDs)";
+
+describe("the router in front of clients on Kubernetes (D56)", () => {
+  it.skipIf(!ready || !gatewayApi)(
+    `attaches the router to the company's Gateway with an HTTPRoute, for /graphql only, and takes it away${why}${noGatewayApi}`,
+    () => {
+      const ns = "pbtest-k8s-gateway";
+      loadImage("orders-api");
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const file = join(work, "platform.json");
+      const set = (gateway: Record<string, string> | undefined) => {
+        const platform = JSON.parse(readFileSync(file, "utf8"));
+        platform.router = { ...platform.router, gateway };
+        if (gateway === undefined) delete platform.router.gateway;
+        writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      };
+      // The company's Gateway, in its own namespace; no controller runs in this cluster, so nobody answers the route.
+      set({ name: "edge", namespace: "infra", sectionName: "https", hostname: "api.example.test" });
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const route = kc(["--namespace", ns, "get", "httproutes.gateway.networking.k8s.io", "router", "--output", "json"]);
+      expect(route.status, route.stderr).toBe(0);
+      const spec = (JSON.parse(route.stdout) as { spec: Record<string, unknown> }).spec;
+      expect(spec).toMatchObject({
+        parentRefs: [{ name: "edge", namespace: "infra", sectionName: "https" }],
+        hostnames: ["api.example.test"],
+        rules: [{ matches: [{ path: { type: "Exact", value: "/graphql" } }], backendRefs: [{ name: "router", port: 4000 }] }],
+      });
+      // doctor sees the API, and that no Gateway answered the route yet.
+      const doctor = cli(work, ["doctor", "--runtime", "k8s", "--context", context, "--kubeconfig", kubeconfig]);
+      expect(doctor.out).toContain("no answer from infra/edge yet");
+
+      // Without router.gateway, up takes the route away; down takes it away too.
+      set(undefined);
+      expect(cli(work, ["up"]).code).toBe(0);
+      expect(kc(["--namespace", ns, "get", "httproutes.gateway.networking.k8s.io", "--output", "name"]).stdout.trim()).toBe("");
+      set({ name: "edge", namespace: "infra", hostname: "api.example.test" });
+      expect(cli(work, ["up"]).code).toBe(0);
+      expect(cli(work, ["down"]).code).toBe(0);
+      expect(kc(["--namespace", ns, "get", "httproutes.gateway.networking.k8s.io", "--output", "name"]).stdout.trim()).toBe("");
+      console.log("gateway: the HTTPRoute applied for /graphql only, then taken away by up and by down");
     },
     900_000,
   );
