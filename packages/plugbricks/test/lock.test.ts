@@ -18,6 +18,8 @@ function cli(args: string[]): { code: number; out: string; err: string } {
   return { code, out: out.join("\n"), err: err.join("\n") };
 }
 
+/** Another process: never this one, whose pid on a fresh CI machine can be any small number, 4242 included. */
+const OTHER = process.pid === 4242 ? 4243 : 4242;
 const holderOf = (pid: number, command = "up") => JSON.stringify({ pid, command, since: "2026-11-19T12:00:00.000Z" });
 
 /** Another process that holds the lock, the way a running `plugbricks up` would: it writes its own pid, then waits. */
@@ -64,19 +66,21 @@ describe("the platform lock (one changing command at a time)", () => {
   });
 
   it("refuses with PLATFORM_BUSY while a living process holds it, and leaves that lock alone", () => {
-    writeFileSync(lockFile, holderOf(4242));
+    writeFileSync(lockFile, holderOf(OTHER));
     let ran = false;
     expect(() => withPlatformLock(root, "down", () => (ran = true), { isAlive: () => true })).toThrow(
       expect.objectContaining({
-        issues: [expect.objectContaining({ code: "PLATFORM_BUSY", params: expect.objectContaining({ pid: "4242", command: "up" }) })],
+        issues: [
+          expect.objectContaining({ code: "PLATFORM_BUSY", params: expect.objectContaining({ pid: String(OTHER), command: "up" }) }),
+        ],
       }),
     );
     expect(ran).toBe(false);
-    expect(readFileSync(lockFile, "utf8")).toBe(holderOf(4242));
+    expect(readFileSync(lockFile, "utf8")).toBe(holderOf(OTHER));
   });
 
   it("takes over the lock of a process that no longer exists", () => {
-    writeFileSync(lockFile, holderOf(4242));
+    writeFileSync(lockFile, holderOf(OTHER));
     expect(withPlatformLock(root, "up", () => readLockHolder(root)?.pid, { isAlive: () => false })).toBe(process.pid);
     expect(existsSync(lockFile)).toBe(false);
   });
@@ -89,8 +93,8 @@ describe("the platform lock (one changing command at a time)", () => {
   });
 
   it("does not remove a lock another process took over meanwhile", () => {
-    withPlatformLock(root, "up", () => writeFileSync(lockFile, holderOf(4242)));
-    expect(readLockHolder(root)?.pid).toBe(4242);
+    withPlatformLock(root, "up", () => writeFileSync(lockFile, holderOf(OTHER)));
+    expect(readLockHolder(root)?.pid).toBe(OTHER);
   });
 
   it("does not lock a folder without platform.json: the command reports it", () => {
