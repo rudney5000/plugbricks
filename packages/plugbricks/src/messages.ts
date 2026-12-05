@@ -93,6 +93,10 @@ export const MESSAGES = {
     'the Secret "{secret}" (kubernetes.secret in platform.json) does not exist in the namespace {namespace}: create it with your own tools (External Secrets, a CSI driver, kubectl), with the keys that "plugbricks secrets list --runtime k8s" names; nothing was started',
   K8S_SECRET_KEYS_MISSING:
     'the Secret "{secret}" in the namespace {namespace} lacks {count} key(s): {names}; "plugbricks secrets list --runtime k8s" names every key the platform reads; nothing was started',
+  K8S_EXTERNAL_SECRETS_NOT_INSTALLED:
+    'the cluster does not know the kind ExternalSecret of {api} (kubernetes.externalSecret in platform.json): install the External Secrets Operator, 0.17 or later, or create the Secret "{secret}" with your own tools and remove kubernetes.externalSecret; nothing was started',
+  K8S_EXTERNAL_SECRET_NOT_READY:
+    'the ExternalSecret "{secret}" in the namespace {namespace} did not fill its Secret within {seconds} s{detail}; check the {storeKind} "{store}" and that "{key}" in the vault holds every property that "plugbricks secrets list --runtime k8s" names; nothing was started',
   K8S_CONTEXT_REFUSED:
     'context "{context}" is refused: it is the name of the protected cluster "platform" (k3d calls its context "k3d-platform"), which plugbricks must not modify by accident; if you really mean it, add --allow-context {context}',
   K8S_KUBECONFIG_NOT_FOUND: "kubeconfig file {path} does not exist or is not a file",

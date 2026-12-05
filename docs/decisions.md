@@ -2854,9 +2854,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D54. Secrets from a vault, not only from a file
 
-- **Status:** accepted and implemented (2026-12-04), stage 1: a Secret that the company creates, on Kubernetes. Left: the
-  `ExternalSecret` mode, the rotation (`plugbricks secrets rotate`) and SOPS for Compose, each its own stage. Proposed on
-  2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
+- **Status:** accepted and implemented (2026-12-04), stage 1: a Secret that the company creates, on Kubernetes. Stage 2, the
+  `ExternalSecret` that fills it, implemented on 2026-12-05. Left: the rotation (`plugbricks secrets rotate`) and SOPS for
+  Compose, each its own stage. Proposed on 2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
 - **Context:** the passwords plugbricks generates are written to `.secrets/secrets.env` and `.secrets/k8s-secret.yaml`,
   restricted to the user (D6). This is right on a laptop; in production a company keeps secrets in a vault (HashiCorp
   Vault, a cloud secret manager), rotates them, and does not let them sit in a file of a working copy.
@@ -2880,14 +2880,41 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     brick changes (the open question of the proposal, how a provision task reads a value it no longer generates, has this
     answer: as it always did). It works with any operator and does not depend on a version of a CRD.
 - **Left, and why.**
-  - **`ExternalSecret`.** `external-secrets.io/v1beta1` is no longer served since External Secrets 0.17.0: it would be
-    `external-secrets.io/v1`, to render next to a SecretStore name, and the cluster must have the operator. It comes on top of
-    this stage (an `ExternalSecret` that creates the Secret named here). Not verified against a real operator.
+  - ~~**`ExternalSecret`.**~~ Done on 2026-12-05, stage 2 below.
   - **Rotation.** It changes passwords of running services and restarts them: its own decision and tests.
   - **SOPS for Compose.** An external tool to install and check in `doctor`: when someone needs it.
   - ~~**`doctor`** does not check the Secret yet (`up` does).~~ Done on 2026-12-04: `doctor` reads the names of its keys as `up`
     does (the same function), and says that it is missing, which keys it lacks (a `problem`, with `secrets list` as the fix),
     or that it cannot be read (a `warning`: the account may not get secrets). Checked in `test/existing-secret.test.ts`.
+- **Stage 2: the `ExternalSecret` (2026-12-05, the recommendations).** On top of stage 1, not instead of it: the pods still read
+  the Secret that `kubernetes.secret` names, and `kubernetes.externalSecret` says where its values come from.
+  - **`kubernetes.externalSecret: { store, storeKind?, key, refreshInterval? }`**, which the schema refuses without
+    `kubernetes.secret`. `generate --runtime k8s` writes `.generated/k8s/external-secret.yaml`: an `ExternalSecret` of
+    `external-secrets.io/v1` (v1beta1 is no longer served since 0.17.0), named as the Secret, with the platform's labels,
+    `target.creationPolicy: Owner` (the operator creates the Secret and owns it), and **one `data` entry per variable**, read
+    from the property of that name of `key`. Not `dataFrom.extract`: a property missing in the vault is then the operator's
+    error, named, instead of a key that `up` finds missing after the fact; and no other property of the vault is copied.
+    `storeKind` is `SecretStore` (of the namespace) by default or `ClusterSecretStore`; `refreshInterval` is `1h` by default,
+    a Go duration. Nothing is rendered when the platform reads no secret.
+  - **`up` applies it first, then waits** (`kubectl wait --for=condition=Ready`, 60 s in all) and reads the names of the keys
+    of the Secret, as in stage 1. An `ExternalSecret` that was `Ready` before this apply may not have read a new property yet,
+    so the keys are looked at again every 2 s until the deadline. A cluster without the operator (`no matches for kind`) is
+    `K8S_EXTERNAL_SECRETS_NOT_INSTALLED`; an `ExternalSecret` that the operator cannot fill is `K8S_EXTERNAL_SECRET_NOT_READY`
+    with the message of its `Ready` condition. Both refuse with nothing of the platform started.
+  - **`down` keeps it**, as it keeps every secret: deleting it would delete the Secret it owns. Removing
+    `kubernetes.externalSecret` leaves the last one in the cluster, for the company to delete.
+  - **`doctor`** checks that the cluster serves `external-secrets.io/v1` (`kubectl api-versions`, which any account may read),
+    reads the `Ready` condition of the `ExternalSecret` once `up` has applied it, and asks `kubectl auth can-i` for get,
+    create, patch and watch on `externalsecrets.external-secrets.io`. Before the first `up`, a Secret not there yet is not a
+    problem: `up` creates it. `secrets list` names the key and the store; an export holds the file, and its README applies and
+    waits for it before `resources.yaml`.
+  - **Checked.** `test/external-secret.test.ts` (the rendering, the schema's refusals, the order and the waits of `up`, its two
+    refusals, a property copied late, `down`, `secrets list`, the export, `doctor`, with a fake kubectl), and in
+    `test/e2e-k8s-secrets.test.ts` on a real k3d cluster with the operator v2.15.0 that CI installs (its release manifest and
+    image pinned in `tools.json`, by sha256 and by digest), its fake provider standing for the vault: `up` refuses while the
+    store is missing, then the pod reads the vault's value, the Secret is owned by the `ExternalSecret`, and `down` keeps both.
+    In the operator's source (v2.15.0), the fake provider reads a `property` from the JSON value, as the cloud providers do.
+  - **Not tested.** A real vault (Vault, a cloud secret manager): what differs is the store, which is the company's.
 - **Options considered.** `ExternalSecret` first, as proposed (tied to one operator and to its API version); both modes at once
   (a larger first stage).
 - **Checked.** `test/existing-secret.test.ts` (rendering, nothing written, the checks of `up` with a fake kubectl, the listing,

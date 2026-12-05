@@ -54,13 +54,24 @@ export interface Platform {
   /** The registries pulled from with credentials, and the name of each one's credentials in .secrets/registries/ (D51). */
   registries?: Record<string, { secret?: string }>;
   /** Kubernetes: an existing namespace to use as it is, and the prefix "<name>-" on every runtime name (D52). */
-  kubernetes?: { namespace?: string; secret?: string };
+  kubernetes?: { namespace?: string; secret?: string; externalSecret?: ExternalSecretSettings };
   /** A mirror per source registry, and whether only the listed registries are allowed (D51). */
   images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };
   /** The way out of a company network (D63): a proxy and a bundle of certification authorities, given to every container. */
   network?: NetworkSettings;
   /** webPort: the loopback port of a web brick's pages (D17), written by add. */
   bricks: Record<string, { source: string; enabled?: boolean; webPort?: number; external?: boolean }>;
+}
+
+/**
+ * An ExternalSecret of the External Secrets Operator (D54, stage 2) that fills the Secret named by kubernetes.secret: from
+ * `key`, one property per variable, of the SecretStore (or ClusterSecretStore) `store` that the company set up.
+ */
+export interface ExternalSecretSettings {
+  store: string;
+  storeKind?: "SecretStore" | "ClusterSecretStore";
+  key: string;
+  refreshInterval?: string;
 }
 
 /** Whether a brick's capabilities are served by a system of the company's, not run here (D55). Only an own key is read. */

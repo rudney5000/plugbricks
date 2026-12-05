@@ -1,7 +1,7 @@
 // `plugbricks secrets list` (D54): the secrets the platform reads, by the name of the variable, and where they come from.
 // On Kubernetes with a Secret the company creates (platform.json kubernetes.secret), these are the keys that Secret must
 // hold; otherwise they are the lines plugbricks generates into .secrets/secrets.env. Read-only: nothing is created, and no
-// value is read or printed.
+// value is read or printed. With an ExternalSecret (D54, stage 2), they are the properties of the key in the company's vault.
 import { planProject } from "./plan.js";
 import { readProject } from "./platform.js";
 import { k8sPlacement, type K8sTarget, type Runtime } from "./runtime.js";
@@ -13,6 +13,8 @@ export interface SecretsList {
   source: "file" | "existing-secret";
   /** Kubernetes with a Secret of the company's: its name and namespace. */
   secret?: { name: string; namespace: string };
+  /** The ExternalSecret that fills that Secret (D54, stage 2): the store and the key in the vault, one property per secret. */
+  externalSecret?: { store: string; storeKind: string; key: string };
   /**
    * Each secret: the variable (and key) the pods read, and what it is. `given`: the company gives its value (D55, a
    * provider served elsewhere); plugbricks never generates it.
@@ -27,7 +29,14 @@ export function listSecrets(root: string, runtime: Runtime, target?: K8sTarget):
     .map((s) => ({ name: s.env, what: s.key, given: s.given === true }))
     .sort((a, b) => a.name.localeCompare(b.name));
   if (runtime === "k8s" && plan.existingSecret !== undefined) {
-    return { runtime, source: "existing-secret", secret: { name: plan.existingSecret, namespace: plan.namespace }, secrets };
+    const es = plan.externalSecret;
+    return {
+      runtime,
+      source: "existing-secret",
+      secret: { name: plan.existingSecret, namespace: plan.namespace },
+      ...(es ? { externalSecret: { store: es.store, storeKind: es.storeKind, key: es.key } } : {}),
+      secrets,
+    };
   }
   return { runtime, source: "file", secrets };
 }
@@ -38,7 +47,10 @@ export function secretsListText(list: SecretsList): string[] {
   const rows = (items: SecretsList["secrets"]) => items.map((s) => `  ${s.name.padEnd(width)}  ${s.what}`);
   const given = list.secrets.filter((s) => s.given);
   if (list.source === "existing-secret") {
-    const head = `The Secret "${list.secret!.name}" in the namespace ${list.secret!.namespace} must hold ${list.secrets.length || "no"} key(s); you create it, plugbricks writes none:`;
+    const es = list.externalSecret;
+    const head = es
+      ? `The key "${es.key}" of the ${es.storeKind} "${es.store}" must hold ${list.secrets.length || "no"} propert${list.secrets.length === 1 ? "y" : "ies"}; the ExternalSecret that up applies copies them into the Secret "${list.secret!.name}" in the namespace ${list.secret!.namespace}:`
+      : `The Secret "${list.secret!.name}" in the namespace ${list.secret!.namespace} must hold ${list.secrets.length || "no"} key(s); you create it, plugbricks writes none:`;
     return [
       head,
       ...rows(list.secrets),

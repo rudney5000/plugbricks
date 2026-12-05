@@ -1,7 +1,15 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { exportedScriptsDir, renderCompose } from "./drivers/compose.js";
-import { namespaceGiven, renderK8s, renderK8sSecret, secretName, K8S_NAMESPACE_FILE, K8S_RESOURCES_FILE } from "./drivers/k8s.js";
+import {
+  namespaceGiven,
+  renderK8s,
+  renderK8sSecret,
+  secretName,
+  K8S_EXTERNAL_SECRET_FILE,
+  K8S_NAMESPACE_FILE,
+  K8S_RESOURCES_FILE,
+} from "./drivers/k8s.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { issue } from "./issues.js";
 import { planProject, type Plan } from "./plan.js";
@@ -138,6 +146,8 @@ export function exportPlatform(
     // A namespace that is given exists already (D52): no namespace.yaml.
     if (files[K8S_NAMESPACE_FILE]) put(K8S_NAMESPACE_FILE.slice(".generated/k8s/".length), files[K8S_NAMESPACE_FILE]);
     put(K8S_RESOURCES_FILE.slice(".generated/k8s/".length), files[K8S_RESOURCES_FILE]);
+    // The ExternalSecret (D54, stage 2) holds no value: only where the values are.
+    if (files[K8S_EXTERNAL_SECRET_FILE]) put(K8S_EXTERNAL_SECRET_FILE.slice(".generated/k8s/".length), files[K8S_EXTERNAL_SECRET_FILE]);
     // The pull Secrets of the registries (D51) go with the other secrets: their values with --with-secrets only.
     if ((!external && names.length) || plan.registries?.length) {
       if (opts.withSecrets) {
@@ -208,15 +218,26 @@ export function exportReadme(plan: Plan, runtime: Runtime, o: { withSecrets: boo
           ? "kubectl apply -f secret.yaml"
           : "kubectl apply -f secret.yaml        # after copying secret.example.yaml and replacing every " + EXAMPLE_SECRET_VALUE,
       );
+    const filled = plan.externalSecret !== undefined && plan.existingSecret !== undefined && plan.secrets.length > 0;
+    if (filled)
+      steps.push(
+        "kubectl apply -f external-secret.yaml",
+        `kubectl wait --namespace ${plan.namespace} externalsecret/${plan.existingSecret} --for=condition=Ready --timeout=60s`,
+      );
     steps.push("kubectl apply -f resources.yaml");
     lines.push(
       `Everything lives in the namespace \`${plan.namespace}\`${namespaceGiven(plan) ? ", which must exist already" : ""}. ${
-        plan.existingSecret !== undefined
-          ? `The secrets are read from the Secret \`${secretName(plan)}\`, which you create before applying \`resources.yaml\` (it is not in this folder). It must hold these keys: ${plan.secrets
+        filled
+          ? `The secrets are read from the Secret \`${secretName(plan)}\`, which the ExternalSecret of \`external-secret.yaml\` creates: the External Secrets Operator (0.17 or later) must run in the cluster, and the key \`${plan.externalSecret!.key}\` of the ${plan.externalSecret!.storeKind} \`${plan.externalSecret!.store}\` must hold these properties: ${plan.secrets
               .map((s) => `\`${s.env}\``)
               .sort()
               .join(", ")}.`
-          : `The secrets are read from the Secret \`${secretName(plan)}\`.`
+          : plan.existingSecret !== undefined
+            ? `The secrets are read from the Secret \`${secretName(plan)}\`, which you create before applying \`resources.yaml\` (it is not in this folder). It must hold these keys: ${plan.secrets
+                .map((s) => `\`${s.env}\``)
+                .sort()
+                .join(", ")}.`
+            : `The secrets are read from the Secret \`${secretName(plan)}\`.`
       }`,
       "",
       "```sh",

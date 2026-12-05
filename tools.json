@@ -109,6 +109,21 @@
       "tag": "0.372.0",
       "digest": "sha256:bfe6d89a89ab70975bc874dc234600fe5a6ba6d9498485465a31be4c5b9d0205",
       "reference": "ghcr.io/wundergraph/cosmo/router:0.372.0@sha256:bfe6d89a89ab70975bc874dc234600fe5a6ba6d9498485465a31be4c5b9d0205"
+    },
+    "external-secrets": {
+      "repository": "ghcr.io/external-secrets/external-secrets",
+      "tag": "v2.15.0",
+      "digest": "sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+      "reference": "ghcr.io/external-secrets/external-secrets:v2.15.0@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31"
+    }
+  },
+  "manifests": {
+    "$comment": "Kubernetes manifests the end-to-end tests apply, each checked against its sha256 before it is applied. external-secrets: the External Secrets Operator (D54, stage 2), the release asset external-secrets.yaml of v2.15.0 (2026-11-10); the release publishes no checksum file, so the sha256 is the one of the file downloaded and read on 2026-12-05. Its image is replaced by images.external-secrets (the multi-architecture index digest read from ghcr.io on 2026-12-05) before it is applied. It installs into the namespace default.",
+    "external-secrets": {
+      "version": "v2.15.0",
+      "url": "https://github.com/external-secrets/external-secrets/releases/download/v2.15.0/external-secrets.yaml",
+      "sha256": "34cf25e951da2aeefe465e6767036272a1db1f713b9be6a1b7bc811ae9a739c2",
+      "image": "ghcr.io/external-secrets/external-secrets:v2.15.0"
     }
   }
 }

@@ -191,6 +191,29 @@ jobs:
           echo "PLUGBRICKS_K8S_CONTEXT=k3d-$CLUSTER" >> "$GITHUB_ENV"
           echo "PLUGBRICKS_K8S_KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
 
+      # The External Secrets Operator, for the ExternalSecret of D54 (the secrets shard only): the release manifest pinned in
+      # tools.json, checked against its sha256 before it is applied, with its image replaced by the digest pinned there too.
+      - name: Install the External Secrets Operator (sha256 and digest from tools.json)
+        if: matrix.shard == 'secrets'
+        run: |
+          file="$RUNNER_TEMP/external-secrets.yaml"
+          pin() { node -p "require('./tools.json').$1"; }
+          url=$(pin 'manifests["external-secrets"].url')
+          sha=$(pin 'manifests["external-secrets"].sha256')
+          tag=$(pin 'manifests["external-secrets"].image')
+          ref=$(pin 'images["external-secrets"].reference')
+          curl --fail --silent --show-error --location --output "$file" "$url"
+          echo "$sha  $file" | sha256sum --check --strict -
+          sed -i "s#image: $tag\$#image: $ref#" "$file"
+          if grep -q "image: $tag\$" "$file" || ! grep -q "image: $ref\$" "$file"; then echo "the image was not pinned"; exit 1; fi
+          k() { kubectl --kubeconfig "$PLUGBRICKS_K8S_KUBECONFIG" --context "$PLUGBRICKS_K8S_CONTEXT" "$@"; }
+          # Server-side: its CustomResourceDefinitions are too large for the annotation of a client-side apply.
+          k apply --server-side --filename "$file"
+          for d in external-secrets-cert-controller external-secrets-webhook external-secrets; do
+            k --namespace default rollout status "deployment/$d" --timeout=240s
+          done
+          echo "PLUGBRICKS_E2E_EXTERNAL_SECRETS=1" >> "$GITHUB_ENV"
+
       # One retry, for these tests only: the first call from a pod to a Service that has just been created can fail on a
       # cluster whose network is not yet programmed, and a failed run costs six minutes. A test that failed twice fails the
       # job; one that passed on its second try is named in the next step, as a warning, so that it is never hidden.

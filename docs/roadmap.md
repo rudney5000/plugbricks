@@ -235,7 +235,7 @@ services, the router, tokens and roles, and checks between them. What a company 
 | Run with the rights of one namespace | done (D52, accepted and implemented on 2026-11-29): `kubernetes.namespace`, `--namespace` | D52 |
 | Run behind its proxy and its certificate authority | done at run time (D63, accepted and implemented on 2026-12-04): `network.proxy`, `network.caCertificates`; left: what `create` builds | D63 |
 | One platform for development, staging and production | done for what `platform.json` holds (D53, accepted and implemented on 2026-12-04): `environments/<name>.json`, `--env`; left: the values of D54 and D57 | D53 |
-| Secrets in a vault, rotated | done on Kubernetes for a Secret the company creates (D54, accepted and implemented on 2026-12-04): `kubernetes.secret`, `secrets list`; left: `ExternalSecret`, rotation, SOPS | D54 |
+| Secrets in a vault, rotated | done on Kubernetes for a Secret the company creates (D54, accepted and implemented on 2026-12-04): `kubernetes.secret`, `secrets list`, and the `ExternalSecret` that fills it (2026-12-05); left: rotation, SOPS | D54 |
 | Its own database, object storage, cache, identity provider | done for a database, a cache or a bucket that the company runs and describes (D55, accepted and implemented on 2026-12-04): `bricks.<name>.external`; left: plugbricks creating the role and the database, and an identity provider | D55 |
 | TLS and an entry point for clients | loopback or `ClusterIP`, no TLS | D56 |
 | Kubernetes fit for production | one replica, no resources, no NetworkPolicy, 1Gi volumes | D57 |
