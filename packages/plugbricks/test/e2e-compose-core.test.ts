@@ -74,6 +74,87 @@ describe("Docker Compose driver against a real Docker engine", () => {
   );
 
   it.skipIf(!ready)(
+    `rotates a consumer's password and the superuser's: the old ones stop working, the platform runs with the new ones (D54)${why}`,
+    () => {
+      const name = "pbtest-rotate";
+      const work = project(name, ["shop"]);
+      for (const args of [["init", "--name", name], ["add", "postgres"], ["add", "shop"], ["up"]]) {
+        const r = cli(work, args);
+        expect(r.code, r.err).toBe(0);
+      }
+      const values = () =>
+        new Map(
+          readFileSync(join(work, ".secrets/secrets.env"), "utf8")
+            .split("\n")
+            .filter((l) => l.startsWith("PB_"))
+            .map((l) => l.split("=") as [string, string]),
+        );
+      // psql from the consumer's container, with a password given in the environment, never on the command line.
+      const connects = (user: string, password: string) =>
+        spawnSync(
+          "docker",
+          [
+            "compose",
+            "--project-name",
+            name,
+            "exec",
+            "-T",
+            "-e",
+            `PGPASSWORD=${password}`,
+            "shop-api",
+            "psql",
+            "-h",
+            "postgres-db",
+            "-U",
+            user,
+            "-d",
+            user === "postgres" ? "postgres" : "shop",
+            "-Atc",
+            "select 1",
+          ],
+          { encoding: "utf8" },
+        ).status === 0;
+      const viaUrl = () =>
+        spawnSync(
+          "docker",
+          ["compose", "--project-name", name, "exec", "-T", "shop-api", "sh", "-c", 'psql "$DATABASE_URL" -Atc "select current_user"'],
+          {
+            encoding: "utf8",
+          },
+        );
+
+      // 1. The consumer's password: set again by the provision task, which up runs once the value changed.
+      const consumer = "PB_POSTGRES__SHOP__CONSUMER_PASSWORD";
+      const old = values().get(consumer)!;
+      const rotated = cli(work, ["secrets", "rotate", "postgres/shop/consumer_password"]);
+      expect(rotated.code, rotated.err).toBe(0);
+      const next = values().get(consumer)!;
+      expect(next).not.toBe(old);
+      expect(connects("shop", next)).toBe(true);
+      expect(connects("shop", old)).toBe(false);
+      const q = viaUrl();
+      expect(q.stdout.trim(), q.stderr).toBe("shop");
+
+      // 2. The superuser's password, which only the first start applied: changed in the running database by the brick's command.
+      const superuser = "PB_POSTGRES__SUPERUSER_PASSWORD";
+      const oldSuper = values().get(superuser)!;
+      const again = cli(work, ["secrets", "rotate", superuser]);
+      expect(again.code, again.err).toBe(0);
+      const nextSuper = values().get(superuser)!;
+      expect(nextSuper).not.toBe(oldSuper);
+      expect(connects("postgres", nextSuper)).toBe(true);
+      expect(connects("postgres", oldSuper)).toBe(false);
+      expect(existsSync(join(work, ".secrets/rotation.env"))).toBe(false);
+      // The provision task logs in with the new one: a later up provisions again, and the consumer still connects.
+      const up = cli(work, ["up"]);
+      expect(up.code, up.err).toBe(0);
+      expect(viaUrl().stdout.trim()).toBe("shop");
+      expect(cli(work, ["down"]).code).toBe(0);
+    },
+    300_000,
+  );
+
+  it.skipIf(!ready)(
     `runs the orders API on its own database: data kept across down/up, no access to another consumer's database${why}`,
     () => {
       const repo = fileURLToPath(new URL("../../../", import.meta.url));

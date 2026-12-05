@@ -75,6 +75,9 @@
       }
     }
   },
+  "rotation": {
+    "consumer_password": "restart"
+  },
   "tags": [
     "queue"
   ]

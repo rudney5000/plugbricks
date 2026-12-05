@@ -163,6 +163,11 @@ describe("the guide", () => {
           manifest.services = [...base.services, { name: "db", image: "postgres:16.4-alpine", port: 5432 }];
           delete manifest.requires;
         }
+        // A rotation names secrets of the brick: the fragment's service reads each one.
+        if (fragment.rotation) {
+          const env = Object.fromEntries(Object.keys(fragment.rotation).map((s) => [s.toUpperCase(), `\${secrets.${s}}`]));
+          manifest.services = [...base.services, { name: "db", image: "postgres:16.4-alpine", port: 5432, env }];
+        }
         const r = validateManifest(manifest);
         expect(r.ok ? [] : r.issues, `${page}: ${Object.keys(fragment).join(", ")}`).toEqual([]);
         checked++;

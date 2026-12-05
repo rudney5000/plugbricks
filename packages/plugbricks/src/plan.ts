@@ -90,7 +90,12 @@ export interface BrickManifest {
     }
   >;
   requires?: Record<string, { wait?: "healthy" | "started"; timeoutSeconds?: number; optional?: boolean }>;
+  /** How each secret is given a new value by `secrets rotate` (D54): on every start, or by a command in a running service. */
+  rotation?: Record<string, ManifestRotation>;
 }
+
+/** A secret's rotation, as a manifest declares it (D54). */
+export type ManifestRotation = "restart" | { service: string; exec: string[] };
 
 // ---------- plan ----------
 
@@ -162,7 +167,16 @@ export interface PlanSecret {
    * without it.
    */
   given?: true;
+  /** How `secrets rotate` gives it a new value (D54), as the manifest of its brick declares it. Absent: it cannot. */
+  rotation?: PlanRotation;
 }
+
+/**
+ * A secret's rotation (D54). `restart`: every start applies the current value, so a new value and a restart of what reads it
+ * are enough. `exec`: a command of the brick, run in its running service (runtime name, and the container's name), changes it
+ * there first; it reads the current value and the new one on its standard input.
+ */
+export type PlanRotation = { kind: "restart" } | { kind: "exec"; service: string; container: string; exec: string[] };
 
 /** The Cosmo router, present only when at least one installed brick serves a subgraph. */
 export interface PlanRouter {
@@ -448,6 +462,18 @@ export function buildPlan(
 ): Plan {
   const P = placement.prefix ?? "";
   const names = new Names();
+  /**
+   * How a secret is rotated (D54), from the manifest of the brick that owns it: "<brick>/<name>", or "<provider>/<consumer>/<name>"
+   * for one generated per consumer, which the provider's manifest declares. A command runs in one of the owner's services.
+   */
+  const rotationOf = (key: string): PlanRotation | undefined => {
+    const parts = key.split("/");
+    const owner = parts[0];
+    const r = manifests.get(owner)?.rotation?.[parts[parts.length - 1]];
+    if (r === undefined) return undefined;
+    if (r === "restart") return { kind: "restart" };
+    return { kind: "exec", service: P + serviceName(owner, r.service), container: r.service, exec: r.exec };
+  };
   const secrets = new Map<string, string>();
   const givenSecrets = new Set<string>();
   const useSecret = (env: string, key: string, given = false) => {
@@ -691,7 +717,11 @@ export function buildPlan(
     scripts: [...scripts.values()].sort((a, b) => a.name.localeCompare(b.name)),
     volumes: volumes.sort((a, b) => a.name.localeCompare(b.name)),
     secrets: [...secrets]
-      .map(([env, key]) => ({ env, key, ...(givenSecrets.has(env) ? { given: true as const } : {}) }))
+      .map(([env, key]) => {
+        if (givenSecrets.has(env)) return { env, key, given: true as const };
+        const rotation = rotationOf(key);
+        return { env, key, ...(rotation ? { rotation } : {}) };
+      })
       .sort((a, b) => a.env.localeCompare(b.env)),
   };
 }

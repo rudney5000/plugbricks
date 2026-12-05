@@ -79,6 +79,12 @@
         "$ref": "#/$defs/extends"
       }
     },
+    "rotation": {
+      "type": "object",
+      "description": "How each secret of this brick is given a new value by plugbricks secrets rotate (D54): its name, as ${secrets.<name>} writes it, and either \"restart\" (every start applies the current value: a provision task that sets the password again, or a service that reads it when it starts) or a command run in one of the brick's running services. A secret not listed here cannot be rotated by plugbricks.",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": { "$ref": "#/$defs/rotation" }
+    },
     "dependencies": {
       "type": "array",
       "uniqueItems": true,
@@ -94,6 +100,32 @@
     "oidc": ["web", "provides"]
   },
   "$defs": {
+    "rotation": {
+      "oneOf": [
+        {
+          "const": "restart",
+          "description": "The value is applied on every start: plugbricks writes the new one, then restarts what reads it."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["service", "exec"],
+          "description": "For a secret that only the first start applies (a superuser's password kept in a volume): a command run in the running service, which changes it there. It reads two lines on its standard input, the current value then the new one, and exits 0 once the new one works. Only for a secret that the brick's own services use.",
+          "properties": {
+            "service": {
+              "type": "string",
+              "description": "The service of this brick the command runs in; it must be running."
+            },
+            "exec": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string" },
+              "description": "Full argv, run without a shell (use [\"/bin/sh\", \"-c\", \"...\"] for one). No template: the values come on the standard input, never on a command line."
+            }
+          }
+        }
+      ]
+    },
     "capabilityName": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$"

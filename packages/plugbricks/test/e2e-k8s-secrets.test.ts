@@ -9,7 +9,21 @@ import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { through, until } from "./helpers/graphql.js";
-import { cleanUpAfterAll, cli, kc, loadImage, names, namespaces, pkg, project, ready, viaRouter, why } from "./helpers/k8s-e2e.js";
+import {
+  cleanUpAfterAll,
+  cli,
+  context,
+  kc,
+  kubeconfig,
+  loadImage,
+  names,
+  namespaces,
+  pkg,
+  project,
+  ready,
+  viaRouter,
+  why,
+} from "./helpers/k8s-e2e.js";
 
 cleanUpAfterAll();
 
@@ -217,5 +231,70 @@ describe("a Secret of the company's on Kubernetes (D54)", () => {
       console.log("k8s external secret: refused without the store; the vault's values read in the pod; the operator's Secret kept");
     },
     600_000,
+  );
+
+  it.skipIf(!ready)(
+    `rotates a consumer's password and the superuser's: the Secret applied, the pods restarted, the old values refused (D54)${why}`,
+    async () => {
+      const ns = "pbtest-k8s-rotate";
+      const work = project(ns, ["shop"]);
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "shop"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const value = (key: string) => new RegExp(`^${key}=(.+)$`, "m").exec(readFileSync(join(work, ".secrets/secrets.env"), "utf8"))![1];
+      // psql in the consumer's pod, the password in its environment, never on the command line.
+      const connects = (user: string, password: string) =>
+        kc([
+          "--namespace",
+          ns,
+          "exec",
+          "deployment/shop-api",
+          "--",
+          "env",
+          `PGPASSWORD=${password}`,
+          "psql",
+          "-h",
+          "postgres-db",
+          "-U",
+          user,
+          "-d",
+          user === "postgres" ? "postgres" : "shop",
+          "-Atc",
+          "select 1",
+        ]).status === 0;
+      const rotate = (secret: string) => {
+        const r = cli(work, ["secrets", "rotate", secret, "--runtime", "k8s", "--context", context, "--kubeconfig", kubeconfig]);
+        expect(r.code, `${r.out}\n${r.err}`).toBe(0);
+        return r;
+      };
+
+      const consumer = "PB_POSTGRES__SHOP__CONSUMER_PASSWORD";
+      const old = value(consumer);
+      expect(rotate(consumer).out).toContain("Restarted: shop-api");
+      const next = value(consumer);
+      expect(next).not.toBe(old);
+      // The restarted pod ran its provision task with the new value; an old pod may still be on its way out.
+      await until("the new consumer password to work", async () => connects("shop", next), 120_000);
+      expect(connects("shop", old)).toBe(false);
+      const env = kc(["--namespace", ns, "exec", "deployment/shop-api", "--", "printenv", "DATABASE_URL"]);
+      expect(env.stdout, env.stderr).toContain(`:${next}@`);
+
+      const superuser = "PB_POSTGRES__SUPERUSER_PASSWORD";
+      const oldSuper = value(superuser);
+      rotate("postgres/superuser_password");
+      const nextSuper = value(superuser);
+      await until("the new superuser password to work", async () => connects("postgres", nextSuper), 120_000);
+      expect(connects("postgres", oldSuper)).toBe(false);
+      // The database kept its data and its roles: the consumer still connects after the database restarted.
+      expect(connects("shop", next)).toBe(true);
+      expect(cli(work, ["down"]).code).toBe(0);
+      console.log("k8s rotate: consumer and superuser passwords changed; the old ones refused; the platform runs with the new ones");
+    },
+    900_000,
   );
 });
