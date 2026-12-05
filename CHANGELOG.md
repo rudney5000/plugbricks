@@ -115,6 +115,8 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   (`provides.<cap>.backup` and `restore`; the example `postgres` uses `pg_dump` and `pg_restore`), into a dated folder of
   `.backups/` (or `--to`, or `backup.folder`) restricted to you, with the sha256 of each file; `plugbricks restore <brick>
   <backup>` checks them, stops the brick, puts its data back and starts it again (D59, stage 1).
+- `backup.recipients` (age public keys, usually in an environment) encrypts every backup file with age, keeping no clear
+  copy; `restore --identity <file>` decrypts into a temporary folder of yours before anything stops (D59, stage 2).
 - A manifest's `services[].security {user, group, readOnlyRootFilesystem}` runs that service restricted on Kubernetes, as
   the router is: its user (never root), no capability, no privilege escalation, the default seccomp profile, its volumes
   given to its group, and with a read-only root an empty `/tmp` (D57, stage 3).

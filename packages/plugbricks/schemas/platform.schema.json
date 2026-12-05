@@ -250,6 +250,16 @@
           "minLength": 1,
           "default": ".backups",
           "description": "A folder of this machine, relative to the project or absolute; created restricted to you, like .secrets/. Inside the project, a .gitignore keeps it out of git."
+        },
+        "recipients": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "D59: encrypt every backup file with age for these public keys (age-keygen prints one as \"Public key: age1...\"). Restoring needs one of their private keys (restore --identity <file>). A public key may be written here: it only encrypts.",
+          "items": {
+            "type": "string",
+            "pattern": "^age1[02-9ac-hj-np-z]{58}$"
+          }
         }
       }
     },

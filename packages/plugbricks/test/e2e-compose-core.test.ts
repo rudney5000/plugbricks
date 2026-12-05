@@ -646,7 +646,7 @@ describe("a platform with no subgraph", () => {
 
 describe("backup and restore (D59)", () => {
   it.skipIf(!ready)(
-    `saves the API's database with the provider's command, and puts it back after the data changed${why}`,
+    `saves the API's database with the provider's command, and puts it back after the data changed, encrypted too${why}`,
     async () => {
       buildExampleApis();
       const name = "pbtest-backup";
@@ -691,6 +691,35 @@ describe("backup and restore (D59)", () => {
       await until("the API to answer again", async () => (await totals().catch(() => undefined)) !== undefined, 120_000);
       expect(await totals()).toEqual(kept);
       console.log(`backup: ${description.entries[0].bytes} bytes saved, restored to ${kept.length} orders`);
+
+      // Encrypted (stage 2), with a real age key: in CI age is installed (ci.yml), here it may not be.
+      const hasAge = spawnSync("age", ["--version"], { encoding: "utf8" }).status === 0;
+      if (!hasAge) {
+        expect(process.env.CI, "CI installs age for this test").toBeUndefined();
+        console.log("backup: age is not installed here, the encrypted round trip is skipped");
+        return;
+      }
+      const key = join(work, "backup.key");
+      const made = spawnSync("age-keygen", ["--output", key], { encoding: "utf8" });
+      expect(made.status, made.stderr).toBe(0);
+      const recipient = /age1[0-9a-z]+/.exec(made.stderr + made.stdout)![0];
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      platform.backup = { recipients: [recipient] };
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      const sealed = cli(work, ["backup"]);
+      expect(sealed.code, `${sealed.out}\n${sealed.err}`).toBe(0);
+      const sealedFolder = join(work, /Backup in (.+)$/m.exec(sealed.out)![1]);
+      const encrypted = readFileSync(join(sealedFolder, "orders-api.database.backup.age"));
+      expect(encrypted.subarray(0, 21).toString()).toBe("age-encryption.org/v1");
+      expect(encrypted.includes(Buffer.from("PGDMP"))).toBe(false);
+      await ask("an order made after the encrypted backup", "mutation { createOrder(total: 77) { id } }");
+      expect(cli(work, ["restore", "orders-api", sealedFolder]).err).toContain("RESTORE_IDENTITY_REQUIRED");
+      const opened = cli(work, ["restore", "orders-api", sealedFolder, "--identity", key]);
+      expect(opened.code, `${opened.out}\n${opened.err}`).toBe(0);
+      await until("the API to answer again", async () => (await totals().catch(() => undefined)) !== undefined, 120_000);
+      expect(await totals()).toEqual(kept);
+      console.log("backup: an encrypted backup restored with its age key");
     },
     600_000,
   );

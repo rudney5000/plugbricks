@@ -147,6 +147,13 @@ export const MESSAGES = {
   BACKUP_FAILED: "the backup of {consumer}'s {capability} failed in {provider}{detail}; no backup was kept",
   BACKUP_EMPTY:
     "the backup command of {provider} wrote nothing for {consumer}'s {capability}, though it exited 0; no backup was kept: check the command of provides.{capability}.backup",
+  BACKUP_AGE_MISSING:
+    "backup.recipients asks for encrypted backups, and age is not installed: install it (https://age-encryption.org, a single program), then run the command again",
+  BACKUP_ENCRYPT_FAILED: "age could not encrypt the backup of {consumer}'s {capability}{detail}; no backup was kept",
+  RESTORE_IDENTITY_REQUIRED:
+    "this backup is encrypted: give the file of one of its recipients' keys with --identity <file> (made by age-keygen)",
+  RESTORE_IDENTITY_MISSING: "the key file {file} does not exist",
+  RESTORE_DECRYPT_FAILED: "age could not decrypt {file} with {identity}{detail}; nothing was stopped or changed",
   BACKUP_INVALID: "{folder} is not a backup plugbricks can restore: {detail}",
   RESTORE_NOTHING: 'the backup {folder} holds nothing for "{brick}" (it holds: {consumers})',
   RESTORE_NOT_POSSIBLE:

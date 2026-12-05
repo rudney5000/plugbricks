@@ -72,7 +72,7 @@ export interface Platform {
   /** The way out of a company network (D63): a proxy and a bundle of certification authorities, given to every container. */
   network?: NetworkSettings;
   /** Where `plugbricks backup` writes (D59): a folder of this machine, relative to the project or absolute. */
-  backup?: { folder?: string };
+  backup?: { folder?: string; recipients?: string[] };
   /** webPort: the loopback port of a web brick's pages (D17), written by add. */
   /** kubernetes: the replicas, resources and volumes of its services on Kubernetes (D57). */
   bricks: Record<string, { source: string; enabled?: boolean; webPort?: number; external?: boolean; kubernetes?: BrickKubernetesSettings }>;

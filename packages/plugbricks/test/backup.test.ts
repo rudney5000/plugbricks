@@ -218,7 +218,7 @@ describe("restore", () => {
     const folder = saved(fakeDocker(f));
     f.failing = true;
     f.calls.length = 0;
-    const e = thrown(() => restore(root, "compose", "orders-api", folder, { exec: fakeDocker(f) }));
+    const e = thrown(() => restore(root, "compose", "orders-api", folder, {}, { exec: fakeDocker(f) }));
     expect(codes(e)).toEqual(["RESTORE_FAILED"]);
     expect(f.calls.at(-1)).toBe("docker start orders-api-app-id");
   });
@@ -226,27 +226,27 @@ describe("restore", () => {
   it("refuses a changed file, a brick the backup does not hold, and a provider that is no longer the one that saved it", () => {
     const f: Fake = { calls: [], restored: [] };
     const folder = saved(fakeDocker(f));
-    expect(codes(thrown(() => restore(root, "compose", "postgres", folder, { exec: fakeDocker(f) })))).toEqual(["RESTORE_NOTHING"]);
+    expect(codes(thrown(() => restore(root, "compose", "postgres", folder, {}, { exec: fakeDocker(f) })))).toEqual(["RESTORE_NOTHING"]);
     const description = JSON.parse(readFileSync(join(folder, "backup.json"), "utf8"));
     description.entries[0].provider = "mysql";
     writeFileSync(join(folder, "backup.json"), JSON.stringify(description));
-    expect(codes(thrown(() => restore(root, "compose", "orders-api", folder, { exec: fakeDocker(f) })))).toEqual([
+    expect(codes(thrown(() => restore(root, "compose", "orders-api", folder, {}, { exec: fakeDocker(f) })))).toEqual([
       "RESTORE_PROVIDER_CHANGED",
     ]);
     writeFileSync(join(folder, "orders-api.database.backup"), "PGDMP other");
-    const e = thrown(() => restore(root, "compose", "orders-api", folder, { exec: fakeDocker(f) }));
+    const e = thrown(() => restore(root, "compose", "orders-api", folder, {}, { exec: fakeDocker(f) }));
     expect(codes(e)).toEqual(["BACKUP_INVALID"]);
     expect((e as Error).message).toContain("changed since the backup");
     // Nothing was stopped.
     expect(f.calls.some((c) => c.startsWith("docker stop"))).toBe(false);
-    expect(codes(thrown(() => restore(root, "compose", "orders-api", work, { exec: fakeDocker(f) })))).toEqual(["BACKUP_INVALID"]);
+    expect(codes(thrown(() => restore(root, "compose", "orders-api", work, {}, { exec: fakeDocker(f) })))).toEqual(["BACKUP_INVALID"]);
   });
 
   it("on Kubernetes, scales the consumer to zero, restores in the provider's Deployment, and scales it back", () => {
     const f: Fake = { calls: [], restored: [] };
     const folder = saved(fakeKubectl(f), "k8s");
     f.calls.length = 0;
-    restore(root, "k8s", "orders-api", folder, { exec: fakeKubectl(f), k8s: { context: "corp" } });
+    restore(root, "k8s", "orders-api", folder, {}, { exec: fakeKubectl(f), k8s: { context: "corp" } });
     expect(f.restored).toEqual(["PGDMP orders"]);
     expect(f.calls.filter((c) => !c.includes("version --client"))).toEqual([
       "kubectl --context corp --namespace demo scale deployment/orders-api-app --replicas=0",
@@ -255,5 +255,87 @@ describe("restore", () => {
       "kubectl --context corp --namespace demo scale deployment/orders-api-app --replicas=1",
       expect.stringMatching(/^kubectl --context corp --namespace demo rollout status deployment\/orders-api-app /),
     ]);
+  });
+});
+
+describe("encrypted backups (stage 2)", () => {
+  const RECIPIENT = `age1${"q".repeat(58)}`;
+  /** A fake age: "encrypts" by wrapping, decrypts only with the key file that holds "the key". */
+  const withAge =
+    (inner: Exec, f: Fake, installed = true): Exec =>
+    (cmd, args, opts) => {
+      if (cmd !== "age") return inner(cmd, args, opts);
+      f.calls.push([cmd, ...args].join(" "));
+      if (!installed) return { status: null, stdout: "", stderr: "", error: "ENOENT" };
+      if (args[0] === "--version") return ok("v1.3.2\n");
+      const output = args[args.indexOf("--output") + 1];
+      const input = args.at(-1)!;
+      if (args[0] === "--encrypt") {
+        writeFileSync(output, `AGE[${readFileSync(input, "utf8")}]`);
+        return ok();
+      }
+      if (readFileSync(args[args.indexOf("--identity") + 1], "utf8") !== "the key")
+        return fail("age: error: no identity matched any of the recipients");
+      writeFileSync(output, readFileSync(input, "utf8").replace(/^AGE\[(.*)\]$/s, "$1"));
+      return ok();
+    };
+  const encrypt = () => {
+    const file = join(root, "platform.json");
+    const p = JSON.parse(readFileSync(file, "utf8"));
+    p.backup = { recipients: [RECIPIENT] };
+    writeFileSync(file, JSON.stringify(p, null, 2));
+  };
+
+  it("encrypts each file for the recipients of platform.json, and keeps no clear copy", () => {
+    encrypt();
+    const f: Fake = { calls: [], restored: [] };
+    const r = backup(root, "compose", [], { now: () => NOW }, { exec: withAge(fakeDocker(f), f) });
+    const dir = join(root, r.folder);
+    expect(readdirSync(dir).sort()).toEqual(["backup.json", "orders-api.database.backup.age"]);
+    expect(readFileSync(join(dir, "orders-api.database.backup.age"), "utf8")).toBe("AGE[PGDMP orders]");
+    const description = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8"));
+    expect(description.recipients).toEqual([RECIPIENT]);
+    expect(description.entries[0]).toMatchObject({ encrypted: "age", file: "orders-api.database.backup.age" });
+    expect(f.calls).toContain(
+      `age --encrypt --recipient ${RECIPIENT} --output ${join(dir, "orders-api.database.backup.age")} ${join(dir, "orders-api.database.backup")}`,
+    );
+  });
+
+  it("refuses to back up without age, and a recipient that is not an age public key", () => {
+    encrypt();
+    const f: Fake = { calls: [], restored: [] };
+    expect(codes(thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: withAge(fakeDocker(f), f, false) })))).toEqual([
+      "BACKUP_AGE_MISSING",
+    ]);
+    // Nothing ran in the provider.
+    expect(f.calls.some((c) => c.startsWith("docker exec"))).toBe(false);
+    const file = join(root, "platform.json");
+    const p = JSON.parse(readFileSync(file, "utf8"));
+    p.backup = { recipients: ["AGE-SECRET-KEY-1QQQ"] };
+    writeFileSync(file, JSON.stringify(p, null, 2));
+    expect(cli(["backup"], withAge(fakeDocker(f), f)).code).not.toBe(0);
+  });
+
+  it("restores with --identity, decrypting before anything stops; a wrong key or none stops nothing", () => {
+    encrypt();
+    const f: Fake = { calls: [], restored: [] };
+    const exec = withAge(fakeDocker(f), f);
+    const folder = join(root, backup(root, "compose", [], { now: () => NOW }, { exec }).folder);
+    writeFileSync(join(work, "good.key"), "the key");
+    writeFileSync(join(work, "other.key"), "another key");
+    f.calls.length = 0;
+    expect(codes(thrown(() => restore(root, "compose", "orders-api", folder, {}, { exec })))).toEqual(["RESTORE_IDENTITY_REQUIRED"]);
+    expect(codes(thrown(() => restore(root, "compose", "orders-api", folder, { identity: join(work, "other.key") }, { exec })))).toEqual([
+      "RESTORE_DECRYPT_FAILED",
+    ]);
+    expect(f.calls.some((c) => c.startsWith("docker stop"))).toBe(false);
+    const r = cli(["restore", "orders-api", folder, "--identity", join(work, "good.key")], exec);
+    expect(r.code, r.err).toBe(0);
+    expect(f.restored).toEqual(["PGDMP orders"]);
+    // The clear copy is gone.
+    const decrypt = f.calls.find((c) => c.startsWith("age --decrypt"))!;
+    const clear = decrypt.split(" ")[decrypt.split(" ").indexOf("--output") + 1];
+    expect(existsSync(clear)).toBe(false);
+    expect(cli(["backup", "--identity", "x"], exec).err).toContain('--identity only applies to "plugbricks restore"');
   });
 });

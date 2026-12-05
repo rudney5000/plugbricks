@@ -3159,8 +3159,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 ## D59. Backup and restore of what the bricks store
 
 - **Status:** accepted (2026-12-05), with the owner's answers below. Stage 1 implemented on 2026-12-06: `backup` and
-  `restore` into a folder of the machine, with the provider's own commands (see "Stage 1" below). Left: age encryption, an
-  object storage, a schedule, and the commands of the other example providers. Proposed on 2026-11-28. Phase E2.
+  `restore` into a folder of the machine, with the provider's own commands (see "Stage 1" below). Stage 2 on 2026-12-06:
+  age encryption (see "Stage 2" below). Left: an object storage, a schedule, and the commands of the other example
+  providers. Proposed on 2026-11-28. Phase E2.
 - **Context:** the volumes are kept across `down` and `remove` (D3) and deleted only on request, but there is no backup:
   a disk lost, a wrong migration or a deleted volume loses the data of PostgreSQL, RabbitMQ, Redis or SeaweedFS.
 - **Proposal.** `provides.<cap>.backup` and `restore` in the manifest, tasks in the model of `provision`: the brick knows
@@ -3194,6 +3195,23 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - Both commands take the platform lock (D16). `--json` prints the result alone; the commands run go to standard error.
   - **Checked** on a real Docker (`e2e-compose-core`) and on k3d in CI (`e2e-k8s-core`): an order made, a backup, another
     order, a restore: the API answers again with the first order only.
+- **Stage 2, as built.** `backup.recipients` in platform.json (an environment's, usually): age public keys (`age1…`, checked
+  by the schema; a public key only encrypts, so it may be committed).
+  - **The `age` program, not a library.** plugbricks runs as `docker` and `kubectl` are run, so the format and its
+    security are age's own, and no cryptography is written here; it is required only when recipients are named (`backup`
+    refuses before anything runs without it: `BACKUP_AGE_MISSING`). The end-to-end job installs v1.3.2 from tools.json,
+    the archive checked against the sha256 GitHub gives for it (the release has no checksum file; v1.4.0, five days old,
+    was not pinned).
+  - Each file is written clear by the provider into the backup folder (restricted to the user), encrypted to
+    `<file>.age` for every recipient, and the clear copy removed at once; a failure keeps no backup. `backup.json` names
+    the recipients and marks each entry `encrypted: "age"`; its sha256 is the encrypted file's, so a backup is checked
+    without its key.
+  - `restore --identity <file>` decrypts every file into a temporary folder of the user's (`mkdtemp`, removed after,
+    whatever happens) **before** the brick stops: a wrong or missing key stops nothing (`RESTORE_IDENTITY_REQUIRED`,
+    `RESTORE_DECRYPT_FAILED`). The key is never stored by plugbricks.
+  - The owner's rule for an object storage (an archive sent there without a key is refused) waits for that stage.
+  - **Checked** by unit tests with a fake age, and in `e2e-compose-core` in CI with the real one: a key from `age-keygen`,
+    an encrypted backup that holds no clear `PGDMP`, a restore refused without the key and done with it.
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 

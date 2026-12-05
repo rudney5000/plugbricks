@@ -22,8 +22,8 @@ const PLATFORMS = ["linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64",
 const names = Object.keys(tools);
 
 describe("tools.json", () => {
-  it("pins k3d and kubectl; Score is no longer used (decision D5)", () => {
-    expect(names.sort()).toEqual(["k3d", "kubectl"]);
+  it("pins k3d, kubectl and age (backups, D59); Score is no longer used (decision D5)", () => {
+    expect([...names].sort()).toEqual(["age", "k3d", "kubectl"]);
   });
 
   it.each(names)("%s: one entry per OS and architecture, each with version and sha256 (or an explicit reason)", (name) => {
@@ -59,6 +59,8 @@ describe("tools.json", () => {
   it("linux-amd64 hashes match the binaries downloaded and verified on 2026-11-17", () => {
     expect(tools["k3d"].platforms["linux-amd64"].sha256).toBe("06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0");
     expect(tools["kubectl"].platforms["linux-amd64"].sha256).toBe("c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4");
+    // age: the digest GitHub gives for the release asset, read on 2026-12-06.
+    expect(tools["age"].platforms["linux-amd64"].sha256).toBe("cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10");
   });
 
   it("k3s image: pinned by digest, reference spells tag and digest, Kubernetes minor within one of kubectl", () => {
