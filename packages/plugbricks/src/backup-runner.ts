@@ -7,7 +7,7 @@
 // It imports nothing of plugbricks but age and s3, found beside it (.ts in the sources, .js once built), so that the three
 // files of the ConfigMap run as they are.
 import { createHash } from "node:crypto";
-import { closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -149,7 +149,9 @@ async function prune(c: RunnerConfig, made: string, deps: RunnerDeps): Promise<s
 }
 
 // In the CronJob's pod: the configuration and the keys in the environment, the dumps in PB_BACKUP_DIR.
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Run as a program, not imported: Node gives import.meta.url its real path, and a file of a mounted ConfigMap is a link
+// (<dir>/<file> → ..data/<file>), so the path it was started with is resolved first.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   const ext = extname(fileURLToPath(import.meta.url));
   const main = async () => {
     const age = (await import(new URL(`./age${ext}`, import.meta.url).href)) as typeof import("./age.js");

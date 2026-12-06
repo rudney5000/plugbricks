@@ -2,7 +2,8 @@
 // their provider's image over the network (backup.job of the manifest), and whose last container, Node from a pinned
 // image, encrypts with age, writes backup.json and sends everything to the bucket from plugbricks' own programs in a
 // ConfigMap. With a fake kubectl and a fake bucket: e2e-k8s-core runs the CronJob in a real cluster.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -284,6 +285,26 @@ describe("the runner in the pod", () => {
     writeFileSync(enc, bucket.get(`p/${NAME}/orders-api.database.backup.age`)!);
     decryptFile(enc, plain, identitiesOf(identity.identity));
     expect(readFileSync(plain, "utf8")).toBe("PGDMP orders");
+  });
+
+  it("runs from a mounted ConfigMap, whose files are links, as the CronJob starts it", () => {
+    // What the kubelet mounts: <dir>/<file> -> ..data/<file> -> ..<timestamp>/<file>.
+    const [configMap] = backupDocs((schedule(), plan())) as Json[];
+    const dir = join(work, "programs");
+    mkdirSync(join(dir, "..2026_12_07"), { recursive: true });
+    symlinkSync("..2026_12_07", join(dir, "..data"));
+    for (const [file, text] of Object.entries(configMap.data as Record<string, string>)) {
+      writeFileSync(join(dir, "..2026_12_07", file), text);
+      symlinkSync(join("..data", file), join(dir, file));
+    }
+    const runner = Object.keys(configMap.data).find((f) => f.startsWith("backup-runner"))!;
+    const run = spawnSync(process.execPath, ["--no-warnings", join(dir, runner)], {
+      encoding: "utf8",
+      env: { ...process.env, PB_BACKUP_CONFIG: JSON.stringify({ ...config(), recipients: [] }) },
+    });
+    // It ran: a program that took itself for an import would have done nothing, and exited with 0.
+    expect(run.stderr).toContain("no recipient");
+    expect(run.status).toBe(1);
   });
 
   it("refuses an empty dump, and deletes what it sent when the sending stops", async () => {
