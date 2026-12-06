@@ -19,8 +19,10 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { composeContainer } from "./attach.js";
 import { SERVICE_LABEL } from "./drivers/k8s.js";
 import { issue } from "./issues.js";
@@ -40,7 +42,8 @@ import {
   type Runtime,
   type RuntimeDeps,
 } from "./runtime.js";
-import { isRestrictedToCurrentUser, restrictToCurrentUser } from "./secrets.js";
+import type { S3Keys, S3Listing, S3Location, S3Request } from "./s3.js";
+import { isRestrictedToCurrentUser, readSecrets, restrictToCurrentUser, SECRETS_DIR, SECRETS_FILE } from "./secrets.js";
 
 /** Where backups go when neither --to nor backup.folder of platform.json says. */
 export const DEFAULT_BACKUP_FOLDER = ".backups";
@@ -73,7 +76,7 @@ export interface BackupDescription {
 }
 
 export interface BackupResult {
-  /** The backup's folder, as the user would type it: relative to the project when it is inside. */
+  /** The backup's folder, as the user would type it: relative to the project when it is inside; s3://… in a bucket. */
   folder: string;
   entries: BackupEntry[];
   /** The older backups deleted by --keep or backup.keep, by folder name. */
@@ -122,6 +125,104 @@ function digest(file: string): { sha256: string; bytes: number } {
     closeSync(fd);
   }
   return { sha256: hash.digest("hex"), bytes };
+}
+
+/** The keys of backup.objectStorage, by their secret names (D59, stage 4). */
+export const S3_KEY_SECRETS = ["PB_BACKUP_S3_ACCESS_KEY_ID", "PB_BACKUP_S3_SECRET_ACCESS_KEY"] as const;
+
+/** The bucket of backup.objectStorage, checked, with its keys and where its backups go. */
+interface ObjectStorage {
+  location: S3Location;
+  keys: S3Keys;
+  /** The folder of the bucket backups go in: "" or "<prefix>/". */
+  prefix: string;
+  /** The company's authorities (D63), for a server they signed. */
+  caFile?: string;
+  /** As the user reads it: s3://<bucket>/<prefix>. */
+  shown: string;
+}
+
+const LOOPBACK = (host: string) => host === "localhost" || host === "::1" || (isIP(host) === 4 && host.startsWith("127."));
+
+/** backup.objectStorage of platform.json, its endpoint checked and its keys read; undefined without it. */
+function objectStorage(root: string, runtime: Runtime, plan: Plan, target: string[], deps: RuntimeDeps): ObjectStorage | undefined {
+  const project = readProject(root);
+  const o = project.platform.backup?.objectStorage;
+  if (!o) return undefined;
+  let url: URL | undefined;
+  try {
+    url = new URL(o.endpoint);
+  } catch {
+    url = undefined;
+  }
+  const bad = (reason: string) =>
+    new PlugbricksError([
+      issue("BACKUP_OBJECT_STORAGE_ENDPOINT_INVALID", "platform.json#/backup/objectStorage/endpoint", { endpoint: o.endpoint, reason }),
+    ]);
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:"))
+    throw bad("write an https:// address, such as https://s3.eu-west-1.amazonaws.com");
+  if (url.username || url.password) throw bad("the keys go in the secrets, never in the address");
+  if (url.pathname !== "/" || url.search || url.hash)
+    throw bad("write the server's address only: the bucket and the prefix have their own fields");
+  if (url.protocol === "http:" && !LOOPBACK(url.hostname.replace(/^\[|\]$/g, "")))
+    throw bad("http:// is for a server on this machine only: the keys sign every request, and the backups' names travel in clear");
+  const keys = s3Keys(root, runtime, plan, target, deps);
+  const prefix = o.prefix ? `${o.prefix}/` : "";
+  return {
+    location: { endpoint: url.origin, region: o.region ?? "us-east-1", bucket: o.bucket },
+    keys,
+    prefix,
+    ...(project.platform.network?.caCertificates ? { caFile: resolve(root, project.platform.network.caCertificates) } : {}),
+    shown: `s3://${o.bucket}/${prefix}`,
+  };
+}
+
+/** The keys of the bucket: from .secrets/secrets.env, or on Kubernetes from the company's Secret (D54). */
+function s3Keys(root: string, runtime: Runtime, plan: Plan, target: string[], deps: RuntimeDeps): S3Keys {
+  const file = join(root, SECRETS_DIR, SECRETS_FILE);
+  const values = new Map<string, string>();
+  if (existsSync(file)) {
+    const read = readSecrets(file);
+    if (!read.ok) throw new PlugbricksError([read.issue]);
+    for (const k of S3_KEY_SECRETS) if (read.values.has(k)) values.set(k, read.values.get(k)!);
+  }
+  if (runtime === "k8s" && plan.existingSecret !== undefined)
+    for (const k of S3_KEY_SECRETS) {
+      if (values.has(k)) continue;
+      const args = [...kubectlBase(plan), "get", "secret", plan.existingSecret, "--output", `jsonpath={.data.${k}}`];
+      const r = kubectl(deps, root, target, args);
+      if (r.status === 0 && r.stdout.trim()) values.set(k, Buffer.from(r.stdout.trim(), "base64").toString("utf8"));
+    }
+  const missing = S3_KEY_SECRETS.filter((k) => !values.get(k));
+  if (missing.length)
+    throw new PlugbricksError([
+      issue("BACKUP_OBJECT_STORAGE_KEYS_MISSING", "", {
+        keys: missing.join(" and "),
+        where: runtime === "k8s" && plan.existingSecret !== undefined ? `, or in the Secret ${plan.existingSecret}` : "",
+      }),
+    ]);
+  return { accessKeyId: values.get(S3_KEY_SECRETS[0])!, secretAccessKey: values.get(S3_KEY_SECRETS[1])! };
+}
+
+/** s3.js beside this file once built; s3.ts in the sources, which Node runs as it is. */
+function s3Program(): string {
+  const built = fileURLToPath(new URL("./s3.js", import.meta.url));
+  return existsSync(built) ? built : fileURLToPath(new URL("./s3.ts", import.meta.url));
+}
+
+/** One operation on the bucket, in a child Node process: the keys go on its standard input, never on a command line. */
+function s3<T>(root: string, storage: ObjectStorage, action: string, op: S3Request, deps: RuntimeDeps): T {
+  const input = { ...storage.location, ...storage.keys, ...(storage.caFile ? { caFile: storage.caFile } : {}), ...op };
+  const r = (deps.exec ?? defaultExec)(process.execPath, ["--no-warnings", s3Program()], {
+    cwd: root,
+    timeoutMs: 3_600_000,
+    input: JSON.stringify(input),
+  });
+  if (r.status !== 0 || r.error)
+    throw new PlugbricksError([
+      issue("BACKUP_OBJECT_STORAGE_FAILED", "", { location: storage.shown, action, detail: why(r).replace(/^: /, "") || "no answer" }),
+    ]);
+  return JSON.parse(r.stdout || "{}") as T;
 }
 
 /** The last lines a command printed, for a message. */
@@ -209,9 +310,33 @@ export function backup(
 
   const project = readProject(root);
   const recipients = project.platform.backup?.recipients ?? [];
+  // A bucket only without --to, and only encrypted: the schema requires the recipients with it (the owner's rule).
+  const storage = opts.to === undefined ? objectStorage(project.root, runtime, plan, target, deps) : undefined;
   if (recipients.length) requireAge(project.root, deps);
   const folder = opts.to ?? project.platform.backup?.folder ?? DEFAULT_BACKUP_FOLDER;
-  const base = backupFolder(project.root, folder, deps);
+  // A backup for the bucket is made in a folder of this user's, then sent and removed.
+  const base = storage ? mkdtempSync(join(tmpdir(), "plugbricks-backup-")) : backupFolder(project.root, folder, deps);
+  try {
+    return made(project.root, runtime, plan, target, versions, chosen, recipients, base, storage, opts, deps);
+  } finally {
+    if (storage) rmSync(base, { recursive: true, force: true });
+  }
+}
+
+function made(
+  root: string,
+  runtime: Runtime,
+  plan: Plan,
+  target: string[],
+  versions: Record<string, string>,
+  chosen: PlanRequirement[],
+  recipients: string[],
+  base: string,
+  storage: ObjectStorage | undefined,
+  opts: { keep?: number; now?: () => Date },
+  deps: RuntimeDeps,
+): BackupResult {
+  const project = readProject(root);
   const now = (opts.now ?? (() => new Date()))();
   const dir = join(base, backupName(plan.platform, now));
   if (existsSync(dir)) throw new PlugbricksError([issue("BACKUP_EXISTS", "", { folder: dir })]);
@@ -269,9 +394,79 @@ export function backup(
   };
   writeFileAtomic(join(dir, BACKUP_FILE), JSON.stringify(description, null, 2) + "\n");
   const keep = opts.keep ?? project.platform.backup?.keep;
+  if (storage) {
+    const name = basename(dir);
+    send(project.root, storage, dir, name, description, deps);
+    const removed = keep === undefined ? [] : pruneBucket(project.root, storage, name, description, keep, deps);
+    return { folder: `${storage.shown}${name}`, entries, removed };
+  }
   const removed = keep === undefined ? [] : pruneBackups(base, basename(dir), description, keep);
   const shown = relative(project.root, dir);
   return { folder: shown.startsWith("..") || isAbsolute(shown) ? dir : shown, entries, removed };
+}
+
+/**
+ * Sends a backup's folder to the bucket: its files, then backup.json, so that a backup whose sending stopped half-way has
+ * none and is never taken for one (nor pruned, nor restored). What was sent of it is deleted again on a failure.
+ */
+function send(root: string, storage: ObjectStorage, dir: string, name: string, d: BackupDescription, deps: RuntimeDeps): void {
+  const sent: string[] = [];
+  try {
+    for (const file of [...d.entries.map((e) => e.file), BACKUP_FILE]) {
+      const key = `${storage.prefix}${name}/${file}`;
+      const path = join(dir, file);
+      const { sha256, bytes } = digest(path);
+      deps.log?.(`sending ${file} to ${storage.shown}${name}/`);
+      s3(root, storage, `sending ${file}`, { op: "put", key, file: path, sha256, bytes }, deps);
+      sent.push(key);
+    }
+  } catch (e) {
+    try {
+      if (sent.length) s3(root, storage, "deleting what was sent", { op: "delete", keys: sent }, deps);
+    } catch {
+      // The failure to send is the one said; a backup without backup.json is never read.
+    }
+    throw e;
+  }
+}
+
+/** The backups of this platform in the bucket, by name: those whose backup.json is there. */
+function bucketBackups(root: string, storage: ObjectStorage, platform: string, deps: RuntimeDeps): string[] {
+  const listing = s3<S3Listing>(root, storage, "listing the backups", { op: "list", prefix: storage.prefix, delimiter: "/" }, deps);
+  const name = new RegExp(`^${platform}-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}Z$`);
+  return listing.prefixes
+    .map((p) => p.slice(storage.prefix.length).replace(/\/$/, ""))
+    .filter((n) => name.test(n))
+    .sort();
+}
+
+/** The same as pruneBackups, in the bucket: each candidate's backup.json is read from it, and the old ones deleted whole. */
+function pruneBucket(root: string, storage: ObjectStorage, made: string, d: BackupDescription, keep: number, deps: RuntimeDeps): string[] {
+  const tmp = mkdtempSync(join(tmpdir(), "plugbricks-prune-"));
+  try {
+    const same = bucketBackups(root, storage, d.platform, deps)
+      .filter((n) => n !== made)
+      .filter((n) => {
+        const file = join(tmp, `${n}.json`);
+        try {
+          s3(root, storage, `reading ${n}/${BACKUP_FILE}`, { op: "get", key: `${storage.prefix}${n}/${BACKUP_FILE}`, file }, deps);
+          const other = JSON.parse(readFileSync(file, "utf8")) as BackupDescription;
+          return other.format === 1 && other.platform === d.platform && holds(other) === holds(d);
+        } catch {
+          return false;
+        }
+      });
+    const old = same.slice(0, Math.max(0, same.length - (keep - 1)));
+    for (const n of old) {
+      const listing = s3<S3Listing>(root, storage, `listing ${n}`, { op: "list", prefix: `${storage.prefix}${n}/` }, deps);
+      // backup.json first: a backup half deleted is no longer one.
+      const keys = [...listing.keys].sort((a, b) => Number(b.endsWith(`/${BACKUP_FILE}`)) - Number(a.endsWith(`/${BACKUP_FILE}`)));
+      s3(root, storage, `deleting ${n}`, { op: "delete", keys }, deps);
+    }
+    return old;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 /** What a backup holds: its consumers and capabilities, as one key. */
@@ -407,7 +602,52 @@ export function restore(
   deps: RuntimeDeps = {},
 ): RestoreResult {
   const { plan, target } = planFor(root, runtime, deps);
-  const dir = resolve(root, folder);
+  const local = resolve(root, folder);
+  // Not a folder here: a backup of the bucket, by its name (D59, stage 4), brought into a folder of this user's first.
+  const storage = existsSync(local) ? undefined : objectStorage(root, runtime, plan, target, deps);
+  const fetched = storage ? fetchBackup(root, storage, plan.platform, basename(folder), deps) : undefined;
+  try {
+    return restoreFrom(root, runtime, plan, target, brick, fetched ?? local, folder, opts, deps);
+  } finally {
+    if (fetched) rmSync(fetched, { recursive: true, force: true });
+  }
+}
+
+/** A backup of the bucket, downloaded whole into a new folder of this user's. */
+function fetchBackup(root: string, storage: ObjectStorage, platform: string, name: string, deps: RuntimeDeps): string {
+  const names = bucketBackups(root, storage, platform, deps);
+  if (!names.includes(name))
+    throw new PlugbricksError([
+      issue("RESTORE_NOT_FOUND", "", { name, location: storage.shown, names: names.length ? names.join(", ") : "none" }),
+    ]);
+  const dir = mkdtempSync(join(tmpdir(), "plugbricks-fetch-"));
+  try {
+    const listing = s3<S3Listing>(root, storage, `listing ${name}`, { op: "list", prefix: `${storage.prefix}${name}/` }, deps);
+    for (const key of listing.keys) {
+      const file = key.slice(`${storage.prefix}${name}/`.length);
+      // Only the files of the folder itself: nothing may be written outside it.
+      if (!file || file.includes("/") || file === "." || file === "..") continue;
+      deps.log?.(`fetching ${file} from ${storage.shown}${name}/`);
+      s3(root, storage, `fetching ${file}`, { op: "get", key, file: join(dir, file) }, deps);
+    }
+    return dir;
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+function restoreFrom(
+  root: string,
+  runtime: Runtime,
+  plan: Plan,
+  target: string[],
+  brick: string,
+  dir: string,
+  folder: string,
+  opts: { identity?: string },
+  deps: RuntimeDeps,
+): RestoreResult {
   const description = readBackup(dir);
   const entries = description.entries.filter((e) => e.consumer === brick);
   if (entries.length === 0)

@@ -122,6 +122,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   copy; `restore --identity <file>` decrypts into a temporary folder of yours before anything stops (D59, stage 2).
 - `backup --keep <n>` (or `backup.keep`) then deletes the older backups of the same bricks, keeping the n newest and never
   the one just made, so that a scheduled backup (cron, a systemd timer) does not fill the disk (D59, stage 3).
+- `backup.objectStorage {endpoint, bucket, prefix, region}` sends every backup to an S3 bucket instead of a folder,
+  encrypted only, with its keys in the secrets; `restore <brick> <name>` fetches one from it, and `--keep` prunes it.
+  plugbricks speaks S3 itself, with nothing to install (D59, stage 4).
 - A manifest's `services[].security {user, group, readOnlyRootFilesystem}` runs that service restricted on Kubernetes, as
   the router is: its user (never root), no capability, no privilege escalation, the default seccomp profile, its volumes
   given to its group, and with a read-only root an empty `/tmp` (D57, stage 3).

@@ -377,3 +377,184 @@ describe("encrypted backups (stage 2)", () => {
     expect(cli(["backup", "--identity", "x"], exec).err).toContain('--identity only applies to "plugbricks restore"');
   });
 });
+
+describe("backups in an object storage (stage 4)", () => {
+  const RECIPIENT = `age1${"q".repeat(58)}`;
+  const SECRET = "s3-secret-never-on-a-command-line";
+  type Bucket = Map<string, string>;
+  /** A fake age, and a fake bucket behind the child process of s3.ts; `failPut` refuses the PUT of that file. */
+  const fakes = (f: Fake, bucket: Bucket, inputs: string[], failPut?: string): Exec => {
+    const docker = fakeDocker(f);
+    return (cmd, args, opts) => {
+      if (cmd === "age") {
+        f.calls.push([cmd, ...args].join(" "));
+        if (args[0] === "--version") return ok("v1.3.2\n");
+        const output = args[args.indexOf("--output") + 1];
+        const content = readFileSync(args.at(-1)!, "utf8");
+        writeFileSync(output, args[0] === "--encrypt" ? `AGE[${content}]` : content.replace(/^AGE\[(.*)\]$/s, "$1"));
+        return ok();
+      }
+      if (cmd !== process.execPath) return docker(cmd, args, opts);
+      f.calls.push([cmd, ...args].join(" "));
+      inputs.push(opts.input ?? "");
+      const o = JSON.parse(opts.input!);
+      if (o.secretAccessKey !== SECRET) return fail("LIST : HTTP 403 SignatureDoesNotMatch");
+      switch (o.op) {
+        case "put":
+          if (failPut && o.key.endsWith(failPut)) return fail(`PUT ${o.key}: HTTP 507 InsufficientStorage`);
+          expect(createHash("sha256").update(readFileSync(o.file)).digest("hex")).toBe(o.sha256);
+          bucket.set(o.key, readFileSync(o.file, "utf8"));
+          return ok("{}");
+        case "get":
+          if (!bucket.has(o.key)) return fail(`GET ${o.key}: HTTP 404 NoSuchKey`);
+          writeFileSync(o.file, bucket.get(o.key)!);
+          return ok("{}");
+        case "list": {
+          const keys = [...bucket.keys()].filter((k) => k.startsWith(o.prefix)).sort();
+          if (!o.delimiter) return ok(JSON.stringify({ keys, prefixes: [] }));
+          const prefixes = [
+            ...new Set(
+              keys
+                .map((k) => k.slice(o.prefix.length))
+                .filter((k) => k.includes("/"))
+                .map((k) => o.prefix + k.split("/")[0] + "/"),
+            ),
+          ];
+          return ok(JSON.stringify({ keys: keys.filter((k) => !k.slice(o.prefix.length).includes("/")), prefixes }));
+        }
+        case "delete":
+          for (const k of o.keys) bucket.delete(k);
+          return ok("{}");
+      }
+      return fail("unknown operation");
+    };
+  };
+  const configure = (objectStorage: Record<string, unknown> | undefined, recipients = true) => {
+    const file = join(root, "platform.json");
+    const p = JSON.parse(readFileSync(file, "utf8"));
+    p.backup = { ...(recipients ? { recipients: [RECIPIENT] } : {}), ...(objectStorage ? { objectStorage } : {}) };
+    writeFileSync(file, JSON.stringify(p, null, 2));
+  };
+  const keys = (access = "AKIDEXAMPLE", secret = SECRET) =>
+    writeFileSync(
+      join(root, ".secrets/secrets.env"),
+      readFileSync(join(root, ".secrets/secrets.env"), "utf8") +
+        `PB_BACKUP_S3_ACCESS_KEY_ID=${access}\nPB_BACKUP_S3_SECRET_ACCESS_KEY=${secret}\n`,
+    );
+  const STORAGE = { endpoint: "https://s3.example.test", bucket: "company-backups", prefix: "plugbricks/production" };
+
+  beforeEach(() => {
+    // The project's secrets exist once generate ran.
+    expect(cli(["generate"], () => ok()).code).toBe(0);
+  });
+
+  it("sends each file, then backup.json, to the bucket, keeps no copy here, and never puts the keys on a command line", () => {
+    configure(STORAGE);
+    keys();
+    const f: Fake = { calls: [], restored: [] };
+    const bucket: Bucket = new Map();
+    const inputs: string[] = [];
+    const r = backup(root, "compose", [], { now: () => NOW }, { exec: fakes(f, bucket, inputs) });
+    expect(r.folder).toBe(`s3://company-backups/plugbricks/production/${NAME}`);
+    expect([...bucket.keys()]).toEqual([
+      `plugbricks/production/${NAME}/orders-api.database.backup.age`,
+      `plugbricks/production/${NAME}/backup.json`,
+    ]);
+    expect(bucket.get(`plugbricks/production/${NAME}/orders-api.database.backup.age`)).toBe("AGE[PGDMP orders]");
+    expect(JSON.parse(bucket.get(`plugbricks/production/${NAME}/backup.json`)!).recipients).toEqual([RECIPIENT]);
+    expect(existsSync(join(root, ".backups"))).toBe(false);
+    const runs = f.calls.filter((c) => c.startsWith(process.execPath));
+    expect(runs.every((c) => !c.includes(SECRET) && !c.includes("AKIDEXAMPLE"))).toBe(true);
+    expect(JSON.parse(inputs[0])).toMatchObject({ endpoint: "https://s3.example.test", region: "us-east-1", accessKeyId: "AKIDEXAMPLE" });
+    // --to still writes to a folder.
+    const local = backup(
+      root,
+      "compose",
+      [],
+      { to: "elsewhere", now: () => new Date("2026-12-06T11:00:00Z") },
+      { exec: fakes(f, bucket, inputs) },
+    );
+    expect(local.folder).toBe(join("elsewhere", "demo-2026-12-06T11-00-00Z"));
+  });
+
+  it("deletes what it sent when a file cannot be sent, so that no half backup is left", () => {
+    configure(STORAGE);
+    keys();
+    const f: Fake = { calls: [], restored: [] };
+    const bucket: Bucket = new Map();
+    const e = thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: fakes(f, bucket, [], "backup.json") }));
+    expect(codes(e)).toEqual(["BACKUP_OBJECT_STORAGE_FAILED"]);
+    expect((e as Error).message).toContain("HTTP 507 InsufficientStorage");
+    expect([...bucket.keys()]).toEqual([]);
+  });
+
+  it("refuses a bucket without recipients, an endpoint it cannot use, and missing keys; a wrong key is said without it", () => {
+    configure(STORAGE, false);
+    const none: Exec = () => ok();
+    expect(cli(["backup"], none).code).not.toBe(0);
+    const f: Fake = { calls: [], restored: [] };
+    const refused = (endpoint: string) => {
+      configure({ ...STORAGE, endpoint });
+      return codes(thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: fakes(f, new Map(), []) })));
+    };
+    keys();
+    for (const endpoint of [
+      "http://s3.example.test",
+      "https://s3.example.test/company-backups",
+      "https://key:secret@s3.example.test",
+      "s3.example.test",
+    ])
+      expect(refused(endpoint), endpoint).toEqual(["BACKUP_OBJECT_STORAGE_ENDPOINT_INVALID"]);
+    // http:// on this machine is taken.
+    configure({ ...STORAGE, endpoint: "http://127.0.0.1:8333" });
+    expect(backup(root, "compose", [], { now: () => NOW }, { exec: fakes(f, new Map(), []) }).folder).toContain("s3://");
+    writeFileSync(
+      join(root, ".secrets/secrets.env"),
+      readFileSync(join(root, ".secrets/secrets.env"), "utf8").replace(/^PB_BACKUP_S3_.*\n/gm, ""),
+    );
+    configure(STORAGE);
+    const missing = thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: fakes(f, new Map(), []) }));
+    expect(codes(missing)).toEqual(["BACKUP_OBJECT_STORAGE_KEYS_MISSING"]);
+    keys("AKIDEXAMPLE", "wrong");
+    const wrong = thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: fakes(f, new Map(), []) }));
+    expect(codes(wrong)).toEqual(["BACKUP_OBJECT_STORAGE_FAILED"]);
+    expect((wrong as Error).message).not.toContain("wrong");
+  });
+
+  it("keeps the n newest backups of the same bricks in the bucket, and nothing else is touched", () => {
+    configure({ ...STORAGE, prefix: undefined });
+    keys();
+    const f: Fake = { calls: [], restored: [] };
+    const bucket: Bucket = new Map();
+    const exec = fakes(f, bucket, []);
+    for (const t of ["2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z"])
+      backup(root, "compose", [], { now: () => new Date(t) }, { exec });
+    bucket.set("demo-2026-11-30T00-00-00Z/orders-api.database.backup.age", "half: no backup.json");
+    bucket.set("someone-else/file", "theirs");
+    const r = backup(root, "compose", [], { now: () => NOW, keep: 2 }, { exec });
+    expect(r.removed).toEqual(["demo-2026-12-01T00-00-00Z", "demo-2026-12-02T00-00-00Z"]);
+    expect([...new Set([...bucket.keys()].map((k) => k.split("/")[0]))].sort()).toEqual([
+      "demo-2026-11-30T00-00-00Z",
+      "demo-2026-12-03T00-00-00Z",
+      NAME,
+      "someone-else",
+    ]);
+  });
+
+  it("restores a backup of the bucket by its name, and names those it holds when there is no such backup", () => {
+    configure(STORAGE);
+    keys();
+    const f: Fake = { calls: [], restored: [] };
+    const bucket: Bucket = new Map();
+    const exec = fakes(f, bucket, []);
+    backup(root, "compose", [], { now: () => NOW }, { exec });
+    writeFileSync(join(work, "good.key"), "the key");
+    const r = cli(["restore", "orders-api", NAME, "--identity", join(work, "good.key")], exec);
+    expect(r.code, r.err).toBe(0);
+    expect(f.restored).toEqual(["PGDMP orders"]);
+    const missing = cli(["restore", "orders-api", "demo-2026-01-01T00-00-00Z", "--identity", join(work, "good.key")], exec);
+    expect(missing.err).toContain(
+      `there is no backup "demo-2026-01-01T00-00-00Z" in this folder or in s3://company-backups/plugbricks/production/ (it holds: ${NAME})`,
+    );
+  });
+});

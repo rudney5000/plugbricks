@@ -160,6 +160,11 @@ export const MESSAGES = {
     "this backup is encrypted: give the file of one of its recipients' keys with --identity <file> (made by age-keygen)",
   RESTORE_IDENTITY_MISSING: "the key file {file} does not exist",
   RESTORE_DECRYPT_FAILED: "age could not decrypt {file} with {identity}{detail}; nothing was stopped or changed",
+  BACKUP_OBJECT_STORAGE_ENDPOINT_INVALID: 'backup.objectStorage.endpoint "{endpoint}" cannot be used: {reason} (D59)',
+  BACKUP_OBJECT_STORAGE_KEYS_MISSING:
+    "backup.objectStorage needs its keys, the secrets {keys}: write them in .secrets/secrets.env as PB_NAME=value{where} (D59)",
+  BACKUP_OBJECT_STORAGE_FAILED: "the object storage {location} refused or did not answer while {action}: {detail}",
+  RESTORE_NOT_FOUND: 'there is no backup "{name}" in this folder or in {location} (it holds: {names})',
   BACKUP_INVALID: "{folder} is not a backup plugbricks can restore: {detail}",
   RESTORE_NOTHING: 'the backup {folder} holds nothing for "{brick}" (it holds: {consumers})',
   RESTORE_NOT_POSSIBLE:

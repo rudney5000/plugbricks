@@ -292,8 +292,27 @@ npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
 
   A failed backup exits with 1 and keeps nothing: watch for it as for any job. On Kubernetes the same line runs on a machine
   that holds the context (`--runtime k8s --context …`).
-- Not yet: an object storage, a CronJob in the cluster. A command that saves nothing it was told to is refused (an empty
-  backup), but only putting a backup back proves it: try one now and then on a copy of the platform.
+- **To an object storage** (S3, MinIO, SeaweedFS, a cloud's), encrypted only: the bucket exists, plugbricks creates none.
+
+  ```json
+  {
+    "backup": {
+      "recipients": ["age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"],
+      "objectStorage": { "endpoint": "https://s3.eu-west-1.amazonaws.com", "bucket": "acme-backups", "prefix": "demo/production", "region": "eu-west-1" }
+    }
+  }
+  ```
+
+  Its keys are two secrets, `PB_BACKUP_S3_ACCESS_KEY_ID` and `PB_BACKUP_S3_SECRET_ACCESS_KEY`, in `.secrets/secrets.env`
+  (or, on Kubernetes, in the company's Secret that `kubernetes.secret` names). Give them only the rights to put, get, list and
+  delete in that prefix. `backup` makes the backup in a temporary folder of yours, sends its files and then `backup.json`
+  (a backup whose sending stopped has none, and is never taken for one), and keeps no copy here. `--keep` works in the
+  bucket. `restore orders-api demo-2026-12-06T10-20-30Z` fetches a backup of the bucket by its name. `--to <folder>` still
+  writes to a folder. Without `recipients` the bucket is refused; `http://` only for a server on this machine. Nothing to
+  install: plugbricks speaks S3 itself, signing each request; the files are streamed, never held in memory.
+- Not yet: a CronJob in the cluster (after the object storage, as a pod that writes to the bucket itself). A command that
+  saves nothing it was told to is refused (an empty backup), but only putting a backup back proves it: try one now and then
+  on a copy of the platform.
 
 ## A database that your company runs
 
