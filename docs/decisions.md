@@ -3271,6 +3271,12 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     account inside the cluster. Recommendation: keep the schedule on a machine that holds the context (cron, a CI
     schedule), and render a CronJob only once the object storage exists, as a pod of the provider's image that writes to
     it directly. **Owner's answer (2026-12-06): the recommendation**, later, on top of stage 4.
+- **Stage 5, the CronJob (chosen by the owner on 2026-12-07), first step: age with Node.** A pod of the cluster cannot run
+  the age program (no official image, and nothing is downloaded at run time), so `src/age.ts` writes and reads the format
+  of age v1 itself, for X25519 keys (`age1…`, `AGE-SECRET-KEY-1…`): the header with one stanza per recipient and its HMAC,
+  the payload in 64 KiB chunks sealed with ChaCha20-Poly1305, files streamed, Node's own crypto only. Checked by unit tests
+  (every size around a chunk, several recipients, another key, a changed header or payload, a payload cut short) and in
+  `e2e-compose-core` against the real age, both ways. The CronJob itself, which uses it with `src/s3.ts`, comes next.
 - **Stage 4, as built: an S3 bucket (owner's answer: S3 spoken natively, with no tool).**
   - **`backup.objectStorage {endpoint, bucket, prefix?, region?}`**, usually in an environment. The schema requires
     `recipients` with it: an archive sent to an object storage without a key is refused (the owner's rule of stage 1). The
