@@ -125,6 +125,20 @@ jobs:
       # e2e-oidc starts the admin, which serves its built interface.
       - run: npm run build -w plugbricks-admin
 
+      # Encrypted backups (D59): age and age-keygen from the release pinned in tools.json, the archive checked against its
+      # sha256 before it is extracted.
+      - name: Install age (sha256 from tools.json, checked before it is extracted)
+        if: matrix.file == 'e2e-compose-core'
+        run: |
+          pin() { node -p "require('./tools.json').tools.age.platforms['linux-amd64'].$1"; }
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/age.tar.gz" "$(pin url)"
+          echo "$(pin sha256)  $RUNNER_TEMP/age.tar.gz" | sha256sum --check --strict
+          tar --extract --gzip --file "$RUNNER_TEMP/age.tar.gz" --directory "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 0755 "$RUNNER_TEMP/age/age" "$RUNNER_TEMP/age/age-keygen" "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/age" --version
+
       - name: End-to-end test
         run: npm test -w plugbricks -- ${{ matrix.file }}
 

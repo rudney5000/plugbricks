@@ -83,10 +83,10 @@ Commands:
   secrets rotate <secret> [--restart-only]
                          Give a secret of the platform a new value, apply it where the brick says, and restart what
                          reads it (<secret>: its variable or what it is, as secrets list prints them)
-  backup [<brick>...] [--to <folder>]
+  backup [<brick>...] [--to <folder>] [--keep <n>]
                          Save what the bricks store, as their providers say, into a dated folder of .backups/
                          (or backup.folder of platform.json): every consumer's data, or that of the bricks named
-  restore <brick> <backup>
+  restore <brick> <backup> [--identity <file>]
                          Put a brick's data back from a backup folder; its services are stopped meanwhile
   export <dir> [--with-secrets]
                          Write the Compose file or the Kubernetes manifests into <dir>, to run without plugbricks;
@@ -121,6 +121,8 @@ Options:
   --restart-only         With secrets rotate on Kubernetes: restart what reads a secret whose value changed elsewhere
                          (in the Secret your company creates), without generating one
   --to <folder>          With backup: the folder to write the backup into, instead of backup.folder or .backups/
+  --keep <n>             With backup: then delete the older backups of the same bricks, keeping the n newest
+  --identity <file>      With restore: the age key that decrypts an encrypted backup (made by age-keygen)
   --with-secrets         With export: also write the secret values (.env or secret.yaml), ignored by a .gitignore
   --kind api|web         With create: a GraphQL subgraph or a web brick
   --lang node|python|go  With create --kind api: the language of its service (default node)
@@ -221,6 +223,8 @@ export function main(argv: string[], io: Io): number {
           lang: { type: "string" },
           "with-secrets": { type: "boolean" },
           to: { type: "string" },
+          identity: { type: "string" },
+          keep: { type: "string" },
           "restart-only": { type: "boolean" },
           "no-follow": { type: "boolean" },
           port: { type: "string" },
@@ -274,6 +278,8 @@ export function main(argv: string[], io: Io): number {
     if (values.lang !== undefined) optionFor("lang", "create");
     if (values["with-secrets"] !== undefined) optionFor("with-secrets", "export");
     if (values.to !== undefined) optionFor("to", "backup");
+    if (values.keep !== undefined) optionFor("keep", "backup");
+    if (values.identity !== undefined) optionFor("identity", "restore");
     if (values["restart-only"] !== undefined) optionFor("restart-only", "secrets");
     if (values["no-follow"] !== undefined) optionFor("no-follow", "dev");
     const runtime = (values.runtime ?? "compose") as Runtime;
@@ -541,17 +547,29 @@ export function main(argv: string[], io: Io): number {
         }
         case "backup": {
           // Read-only for the platform, but one command at a time (D16): a backup during an up would save half of it.
-          const r = withPlatformLock(root, "backup", () => backup(root, runtime, args, { to: values.to }, deps));
+          let keep: number | undefined;
+          if (values.keep !== undefined) {
+            keep = Number(values.keep);
+            if (!Number.isInteger(keep) || keep < 1)
+              throw usage("USAGE_INVALID_OPTION", "", {
+                detail: `--keep must be a whole number of backups, 1 or more (got "${values.keep}")`,
+              });
+          }
+          const r = withPlatformLock(root, "backup", () => backup(root, runtime, args, { to: values.to, keep }, deps));
           if (values.json) io.stdout(JSON.stringify(r, null, 2));
           else {
             for (const e of r.entries) io.stdout(`${e.consumer} (${e.capability} of ${e.provider}): ${e.bytes} bytes`);
             io.stdout(`Backup in ${r.folder}`);
+            if (r.removed.length) io.stdout(`Older backups deleted: ${r.removed.join(", ")}`);
           }
           return 0;
         }
         case "restore": {
           only(2, "a brick and a backup folder");
-          const r = withPlatformLock(root, `restore ${args[0]}`, () => restore(root, runtime, args[0], resolve(io.cwd, args[1]), deps));
+          const identity = values.identity === undefined ? undefined : resolve(io.cwd, values.identity);
+          const r = withPlatformLock(root, `restore ${args[0]}`, () =>
+            restore(root, runtime, args[0], resolve(io.cwd, args[1]), { identity }, deps),
+          );
           if (values.json) io.stdout(JSON.stringify(r, null, 2));
           else {
             io.stdout(`${r.consumer}: ${r.restored.map((x) => `${x.capability} (${x.provider})`).join(", ")} put back`);

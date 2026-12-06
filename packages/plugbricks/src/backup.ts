@@ -6,7 +6,20 @@
 // machine restricted to the current user, like .secrets/. Restoring stops the consumer's services first, so that nothing
 // writes meanwhile, and starts them again whatever happens.
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { composeContainer } from "./attach.js";
 import { SERVICE_LABEL } from "./drivers/k8s.js";
@@ -37,6 +50,8 @@ export const BACKUP_FILE = "backup.json";
 const STOP_TIMEOUT_SECONDS = 120;
 
 export interface BackupEntry {
+  /** "age" when the file is encrypted for the recipients of backup.json (D59, stage 2). */
+  encrypted?: "age";
   consumer: string;
   capability: string;
   provider: string;
@@ -52,6 +67,8 @@ export interface BackupDescription {
   platform: string;
   createdAt: string;
   runtime: Runtime;
+  /** The age recipients the files are encrypted for; absent when they are not. */
+  recipients?: string[];
   entries: BackupEntry[];
 }
 
@@ -59,6 +76,8 @@ export interface BackupResult {
   /** The backup's folder, as the user would type it: relative to the project when it is inside. */
   folder: string;
   entries: BackupEntry[];
+  /** The older backups deleted by --keep or backup.keep, by folder name. */
+  removed: string[];
 }
 
 export interface RestoreResult {
@@ -74,6 +93,18 @@ function planFor(root: string, runtime: Runtime, deps: RuntimeDeps): { plan: Pla
   const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, deps.k8s) : {});
   const versions = Object.fromEntries(Object.entries(project.lock.bricks).map(([name, b]) => [name, b.version]));
   return { plan, target, versions };
+}
+
+/** The age tool, required only when backups are encrypted (D59, stage 2). */
+function requireAge(root: string, deps: RuntimeDeps): void {
+  const r = (deps.exec ?? defaultExec)("age", ["--version"], { cwd: root, timeoutMs: 15_000 });
+  if (r.error || r.status !== 0) throw new PlugbricksError([issue("BACKUP_AGE_MISSING", "")]);
+}
+
+/** Runs age; its output is a file, never the terminal. */
+function age(root: string, args: string[], deps: RuntimeDeps): ExecResult {
+  deps.log?.(`$ age ${args.join(" ")}`);
+  return (deps.exec ?? defaultExec)("age", args, { cwd: root, timeoutMs: 3_600_000 });
 }
 
 /** sha256 and size of a file, read in pieces: a backup may be larger than memory. */
@@ -159,7 +190,7 @@ export function backup(
   root: string,
   runtime: Runtime,
   bricks: string[],
-  opts: { to?: string; now?: () => Date } = {},
+  opts: { to?: string; keep?: number; now?: () => Date } = {},
   deps: RuntimeDeps = {},
 ): BackupResult {
   const { plan, target, versions } = planFor(root, runtime, deps);
@@ -177,6 +208,8 @@ export function backup(
   if (runtime === "k8s") requireKubectl(deps, root, target);
 
   const project = readProject(root);
+  const recipients = project.platform.backup?.recipients ?? [];
+  if (recipients.length) requireAge(project.root, deps);
   const folder = opts.to ?? project.platform.backup?.folder ?? DEFAULT_BACKUP_FOLDER;
   const base = backupFolder(project.root, folder, deps);
   const now = (opts.now ?? (() => new Date()))();
@@ -186,8 +219,9 @@ export function backup(
   const entries: BackupEntry[] = [];
   try {
     for (const r of chosen) {
-      const file = `${r.consumer}.${r.capability}.backup`;
-      const path = join(dir, file);
+      const plain = `${r.consumer}.${r.capability}.backup`;
+      const file = recipients.length ? `${plain}.age` : plain;
+      const path = join(dir, plain);
       const result = inProvider(project.root, runtime, plan, r, r.data!.backup, { stdoutFile: path }, target, deps);
       if (result.status !== 0 || result.error)
         throw new PlugbricksError([
@@ -195,11 +229,23 @@ export function backup(
         ]);
       // Readable by its owner only, whoever wrote it.
       chmodSync(path, 0o600);
-      const { sha256, bytes } = digest(path);
       // A command that wrote nothing did not save anything, whatever its exit code says.
-      if (bytes === 0)
+      if (statSync(path).size === 0)
         throw new PlugbricksError([issue("BACKUP_EMPTY", "", { consumer: r.consumer, capability: r.capability, provider: r.provider })]);
+      if (recipients.length) {
+        // Encrypted for every recipient; the clear file, in this folder restricted to you, is removed at once.
+        const encrypted = join(dir, file);
+        const a = age(project.root, ["--encrypt", ...recipients.flatMap((x) => ["--recipient", x]), "--output", encrypted, path], deps);
+        rmSync(path, { force: true });
+        if (a.status !== 0 || a.error)
+          throw new PlugbricksError([
+            issue("BACKUP_ENCRYPT_FAILED", "", { consumer: r.consumer, capability: r.capability, detail: why(a) }),
+          ]);
+        chmodSync(encrypted, 0o600);
+      }
+      const { sha256, bytes } = digest(join(dir, file));
       entries.push({
+        ...(recipients.length ? { encrypted: "age" as const } : {}),
         consumer: r.consumer,
         capability: r.capability,
         provider: r.provider,
@@ -213,10 +259,51 @@ export function backup(
     rmSync(dir, { recursive: true, force: true });
     throw e;
   }
-  const description: BackupDescription = { format: 1, platform: plan.platform, createdAt: now.toISOString(), runtime, entries };
+  const description: BackupDescription = {
+    format: 1,
+    platform: plan.platform,
+    createdAt: now.toISOString(),
+    runtime,
+    ...(recipients.length ? { recipients: [...recipients] } : {}),
+    entries,
+  };
   writeFileAtomic(join(dir, BACKUP_FILE), JSON.stringify(description, null, 2) + "\n");
+  const keep = opts.keep ?? project.platform.backup?.keep;
+  const removed = keep === undefined ? [] : pruneBackups(base, basename(dir), description, keep);
   const shown = relative(project.root, dir);
-  return { folder: shown.startsWith("..") || isAbsolute(shown) ? dir : shown, entries };
+  return { folder: shown.startsWith("..") || isAbsolute(shown) ? dir : shown, entries, removed };
+}
+
+/** What a backup holds: its consumers and capabilities, as one key. */
+const holds = (d: BackupDescription) =>
+  d.entries
+    .map((e) => `${e.consumer}/${e.capability}`)
+    .sort()
+    .join(",");
+
+/**
+ * Keeps the `keep` newest backups of this platform that hold the same data as the one just made, and deletes the older
+ * ones. Only folders plugbricks made (the platform's name and a time, with a backup.json of that platform): nothing else in
+ * the folder is touched, and a backup of fewer bricks never takes the place of a whole one.
+ */
+function pruneBackups(base: string, folder: string, made: BackupDescription, keep: number): string[] {
+  // A platform's name holds lower-case letters, digits and dashes only: nothing to escape.
+  const name = new RegExp(`^${made.platform}-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}Z$`);
+  const same = readdirSync(base)
+    // The backup just made is always one of those kept, whatever the clock said before.
+    .filter((f) => name.test(f) && f !== folder)
+    .filter((f) => {
+      try {
+        const d = JSON.parse(readFileSync(join(base, f, BACKUP_FILE), "utf8")) as BackupDescription;
+        return d.format === 1 && d.platform === made.platform && holds(d) === holds(made);
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+  const old = same.slice(0, Math.max(0, same.length - (keep - 1)));
+  for (const f of old) rmSync(join(base, f), { recursive: true, force: true });
+  return old;
 }
 
 /** A backup's description, checked: every file it names is there, unchanged. */
@@ -311,7 +398,14 @@ function stopServices(root: string, runtime: Runtime, plan: Plan, names: string[
  * reads the file. The consumer's services are stopped first and started again after, even when a command fails. The
  * provider must be the one that wrote the backup; its version may differ, which the result does not hide.
  */
-export function restore(root: string, runtime: Runtime, brick: string, folder: string, deps: RuntimeDeps = {}): RestoreResult {
+export function restore(
+  root: string,
+  runtime: Runtime,
+  brick: string,
+  folder: string,
+  opts: { identity?: string } = {},
+  deps: RuntimeDeps = {},
+): RestoreResult {
   const { plan, target } = planFor(root, runtime, deps);
   const dir = resolve(root, folder);
   const description = readBackup(dir);
@@ -331,9 +425,56 @@ export function restore(root: string, runtime: Runtime, brick: string, folder: s
       throw new PlugbricksError([
         issue("RESTORE_PROVIDER_CHANGED", "", { brick, capability: e.capability, then: e.provider, now: r.provider }),
       ]);
-    return { r, file: join(dir, basename(e.file)) };
+    return { r, entry: e, file: join(dir, basename(e.file)) };
   });
   if (runtime === "k8s") requireKubectl(deps, root, target);
+  // Encrypted files are decrypted first, into a folder of this user's that is removed after: a wrong key stops nothing.
+  const clear = decrypted(root, steps, opts.identity, deps);
+  try {
+    return restoreSteps(root, runtime, plan, brick, clear.steps, target, deps);
+  } finally {
+    clear.remove();
+  }
+}
+
+/** The files of the steps, decrypted where they are encrypted, and how to remove the clear copies. */
+function decrypted<T extends { entry: BackupEntry; file: string }>(
+  root: string,
+  steps: T[],
+  identity: string | undefined,
+  deps: RuntimeDeps,
+): { steps: T[]; remove: () => void } {
+  if (!steps.some((s) => s.entry.encrypted)) return { steps, remove: () => {} };
+  if (identity === undefined) throw new PlugbricksError([issue("RESTORE_IDENTITY_REQUIRED", "")]);
+  if (!existsSync(identity)) throw new PlugbricksError([issue("RESTORE_IDENTITY_MISSING", "", { file: identity })]);
+  requireAge(root, deps);
+  const tmp = mkdtempSync(join(tmpdir(), "plugbricks-restore-"));
+  const remove = () => rmSync(tmp, { recursive: true, force: true });
+  try {
+    const out = steps.map((s) => {
+      if (!s.entry.encrypted) return s;
+      const file = join(tmp, basename(s.file).replace(/\.age$/, ""));
+      const a = age(root, ["--decrypt", "--identity", identity, "--output", file, s.file], deps);
+      if (a.status !== 0 || a.error)
+        throw new PlugbricksError([issue("RESTORE_DECRYPT_FAILED", "", { file: s.entry.file, identity, detail: why(a) })]);
+      return { ...s, file };
+    });
+    return { steps: out, remove };
+  } catch (e) {
+    remove();
+    throw e;
+  }
+}
+
+function restoreSteps(
+  root: string,
+  runtime: Runtime,
+  plan: Plan,
+  brick: string,
+  steps: { r: PlanRequirement; file: string }[],
+  target: string[],
+  deps: RuntimeDeps,
+): RestoreResult {
   const services = plan.services.filter((s) => s.brick === brick).map((s) => s.name);
   const start = stopServices(root, runtime, plan, services, target, deps);
   let failure: unknown;
