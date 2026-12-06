@@ -22,6 +22,12 @@ const ROUTE = ".generated/k8s/route.yaml";
 const COMPOSE = ".generated/compose/compose.yaml";
 const TLS = { certificate: ".secrets/tls/router.crt", key: ".secrets/tls/router.key" };
 const GATEWAY = { name: "edge", namespace: "infra", sectionName: "https", hostname: "api.example.test" };
+const INGRESS = {
+  hostname: "api.example.test",
+  className: "nginx",
+  tlsSecret: "api-tls",
+  annotations: { "cert-manager.io/cluster-issuer": "letsencrypt" },
+};
 
 function cli(args: string[], exec?: Exec) {
   let out = "";
@@ -54,6 +60,8 @@ interface Cluster {
   noRouteRights?: boolean;
   /** doctor: what the HTTPRoute's parents say, "status\tmessage" per line; undefined: not applied yet. */
   parents?: string;
+  /** doctor: the cluster's IngressClasses, "name\tis-default-class" per line; undefined: they may not be listed. */
+  ingressClasses?: string;
 }
 
 function fakeKubectl(calls: string[], c: Cluster = {}): Exec {
@@ -73,6 +81,12 @@ function fakeKubectl(calls: string[], c: Cluster = {}): Exec {
       );
     if (has("delete", "httproutes.gateway.networking.k8s.io") && c.noGatewayApi)
       return fail('error: the server doesn\'t have a resource type "httproutes"');
+    if (has("get", "ingressclasses.networking.k8s.io"))
+      return c.ingressClasses === undefined
+        ? fail(
+            'Error from server (Forbidden): ingressclasses.networking.k8s.io is forbidden: User "limited" cannot list resource "ingressclasses"',
+          )
+        : ok(c.ingressClasses);
     if (has("get", "httproutes.gateway.networking.k8s.io"))
       return c.parents === undefined
         ? fail('Error from server (NotFound): httproutes.gateway.networking.k8s.io "router" not found')
@@ -123,6 +137,18 @@ describe("the fields of router access", () => {
       "platform.json#/router/allowedOrigins/1",
       "platform.json#/router/allowedOrigins/2",
     ]);
+  });
+
+  it("refuses an Ingress with names Kubernetes would not take, and an Ingress next to a Gateway", () => {
+    const issues = (router: Record<string, unknown>) => checkRouterAccess({ router }).map((i) => [i.code, i.path]);
+    expect(issues({ ingress: INGRESS })).toEqual([]);
+    expect(issues({ ingress: { hostname: "api.example.test" } })).toEqual([]);
+    expect(issues({ ingress: { hostname: "*.example.test", className: "Nginx", tlsSecret: "api_tls" } })).toEqual([
+      ["ROUTER_INGRESS_INVALID", "platform.json#/router/ingress/hostname"],
+      ["ROUTER_INGRESS_INVALID", "platform.json#/router/ingress/className"],
+      ["ROUTER_INGRESS_INVALID", "platform.json#/router/ingress/tlsSecret"],
+    ]);
+    expect(issues({ gateway: GATEWAY, ingress: INGRESS })).toEqual([["ROUTER_GATEWAY_AND_INGRESS", "platform.json#/router/ingress"]]);
   });
 
   it("reads the certificate and its key, and refuses a key that is not the certificate's, a missing file, a key in the certificate", () => {
@@ -187,7 +213,11 @@ describe("Docker Compose", () => {
     setRouter({ gateway: GATEWAY });
     const r = cli(["generate"]);
     expect(codes(r.err)).toEqual(["ROUTER_GATEWAY_KUBERNETES_ONLY"]);
-    setRouter({ gateway: undefined, tls: TLS });
+    setRouter({ gateway: undefined, ingress: INGRESS });
+    const i = cli(["generate"]);
+    expect(codes(i.err)).toEqual(["ROUTER_GATEWAY_KUBERNETES_ONLY"]);
+    expect(i.err).toContain("router.ingress: Kubernetes only");
+    setRouter({ ingress: undefined, tls: TLS });
     const e = cli(["export", join(work, "out")]);
     expect(codes(e.err)).toEqual(["EXPORT_ROUTER_TLS"]);
     expect(existsSync(join(work, "out"))).toBe(false);
@@ -311,5 +341,106 @@ describe("Kubernetes", () => {
     const readme = readFileSync(join(work, "out/README.md"), "utf8");
     expect(readme).toContain("kubectl apply -f route.yaml");
     expect(readme).toContain("Clients call `https://api.example.test/graphql`");
+  });
+});
+
+describe("Kubernetes, with an Ingress (D56, stage 2)", () => {
+  const RESOURCES = ".generated/k8s/resources.yaml";
+
+  it("renders an Ingress for the host name, /graphql only, with the class, the certificate and the annotations", () => {
+    setRouter({ ingress: INGRESS });
+    const r = cli(["generate", "--runtime", "k8s"]);
+    expect(r.code, r.err).toBe(0);
+    const resources = readFileSync(join(root, RESOURCES), "utf8");
+    expect(resources).toContain(
+      toYaml({
+        apiVersion: "networking.k8s.io/v1",
+        kind: "Ingress",
+        metadata: {
+          name: "router",
+          namespace: "demo",
+          labels: { "app.kubernetes.io/managed-by": "plugbricks", "app.kubernetes.io/part-of": "demo", "plugbricks/component": "router" },
+          annotations: { "cert-manager.io/cluster-issuer": "letsencrypt" },
+        },
+        spec: {
+          ingressClassName: "nginx",
+          tls: [{ hosts: ["api.example.test"], secretName: "api-tls" }],
+          rules: [
+            {
+              host: "api.example.test",
+              http: { paths: [{ path: "/graphql", pathType: "Exact", backend: { service: { name: "router", port: { number: 4000 } } } }] },
+            },
+          ],
+        },
+      }),
+    );
+    expect(resources).toContain('              value: "http://127.0.0.1:4000,https://api.example.test"\n');
+    expect(existsSync(join(root, ROUTE))).toBe(false);
+    expect(cli(["status"]).out).toContain("Kubernetes: https://api.example.test/graphql through an Ingress (class nginx)");
+  });
+
+  it("with the host name only: the cluster's default class and the controller's certificate", () => {
+    setRouter({ ingress: { hostname: "api.example.test" } });
+    expect(cli(["generate", "--runtime", "k8s"]).code).toBe(0);
+    const resources = readFileSync(join(root, RESOURCES), "utf8");
+    const ingress = resources.slice(resources.indexOf("kind: Ingress"));
+    expect(ingress).not.toContain("ingressClassName");
+    expect(ingress).not.toContain("tls:");
+    expect(ingress.slice(0, ingress.indexOf("spec:"))).not.toContain("annotations");
+    expect(cli(["status"]).out).toContain("Kubernetes: https://api.example.test/graphql through an Ingress)");
+  });
+
+  it("refuses an Ingress next to a Gateway", () => {
+    setRouter({ gateway: GATEWAY, ingress: INGRESS });
+    expect(codes(cli(["generate", "--runtime", "k8s"]).err)).toEqual(["ROUTER_GATEWAY_AND_INGRESS"]);
+  });
+
+  it("up applies it with the other resources, and deletes it once router.ingress is gone; down deletes it", () => {
+    const remove =
+      "kubectl --context corp --namespace demo delete ingress --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found";
+    setRouter({ ingress: INGRESS });
+    const calls: string[] = [];
+    const r = cli(["up", ...k8s], fakeKubectl(calls));
+    expect(r.code, r.err).toBe(0);
+    expect(calls).not.toContain(remove);
+
+    setRouter({ ingress: undefined });
+    const again: string[] = [];
+    expect(cli(["up", ...k8s], fakeKubectl(again)).code).toBe(0);
+    expect(again).toContain(remove);
+    const down: string[] = [];
+    expect(cli(["down", ...k8s], fakeKubectl(down)).code).toBe(0);
+    expect(down.some((c) => c.includes("delete deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress "))).toBe(true);
+  });
+
+  it("doctor: the IngressClass named or the cluster's default, and the rights on Ingresses", () => {
+    const check = (c: Cluster, calls: string[] = []) =>
+      doctor(root, "k8s", { exec: fakeKubectl(calls, c), k8s: { context: "corp" } }).find((x) => x.id === "router-access")!;
+    setRouter({ ingress: INGRESS });
+    expect(check({ ingressClasses: "nginx\t\ntraefik\ttrue\n" })).toMatchObject({
+      state: "ok",
+      detail: 'the cluster has the IngressClass "nginx": clients call https://api.example.test/graphql',
+    });
+    const missing = check({ ingressClasses: "traefik\ttrue\n" });
+    expect(missing.state).toBe("problem");
+    expect(missing.detail).toContain('no IngressClass "nginx" (it has traefik)');
+    expect(check({}).state).toBe("warning");
+    setRouter({ ingress: { hostname: "api.example.test" } });
+    expect(check({ ingressClasses: "traefik\ttrue\n" }).detail).toContain('default IngressClass "traefik"');
+    expect(check({ ingressClasses: "nginx\t\n" }).state).toBe("problem");
+    const calls: string[] = [];
+    check({ ingressClasses: "" }, calls);
+    for (const verb of ["get", "create", "patch", "delete"])
+      expect(calls).toContain(`kubectl --context corp auth can-i ${verb} ingresses.networking.k8s.io --namespace demo`);
+  });
+
+  it("an export says how clients reach the router", () => {
+    setRouter({ ingress: INGRESS });
+    const r = cli(["export", join(work, "out"), "--runtime", "k8s"]);
+    expect(r.code, r.err).toBe(0);
+    expect(existsSync(join(work, "out/route.yaml"))).toBe(false);
+    const readme = readFileSync(join(work, "out/README.md"), "utf8");
+    expect(readme).toContain("Clients call `https://api.example.test/graphql`: `resources.yaml` holds an Ingress for it");
+    expect(readme).toContain("the IngressClass `nginx`, with the certificate of the Secret `api-tls`");
   });
 });

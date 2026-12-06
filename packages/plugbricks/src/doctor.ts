@@ -469,6 +469,7 @@ export const K8S_RIGHTS: [verb: string, resource: string][] = [
     "persistentvolumeclaims",
     "poddisruptionbudgets.policy",
     "networkpolicies.networking.k8s.io",
+    "ingresses.networking.k8s.io",
   ].flatMap((r) => ["get", "create", "patch", "delete"].map((v): [string, string] => [v, r])),
   ["list", "pods"],
 ];
@@ -499,7 +500,7 @@ function secretCheck(project: Project, exec: Exec, root: string, flags: string[]
     throw e;
   }
   const external = externalSecretDoc(plan) !== undefined;
-  const gateway = gatewayCheck(plan, exec, root, flags);
+  const gateway = gatewayCheck(plan, exec, root, flags) ?? ingressCheck(plan, exec, root, flags);
   const checks = [...(gateway ? [gateway] : []), ...(external ? [externalSecretCheck(plan, exec, root, flags)] : [])];
   const r = existingSecretState((cmd, args, o) => exec(cmd, args, { ...o, timeoutMs: 15_000 }), root, flags, plan);
   // With an ExternalSecret, up creates the Secret and fills it again: a Secret not there yet, or short of keys, is up's to fix.
@@ -684,22 +685,24 @@ function networkCheck(project: Project, now: Date): Check | undefined {
  */
 function routerAccessCheck(project: Project, runtime: Runtime, now: Date): Check | undefined {
   const r = project.platform.router;
-  if (!r || (r.address === undefined && r.tls === undefined && r.gateway === undefined && r.allowedOrigins === undefined)) return undefined;
+  if (
+    !r ||
+    (r.address === undefined && r.tls === undefined && r.gateway === undefined && r.ingress === undefined && r.allowedOrigins === undefined)
+  )
+    return undefined;
   const wrongRuntime =
     runtime === "k8s"
       ? [...(r.tls ? ["router.tls"] : []), ...(r.address !== undefined && r.address !== DEFAULT_ROUTER_ADDRESS ? ["router.address"] : [])]
-      : r.gateway
-        ? ["router.gateway"]
-        : [];
+      : [...(r.gateway ? ["router.gateway"] : []), ...(r.ingress ? ["router.ingress"] : [])];
   if (wrongRuntime.length)
     return problem(
       "router-access",
       runtime === "k8s"
         ? formatMessage("ROUTER_COMPOSE_ONLY", { fields: wrongRuntime.join(" and ") })
-        : formatMessage("ROUTER_GATEWAY_KUBERNETES_ONLY", {}),
+        : formatMessage("ROUTER_GATEWAY_KUBERNETES_ONLY", { field: wrongRuntime.join(" and ") }),
       "give each runtime its own environment (environments/<name>.json, D53) and run doctor with --env",
     );
-  // Kubernetes: the Gateway is checked against the cluster, with the other checks that need it.
+  // Kubernetes: the Gateway or the Ingress is checked against the cluster, with the other checks that need it.
   if (runtime === "k8s") return undefined;
   if (!r.tls)
     return ok(
@@ -799,6 +802,53 @@ function gatewayCheck(plan: Plan, exec: Exec, root: string, flags: string[]): Ch
       `the Gateway must allow routes from the namespace ${plan.namespace} (its listeners' allowedRoutes)${g.sectionName ? `, and have a listener "${g.sectionName}"` : ""}`,
     );
   return ok("router-access", `${gateway} accepts the router: clients call https://${g.hostname}/graphql`);
+}
+
+/**
+ * The Ingress of router.ingress (D56, stage 2): a controller must serve its class, the one it names or the cluster's
+ * default. IngressClasses belong to the cluster: an account that may not list them gets a warning, not a problem.
+ */
+function ingressCheck(plan: Plan, exec: Exec, root: string, flags: string[]): Check | undefined {
+  const n = plan.router?.ingress;
+  if (!n) return undefined;
+  const r = exec(
+    "kubectl",
+    [
+      ...flags,
+      "get",
+      "ingressclasses.networking.k8s.io",
+      "--output",
+      'jsonpath={range .items[*]}{.metadata.name}{"\\t"}{.metadata.annotations.ingressclass\\.kubernetes\\.io/is-default-class}{"\\n"}{end}',
+    ],
+    { cwd: root, timeoutMs: 15_000 },
+  );
+  if (r.status !== 0)
+    return warning(
+      "router-access",
+      `the IngressClasses of the cluster could not be listed: ${(r.stderr || r.stdout).trim().split("\n")[0] ?? ""}`,
+      `check with the cluster's administrators that an Ingress controller serves ${n.className ?? "the default class"}`,
+    );
+  const classes = r.stdout
+    .split("\n")
+    .filter((l) => l.trim() !== "")
+    .map((l) => l.split("\t"));
+  const url = `https://${n.hostname}/graphql`;
+  if (n.className !== undefined)
+    return classes.some(([name]) => name === n.className)
+      ? ok("router-access", `the cluster has the IngressClass "${n.className}": clients call ${url}`)
+      : problem(
+          "router-access",
+          `the cluster has no IngressClass "${n.className}"${classes.length ? ` (it has ${classes.map(([name]) => name).join(", ")})` : ""}`,
+          "install the Ingress controller, or name one of the cluster's classes in router.ingress.className",
+        );
+  const fallback = classes.find(([, d]) => d?.trim() === "true");
+  return fallback
+    ? ok("router-access", `the cluster's default IngressClass "${fallback[0]}" serves the router: clients call ${url}`)
+    : problem(
+        "router-access",
+        `router.ingress names no class, and the cluster has no default IngressClass${classes.length ? ` (it has ${classes.map(([name]) => name).join(", ")})` : ""}`,
+        "name the class of the cluster's Ingress controller in router.ingress.className",
+      );
 }
 
 /** Every check, in order; a check that depends on a failed one is left out rather than reported twice. */

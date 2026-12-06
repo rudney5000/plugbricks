@@ -336,6 +336,32 @@ Kubernetes ([D56](../decisions.md)). Each runtime opens it its own way, usually 
 - `doctor` checks that the cluster serves the API, and whether the Gateway accepted the route, with its reason when it did not.
   Without `router.gateway`, `up` and `down` delete the route.
 
+**Kubernetes without the Gateway API: an Ingress.** On a cluster whose entry point is an Ingress controller (Traefik,
+ingress-nginx, a cloud's):
+
+```json
+{
+  "router": {
+    "ingress": {
+      "hostname": "api.example.com",
+      "className": "nginx",
+      "tlsSecret": "api-example-com-tls",
+      "annotations": { "cert-manager.io/cluster-issuer": "letsencrypt" }
+    }
+  }
+}
+```
+
+- `resources.yaml` holds an `Ingress` (`networking.k8s.io/v1`) for that host name that sends **`/graphql` only** (an exact
+  path) to the router's Service. Clients call `https://api.example.com/graphql`.
+- `className` is the controller's IngressClass; without it, the cluster's default class. `tlsSecret` is a Secret of the
+  platform's namespace that holds the certificate (`kubernetes.io/tls`, yours or cert-manager's); without it, the
+  controller's own certificate, or a load balancer in front that holds it. `annotations` go on the Ingress as they are, for
+  the controller or cert-manager.
+- `doctor` checks that the cluster has that IngressClass (or a default one), and asks for the rights on `ingresses`. Without
+  `router.ingress`, `up` deletes the Ingress. `router.gateway` and `router.ingress` are one or the other
+  (`ROUTER_GATEWAY_AND_INGRESS`).
+
 **Docker Compose: the router serves TLS itself.** In `environments/server.json`:
 
 ```json
@@ -358,9 +384,10 @@ Kubernetes ([D56](../decisions.md)). Each runtime opens it its own way, usually 
 - `export` refuses `tls`: the key stays on this machine. Export with an environment without it.
 
 **Both: pages served elsewhere.** A browser page on another origin may call the router only when that origin is listed:
-`"allowedOrigins": ["https://app.example.com"]` (https, or http on this machine). The Gateway's host name is allowed by itself.
+`"allowedOrigins": ["https://app.example.com"]` (https, or http on this machine). The host name of the Gateway or the Ingress
+is allowed by itself.
 
-`router.tls` and `router.address` are Compose's, `router.gateway` is Kubernetes': each runtime refuses the other's
+`router.tls` and `router.address` are Compose's, `router.gateway` and `router.ingress` are Kubernetes': each runtime refuses the other's
 (`ROUTER_COMPOSE_ONLY`, `ROUTER_GATEWAY_KUBERNETES_ONLY`), so give each its own environment. Inside the platform, services
 still talk in plain text: mutual TLS between them is a service mesh's job.
 

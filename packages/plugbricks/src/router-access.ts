@@ -5,6 +5,8 @@
 //   other is refused without `tls`, so that GraphQL never goes in clear over a network.
 // - Kubernetes: `gateway`, a Gateway of the cluster (the company's, which holds the certificate) and the host name
 //   clients use; plugbricks renders an HTTPRoute that sends only /graphql to the router's Service.
+// - Kubernetes without the Gateway API: `ingress`, an Ingress for the host name, /graphql only, served by the cluster's
+//   Ingress controller (stage 2).
 // - Both: `allowedOrigins`, the origins of pages served elsewhere that may call the router from a browser (D17).
 // Inside the platform the services still talk in plain text: mutual TLS between them is a service mesh's job.
 import { createHash, createPrivateKey, X509Certificate } from "node:crypto";
@@ -33,10 +35,23 @@ export interface RouterGatewaySettings {
   hostname: string;
 }
 
+/** An Ingress for the router, on a cluster without the Gateway API (D56, stage 2). */
+export interface RouterIngressSettings {
+  /** The host name clients call: https://<hostname>/graphql. */
+  hostname: string;
+  /** The IngressClass of the controller that serves it; the cluster's default class without it. */
+  className?: string;
+  /** A Secret of the platform's namespace that holds the certificate (kubernetes.io/tls); the controller's own without it. */
+  tlsSecret?: string;
+  /** Annotations the controller or a certificate manager reads, such as cert-manager.io/cluster-issuer. */
+  annotations?: Record<string, string>;
+}
+
 export interface RouterAccessSettings {
   address?: string;
   tls?: RouterTlsSettings;
   gateway?: RouterGatewaySettings;
+  ingress?: RouterIngressSettings;
   allowedOrigins?: string[];
 }
 
@@ -103,6 +118,18 @@ export function checkRouterAccess(settings: { router?: RouterAccessSettings }): 
       bad("sectionName", g.sectionName, "a listener's name is lower-case letters, digits, '-' and '.'");
     if (!HOSTNAME.test(g.hostname))
       bad("hostname", g.hostname, "write the full host name clients call, in lower case and without a wildcard, such as api.example.com");
+  }
+  const n = r.ingress;
+  if (n) {
+    const bad = (field: string, value: string, reason: string) =>
+      out.push(issue("ROUTER_INGRESS_INVALID", where(`ingress/${field}`), { field, value, reason }));
+    if (!HOSTNAME.test(n.hostname))
+      bad("hostname", n.hostname, "write the full host name clients call, in lower case and without a wildcard, such as api.example.com");
+    if (n.className !== undefined && !SUBDOMAIN.test(n.className))
+      bad("className", n.className, "an IngressClass's name is lower-case letters, digits, '-' and '.'");
+    if (n.tlsSecret !== undefined && !SUBDOMAIN.test(n.tlsSecret))
+      bad("tlsSecret", n.tlsSecret, "a Secret's name is lower-case letters, digits, '-' and '.'");
+    if (g) out.push(issue("ROUTER_GATEWAY_AND_INGRESS", where("ingress"), {}));
   }
   for (const [i, origin] of (r.allowedOrigins ?? []).entries()) {
     const reason = originProblem(origin);
@@ -202,7 +229,9 @@ export function applyRouterAccess(plan: Plan, settings: { router?: RouterAccessS
   if (r.address !== undefined) router.address = r.address;
   if (r.tls) router.tls = readRouterTls(root, r.tls);
   if (r.gateway) router.gateway = { ...r.gateway };
-  const extra = [...(r.gateway ? [`https://${r.gateway.hostname}`] : []), ...(r.allowedOrigins ?? [])];
+  if (r.ingress) router.ingress = { ...r.ingress, ...(r.ingress.annotations ? { annotations: { ...r.ingress.annotations } } : {}) };
+  const entry = r.gateway?.hostname ?? r.ingress?.hostname;
+  const extra = [...(entry ? [`https://${entry}`] : []), ...(r.allowedOrigins ?? [])];
   if (extra.length) router.allowedOrigins = [...new Set([...router.allowedOrigins, ...extra])];
   return { ...plan, router };
 }
@@ -217,14 +246,16 @@ export function checkRouterRuntime(plan: Plan, runtime: "compose" | "k8s"): void
   if (runtime === "k8s") {
     const fields = [...(r.tls ? ["router.tls"] : []), ...(r.address !== DEFAULT_ROUTER_ADDRESS ? ["router.address"] : [])];
     if (fields.length) throw new PlugbricksError([issue("ROUTER_COMPOSE_ONLY", where(""), { fields: fields.join(" and ") })]);
-  } else if (r.gateway) {
-    throw new PlugbricksError([issue("ROUTER_GATEWAY_KUBERNETES_ONLY", where("gateway"), {})]);
+  } else if (r.gateway || r.ingress) {
+    const field = r.gateway ? "gateway" : "ingress";
+    throw new PlugbricksError([issue("ROUTER_GATEWAY_KUBERNETES_ONLY", where(field), { field: `router.${field}` })]);
   }
 }
 
 /** The address a client calls the router at: what the router and its pages tell, and what `status` shows. */
 export function routerPublicUrl(r: PlanRouter, runtime: "compose" | "k8s"): string {
-  if (runtime === "k8s" && r.gateway) return `https://${r.gateway.hostname}${ROUTER_PUBLIC_PATH}`;
+  const entry = r.gateway?.hostname ?? r.ingress?.hostname;
+  if (runtime === "k8s" && entry) return `https://${entry}${ROUTER_PUBLIC_PATH}`;
   const host = isLoopback(r.address) || r.address === "0.0.0.0" || r.address === "::" ? "127.0.0.1" : r.address;
   return `${r.tls ? "https" : "http"}://${host.includes(":") ? `[${host}]` : host}:${r.port}${ROUTER_PUBLIC_PATH}`;
 }

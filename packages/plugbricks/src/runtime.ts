@@ -832,6 +832,19 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
       const s = kubectl(deps, dir, target, stale);
       if (s.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...stale], s)]);
     }
+    // The Ingress of router.ingress (D56, stage 2) is in resources.yaml: taken away here when no longer asked for.
+    if (plan.router && !plan.router.ingress) {
+      const ingress = [
+        ...kubectlBase(plan),
+        "delete",
+        "ingress",
+        "--selector",
+        `${platformSelector(plan.platform)},${COMPONENT_LABEL}=${ROUTER_NAME}`,
+        "--ignore-not-found",
+      ];
+      const i = kubectl(deps, dir, target, ingress);
+      if (i.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...ingress], i)]);
+    }
     // The entry point for clients (D56): attached to the company's Gateway, or taken away when no longer asked for.
     if (routeDoc(plan)) applyRoute(deps, dir, target);
     else deleteRoute(deps, dir, target, plan.namespace, plan.platform);

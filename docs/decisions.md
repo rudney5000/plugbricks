@@ -3016,9 +3016,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D56. The router in front of clients: TLS and an entry point
 
-- **Status:** accepted (2026-12-05) and implemented, stage 1: the Gateway API on Kubernetes, TLS on Compose. Left: an `Ingress`
-  for clusters without the Gateway API, and an end-to-end test through a real Gateway controller. Proposed on 2026-11-28.
-  Phase E2.
+- **Status:** accepted (2026-12-05) and implemented, stage 1: the Gateway API on Kubernetes, TLS on Compose. Stage 2
+  implemented on 2026-12-06: an `Ingress` for clusters without the Gateway API (see "Stage 2" below). Left: an end-to-end
+  test through a real Gateway controller. Proposed on 2026-11-28. Phase E2.
 - **Context:** the router is published on `127.0.0.1` only on Compose and as a `ClusterIP` Service on Kubernetes (D9),
   and nothing is served over TLS; a company puts the platform behind its own proxy by hand.
 - **Decision (owner's answers: the recommendations).** Gateway API first; on Compose, another address than loopback, with
@@ -3056,6 +3056,24 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   600, the origins of `allowedOrigins` accepted and another refused (`e2e-compose-network`). On k3d in CI, with the Gateway
   API's CRDs v1.7.0 pinned in `tools.json` (no controller): the route applied as rendered, then taken away by `up` and by
   `down`, and `doctor` saying no Gateway answered (`e2e-k8s-network`).
+- **Stage 2, as built.** `router.ingress {hostname, className?, tlsSecret?, annotations?}`, Kubernetes only, for the many
+  clusters whose entry point is an Ingress controller rather than a Gateway:
+  - An `Ingress` (`networking.k8s.io/v1`) named after the router, with its labels, in `resources.yaml` (the API is built
+    into Kubernetes, so it needs no apply of its own as the HTTPRoute does). One rule for the host name, one path,
+    `/graphql` with `pathType: Exact`, to the router's Service: the health endpoints stay inside the cluster, as with the
+    route. `ingressClassName` only when `className` is given (otherwise the cluster's default class), `tls` only when
+    `tlsSecret` is given (otherwise the controller's certificate, or a load balancer's in front: plugbricks cannot tell, and
+    the clients' URL is https either way), `annotations` copied as they are (cert-manager, a controller's options).
+  - `router.gateway` and `router.ingress` together are refused (`ROUTER_GATEWAY_AND_INGRESS`): two entry points for one host
+    name would be two places to secure. Compose refuses `router.ingress` as it refuses `router.gateway`.
+  - `up` deletes the router's Ingress when `router.ingress` is gone (by its labels), and the Ingress is one of the kinds
+    `down` and the removal of the router delete. `doctor` lists the cluster's IngressClasses: the one named must exist, or a
+    default one when none is named (a problem otherwise); an account that may not list them (they belong to the cluster)
+    gets a warning. It asks for the rights on `ingresses` too (33 rights in all).
+  - The host name is an allowed origin, as the Gateway's; `status` and `export` say how clients reach the router.
+- **Verified (stage 2):** on k3d in CI, through the Traefik that k3s installs: `POST /graphql` with the host name answers the
+  federated query, `/health/ready` and another host name get 404, and once `router.ingress` is removed `up` deletes the
+  Ingress and Traefik forgets the host name (`e2e-k8s-network`).
 
 ## D57. Kubernetes for production: resources, replicas, network rules, storage, scheduling
 

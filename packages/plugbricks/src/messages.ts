@@ -44,10 +44,13 @@ export const MESSAGES = {
   ROUTER_TLS_KEY_ROOT:
     'router.tls.key: "{path}" belongs to root. The router runs as the owner of its key, never as root: give the file to your user (chown) and keep it readable by its owner only (chmod 600)',
   ROUTER_COMPOSE_ONLY:
-    "{fields}: Docker Compose only. On Kubernetes the router's Service is not published, and the Gateway holds the certificate: give router.gateway instead, in the environment that runs on Kubernetes (D53)",
+    "{fields}: Docker Compose only. On Kubernetes the router's Service is not published, and the Gateway holds the certificate: give router.gateway (or router.ingress) instead, in the environment that runs on Kubernetes (D53)",
   ROUTER_GATEWAY_KUBERNETES_ONLY:
-    "router.gateway: Kubernetes only. On Docker Compose the router serves TLS itself: give router.tls (and router.address) instead, in the environment that runs on Compose (D53)",
+    "{field}: Kubernetes only. On Docker Compose the router serves TLS itself: give router.tls (and router.address) instead, in the environment that runs on Compose (D53)",
   ROUTER_GATEWAY_INVALID: 'router.gateway.{field} "{value}" is not valid: {reason}',
+  ROUTER_INGRESS_INVALID: 'router.ingress.{field} "{value}" is not valid: {reason}',
+  ROUTER_GATEWAY_AND_INGRESS:
+    "router.gateway and router.ingress: one entry point only. Give the Gateway where the cluster serves the Gateway API, the Ingress elsewhere",
   ROUTER_ORIGIN_INVALID: 'router.allowedOrigins: "{origin}" is not an origin: {reason}',
   IMAGE_MIRROR_INVALID:
     'the mirror of {registry} is "{prefix}", which names no registry: write the host of the mirror first, such as harbor.example.com/dockerhub',

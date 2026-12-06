@@ -1088,7 +1088,14 @@ export interface StatusResult {
   /** Present when at least one subgraph is installed. The composer version is informational. */
   federation?: { subgraphs: string[]; composer: string; lockedComposer?: string; schemaSha256: string };
   /** Present with the federation: how the router is published, and how clients reach it (D56) when platform.json says so. */
-  router?: { port: number; image: string; address?: string; tls?: true; gateway?: { name: string; namespace?: string; hostname: string } };
+  router?: {
+    port: number;
+    image: string;
+    address?: string;
+    tls?: true;
+    gateway?: { name: string; namespace?: string; hostname: string };
+    ingress?: { hostname: string; className?: string };
+  };
   /** Empty when everything matches the lock. */
   problems: Issue[];
 }
@@ -1215,6 +1222,14 @@ export function platformStatus(root: string): StatusResult {
                     name: platform.router.gateway.name,
                     ...(platform.router.gateway.namespace !== undefined ? { namespace: platform.router.gateway.namespace } : {}),
                     hostname: platform.router.gateway.hostname,
+                  },
+                }
+              : {}),
+            ...(platform.router?.ingress
+              ? {
+                  ingress: {
+                    hostname: platform.router.ingress.hostname,
+                    ...(platform.router.ingress.className !== undefined ? { className: platform.router.ingress.className } : {}),
                   },
                 }
               : {}),
