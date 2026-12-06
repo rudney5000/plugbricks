@@ -307,7 +307,38 @@
             "type": "string",
             "pattern": "^age1[02-9ac-hj-np-z]{58}$"
           }
+        },
+        "objectStorage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["endpoint", "bucket"],
+          "description": "D59, stage 4: send every backup to this S3 bucket (AWS, MinIO, SeaweedFS, a cloud's) instead of a folder: encrypted only, so recipients is required with it. The keys are the secrets PB_BACKUP_S3_ACCESS_KEY_ID and PB_BACKUP_S3_SECRET_ACCESS_KEY, in .secrets/secrets.env or, on Kubernetes, in the company's Secret (kubernetes.secret). backup --to <folder> still writes to a folder. restore <brick> <name> reads a backup of the bucket by its name.",
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "description": "The S3 API's address, such as https://s3.eu-west-1.amazonaws.com or https://minio.example.com; http:// only on this machine. Buckets are addressed path-style: <endpoint>/<bucket>/<key>."
+            },
+            "bucket": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+              "description": "An existing bucket: plugbricks creates none."
+            },
+            "prefix": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9!_.*'()-]+(/[A-Za-z0-9!_.*'()-]+)*$",
+              "description": "The folder of the bucket the backups go in, such as plugbricks/production; the bucket's root without it."
+            },
+            "region": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+$",
+              "default": "us-east-1",
+              "description": "The region requests are signed for; us-east-1 suits most S3-compatible servers."
+            }
+          }
         }
+      },
+      "dependentRequired": {
+        "objectStorage": ["recipients"]
       }
     },
     "network": {

@@ -85,9 +85,11 @@ Commands:
                          reads it (<secret>: its variable or what it is, as secrets list prints them)
   backup [<brick>...] [--to <folder>] [--keep <n>]
                          Save what the bricks store, as their providers say, into a dated folder of .backups/
-                         (or backup.folder of platform.json): every consumer's data, or that of the bricks named
+                         (or backup.folder, or the bucket of backup.objectStorage): every consumer's data, or that
+                         of the bricks named
   restore <brick> <backup> [--identity <file>]
-                         Put a brick's data back from a backup folder; its services are stopped meanwhile
+                         Put a brick's data back from a backup folder, or a backup of the bucket by its name;
+                         its services are stopped meanwhile
   export <dir> [--with-secrets]
                          Write the Compose file or the Kubernetes manifests into <dir>, to run without plugbricks;
                          no secret value unless --with-secrets; <dir> must not exist yet

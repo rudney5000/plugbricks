@@ -3203,8 +3203,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Status:** accepted (2026-12-05), with the owner's answers below. Stage 1 implemented on 2026-12-06: `backup` and
   `restore` into a folder of the machine, with the provider's own commands (see "Stage 1" below). Stage 2 on 2026-12-06:
   age encryption (see "Stage 2" below). Stage 3 on 2026-12-06: the number of backups kept, for a backup run on a schedule
-  (see "Stage 3" below). Left: an object storage, a CronJob in the cluster (a question for the owner, below), and
-  SeaweedFS. Proposed on 2026-11-28. Phase E2.
+  (see "Stage 3" below). Stage 4 on 2026-12-06: an S3 bucket (see "Stage 4" below). Left: a CronJob in the cluster (the
+  owner's answer: after the object storage, below), and SeaweedFS. Proposed on 2026-11-28. Phase E2.
 - **Context:** the volumes are kept across `down` and `remove` (D3) and deleted only on request, but there is no backup:
   a disk lost, a wrong migration or a deleted volume loses the data of PostgreSQL, RabbitMQ, Redis or SeaweedFS.
 - **Proposal.** `provides.<cap>.backup` and `restore` in the manifest, tasks in the model of `provision`: the brick knows
@@ -3270,7 +3270,35 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     do without an image holding plugbricks (or kubectl) and the rights to exec into the platform's pods: a powerful
     account inside the cluster. Recommendation: keep the schedule on a machine that holds the context (cron, a CI
     schedule), and render a CronJob only once the object storage exists, as a pod of the provider's image that writes to
-    it directly. Not built until the owner answers.
+    it directly. **Owner's answer (2026-12-06): the recommendation**, later, on top of stage 4.
+- **Stage 4, as built: an S3 bucket (owner's answer: S3 spoken natively, with no tool).**
+  - **`backup.objectStorage {endpoint, bucket, prefix?, region?}`**, usually in an environment. The schema requires
+    `recipients` with it: an archive sent to an object storage without a key is refused (the owner's rule of stage 1). The
+    endpoint is https, or http on a loopback address only (`BACKUP_OBJECT_STORAGE_ENDPOINT_INVALID`, as are credentials or a
+    path in it). Buckets are addressed path-style, which AWS, MinIO, SeaweedFS and the clouds' S3 all take; the bucket is the
+    company's, never created.
+  - **The keys are secrets**, `PB_BACKUP_S3_ACCESS_KEY_ID` and `PB_BACKUP_S3_SECRET_ACCESS_KEY`: read from
+    `.secrets/secrets.env`, or on Kubernetes from the company's Secret (D54) with `kubectl get secret`
+    (`BACKUP_OBJECT_STORAGE_KEYS_MISSING` otherwise). They are not the plan's secrets: no pod receives them.
+  - **S3 without a tool.** `src/s3.ts` signs requests with Signature Version 4 (checked against AWS's own published example)
+    and streams files with `node:http`/`node:https`, trusting the company's authorities of `network.caCertificates` (D63)
+    as well as Node's. plugbricks is synchronous and HTTP is not: the module runs as a child Node process, one operation per
+    run (put, get, list, delete), the operation and the keys on its standard input (never on a command line, D6), the
+    result as JSON on its standard output. An S3 error is said with its status and code, never with the keys.
+  - **`backup`** makes the backup as before in a temporary folder of the user's, sends each file and then `backup.json`, and
+    removes the folder. A backup without `backup.json` is not one (never listed, pruned or restored), so a sending that
+    stops half-way leaves nothing usable, and what it sent is deleted again. `--to <folder>` still writes to a folder.
+  - **`--keep`** lists the bucket's folders of this platform, reads each one's `backup.json`, and deletes the old ones of
+    the same bricks, `backup.json` first, with the rules of stage 3.
+  - **`restore <brick> <name>`**: when no such folder exists here, the backup of that name is fetched from the bucket into
+    a temporary folder of the user's (only the files of its folder), then checked and restored as one from a folder
+    (`RESTORE_NOT_FOUND` names the backups the bucket holds).
+  - Not done: `network.proxy` (D63) for the bucket (it is reached directly), virtual-hosted addressing, multipart uploads
+    (one PUT takes up to 5 GB on AWS).
+  - **Checked** by unit tests (a fake bucket behind the child process: the order of sending, nothing left after a failure,
+    the keys never on a command line, `--keep` in the bucket, a restore by name), by the module against a real SeaweedFS
+    (a 3 MB file sent and fetched back unchanged, a key with a space, a wrong key refused), and in `e2e-compose-core` in CI:
+    an encrypted backup sent to a SeaweedFS bucket, the data changed, then restored from the bucket by its name.
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { get, through, until } from "./helpers/graphql.js";
 import { exampleImage } from "./helpers/images.js";
+import { amzDate, signature } from "../src/s3.js";
 import {
   buildExampleApis,
   cli,
@@ -720,6 +721,76 @@ describe("backup and restore (D59)", () => {
       await until("the API to answer again", async () => (await totals().catch(() => undefined)) !== undefined, 120_000);
       expect(await totals()).toEqual(kept);
       console.log("backup: an encrypted backup restored with its age key");
+
+      // To an object storage (stage 4): a SeaweedFS of its own, the image of the example brick, as the company's S3.
+      const image = JSON.parse(readFileSync(join(pkg, "examples/seaweedfs/plugin.json"), "utf8")).services[0].image as string;
+      const s3Port = 14113;
+      const container = `${name}-s3`;
+      spawnSync("docker", ["rm", "--force", container], { encoding: "utf8" });
+      const started = spawnSync(
+        "docker",
+        [
+          "run",
+          "--detach",
+          "--name",
+          container,
+          "--publish",
+          `127.0.0.1:${s3Port}:8333`,
+          "--env",
+          "AWS_ACCESS_KEY_ID=backups",
+          "--env",
+          "AWS_SECRET_ACCESS_KEY=backups-secret",
+          image,
+          "server",
+          "-filer",
+          "-s3",
+          "-ip=127.0.0.1",
+          "-ip.bind=127.0.0.1",
+          "-s3.ip.bind=0.0.0.0",
+          "-s3.iam.readOnly=false",
+          "-s3.port.iceberg=0",
+          "-s3.port.lance=0",
+          "-master.telemetry=false",
+        ],
+        { encoding: "utf8" },
+      );
+      expect(started.status, started.stderr).toBe(0);
+      try {
+        await until("SeaweedFS to answer", async () => (await get(s3Port, "/healthz")) === 200, 120_000);
+        // The bucket is the company's: made here with a signed request, as an administrator would.
+        const keys = { accessKeyId: "backups", secretAccessKey: "backups-secret" };
+        const headers: Record<string, string> = {
+          host: `127.0.0.1:${s3Port}`,
+          "x-amz-date": amzDate(new Date()),
+          "x-amz-content-sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        };
+        headers.authorization = signature({ method: "PUT", path: "/backups", query: {}, headers }, keys, "us-east-1");
+        expect((await fetch(`http://127.0.0.1:${s3Port}/backups`, { method: "PUT", headers })).status).toBe(200);
+
+        platform.backup = {
+          recipients: [recipient],
+          objectStorage: { endpoint: `http://127.0.0.1:${s3Port}`, bucket: "backups", prefix: "ci" },
+        };
+        writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+        const secrets = join(work, ".secrets/secrets.env");
+        writeFileSync(
+          secrets,
+          readFileSync(secrets, "utf8") +
+            `PB_BACKUP_S3_ACCESS_KEY_ID=${keys.accessKeyId}\nPB_BACKUP_S3_SECRET_ACCESS_KEY=${keys.secretAccessKey}\n`,
+        );
+        const sent = cli(work, ["backup", "--keep", "1"]);
+        expect(sent.code, `${sent.out}\n${sent.err}`).toBe(0);
+        const location = /Backup in (s3:\/\/backups\/ci\/(\S+))$/m.exec(sent.out);
+        expect(location, sent.out).not.toBeNull();
+        await ask("an order made after the backup sent to the bucket", "mutation { createOrder(total: 55) { id } }");
+        const back = cli(work, ["restore", "orders-api", location![2], "--identity", key]);
+        expect(back.code, `${back.out}\n${back.err}`).toBe(0);
+        await until("the API to answer again", async () => (await totals().catch(() => undefined)) !== undefined, 120_000);
+        expect(await totals()).toEqual(kept);
+        console.log(`backup: sent to ${location![1]} and restored from it by its name`);
+      } finally {
+        spawnSync("docker", ["rm", "--force", container], { encoding: "utf8" });
+      }
     },
     600_000,
   );
