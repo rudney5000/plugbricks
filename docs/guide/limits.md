@@ -10,9 +10,10 @@ What plugbricks does not do today. The reasons are in the [decisions](../decisio
 
 ## Running
 
-- The router is opened to clients by TLS on Compose and by an `HTTPRoute` to your Gateway on Kubernetes
-  ([running](./running.md#clients-outside-this-machine-tls-and-an-entry-point)); no `Ingress` is rendered, and the
-  traffic through a real Gateway controller is not tested yet (only the route that plugbricks applies).
+- The router is opened to clients by TLS on Compose and by an `HTTPRoute` to your Gateway or an `Ingress` on Kubernetes
+  ([running](./running.md#clients-outside-this-machine-tls-and-an-entry-point)). The Ingress is tested through a real
+  controller (k3s's Traefik); the traffic through a real Gateway controller is not tested yet (only the route that
+  plugbricks applies). The `/graphql` path is exact: a client that calls `/graphql/` is not routed.
 - Inside the platform, services talk in plain text.
 - On Docker Compose the router has no health check: `up` can return a moment before it answers.
 - On Kubernetes the cluster pulls the images: an image you build has to be imported into it or pushed to a registry.

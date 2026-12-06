@@ -60,8 +60,8 @@
         "kubectl --kubeconfig <kubeconfig> --context test-cluster version --client",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster apply --filename .generated/k8s/namespace.yaml",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster apply --filename .secrets/k8s-secret.yaml",
-        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap,poddisruptionbudget,networkpolicy --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/brick --ignore-not-found",
-        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap,poddisruptionbudget,networkpolicy --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found",
+        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/brick --ignore-not-found",
+        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete poddisruptionbudget --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/service --ignore-not-found",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete networkpolicy --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/service --ignore-not-found",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete httproutes.gateway.networking.k8s.io --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found",
@@ -80,7 +80,7 @@
       ],
       "commands": [
         "kubectl --kubeconfig <kubeconfig> --context test-cluster version --client",
-        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap,poddisruptionbudget,networkpolicy --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --ignore-not-found",
+        "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --ignore-not-found",
         "kubectl --kubeconfig <kubeconfig> --context test-cluster --namespace demo delete httproutes.gateway.networking.k8s.io --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found"
       ]
     }

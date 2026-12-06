@@ -257,7 +257,9 @@ export function exportReadme(plan: Plan, runtime: Runtime, o: { withSecrets: boo
       "",
       gateway
         ? `Clients call \`https://${gateway.hostname}/graphql\`: \`route.yaml\` attaches the router to the Gateway \`${gateway.namespace ? `${gateway.namespace}/` : ""}${gateway.name}\`, which holds the certificate and must allow routes from \`${plan.namespace}\`. Only \`/graphql\` goes to the router.`
-        : "Nothing is exposed outside the cluster: the router is a `ClusterIP` Service. Attach it to your Gateway (`router.gateway` in platform.json), or put your own entry point, with TLS, in front of it.",
+        : plan.router?.ingress
+          ? `Clients call \`https://${plan.router.ingress.hostname}/graphql\`: \`resources.yaml\` holds an Ingress for it, served by ${plan.router.ingress.className ? `the IngressClass \`${plan.router.ingress.className}\`` : "the cluster's default IngressClass"}${plan.router.ingress.tlsSecret ? `, with the certificate of the Secret \`${plan.router.ingress.tlsSecret}\`` : ", with the controller's certificate"}. Only \`/graphql\` goes to the router.`
+          : "Nothing is exposed outside the cluster: the router is a `ClusterIP` Service. Attach it to your Gateway (`router.gateway` in platform.json), give it an Ingress (`router.ingress`), or put your own entry point, with TLS, in front of it.",
       "",
     );
   }

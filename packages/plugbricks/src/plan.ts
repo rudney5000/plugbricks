@@ -22,7 +22,13 @@ import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./
 import { toYaml } from "./yaml.js";
 import { applyNetworkSettings } from "./network.js";
 import { applyKubernetesSettings, type PlanScheduling, type Resources, type Security } from "./kubernetes-settings.js";
-import { applyRouterAccess, DEFAULT_ROUTER_ADDRESS, type RouterGatewaySettings, type RouterTls } from "./router-access.js";
+import {
+  applyRouterAccess,
+  DEFAULT_ROUTER_ADDRESS,
+  type RouterGatewaySettings,
+  type RouterIngressSettings,
+  type RouterTls,
+} from "./router-access.js";
 import { applyImageSettings } from "./registries.js";
 
 /**
@@ -229,6 +235,8 @@ export interface PlanRouter {
   tls?: RouterTls;
   /** Kubernetes: the Gateway an HTTPRoute attaches it to, and the host name clients call (router.gateway, D56). */
   gateway?: RouterGatewaySettings;
+  /** Kubernetes without the Gateway API: an Ingress for the host name clients call (router.ingress, D56, stage 2). */
+  ingress?: RouterIngressSettings;
   /** Kubernetes (D57): more than one pod, with a PodDisruptionBudget. Absent: one. */
   replicas?: number;
   /** Kubernetes (D57): its container's requests and limits. */

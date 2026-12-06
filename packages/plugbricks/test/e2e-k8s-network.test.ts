@@ -3,6 +3,7 @@
 // the bundle in a ConfigMap mounted in every pod, the names of the cluster in NO_PROXY, and readiness probes that must keep
 // passing with the proxy set (the wget of BusyBox sends even localhost to the proxy when http_proxy is set).
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { through, until } from "./helpers/graphql.js";
@@ -15,6 +16,7 @@ import {
   loadImage,
   pkg,
   project,
+  forward,
   ready,
   viaRouter,
   why,
@@ -172,6 +174,110 @@ describe("the router in front of clients on Kubernetes (D56)", () => {
       expect(cli(work, ["down"]).code).toBe(0);
       expect(kc(["--namespace", ns, "get", "httproutes.gateway.networking.k8s.io", "--output", "name"]).stdout.trim()).toBe("");
       console.log("gateway: the HTTPRoute applied for /graphql only, then taken away by up and by down");
+    },
+    900_000,
+  );
+});
+
+/** One request to 127.0.0.1:<port> for the host name given, as a client of the Ingress controller sends it. */
+function viaHost(port: number, host: string, method: string, path: string, body?: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port,
+        method,
+        path,
+        headers: { host, ...(body ? { "content-type": "application/json" } : {}) },
+        timeout: 10_000,
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (c: string) => (text += c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
+      },
+    );
+    req.on("error", reject);
+    req.on("timeout", () => req.destroy(new Error("no answer in 10s")));
+    req.end(body);
+  });
+}
+
+describe("the router behind an Ingress (D56, stage 2)", () => {
+  it.skipIf(!ready)(
+    `serves /graphql for the host name through k3s's Traefik, and nothing else; up takes the Ingress away${why}`,
+    async () => {
+      const ns = "pbtest-k8s-ingress";
+      // k3s installs Traefik, with its IngressClass, a little after the cluster is up.
+      await until(
+        "Traefik to be installed by k3s",
+        async () => kc(["--namespace", "kube-system", "get", "deployment", "traefik"]).status === 0,
+        300_000,
+      );
+      const traefik = kc(["--namespace", "kube-system", "rollout", "status", "deployment/traefik", "--timeout=300s"]);
+      expect(traefik.status, traefik.stderr).toBe(0);
+      loadImage("orders-api");
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const file = join(work, "platform.json");
+      const set = (ingress: Record<string, string> | undefined) => {
+        const platform = JSON.parse(readFileSync(file, "utf8"));
+        platform.router = { ...platform.router, ingress };
+        if (ingress === undefined) delete platform.router.ingress;
+        writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      };
+      const host = "api.example.test";
+      set({ hostname: host, className: "traefik" });
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const doctor = cli(work, ["doctor", "--runtime", "k8s", "--context", context, "--kubeconfig", kubeconfig]);
+      expect(doctor.out).toContain('the cluster has the IngressClass "traefik"');
+
+      // A client of the controller: its Service on port 80, the host name in the Host header.
+      const f = await forward("kube-system", "traefik", 80);
+      try {
+        const query = JSON.stringify({ query: "{ orders(limit: 1) { id } }" });
+        let last: { status: number; body: string } | undefined;
+        await until(
+          "the router to answer through the Ingress",
+          async () => {
+            last = await viaHost(f.port, host, "POST", "/graphql", query);
+            return last.status === 200 && !JSON.parse(last.body).errors;
+          },
+          180_000,
+        ).catch((e) => {
+          console.log(`last answer through the Ingress: HTTP ${last?.status} ${last?.body}`);
+          throw e;
+        });
+        console.log(`ingress: POST https://${host}/graphql through Traefik -> HTTP ${last!.status} ${last!.body}`);
+        // Only /graphql: the router's health endpoints stay inside the cluster, and another host name reaches nothing.
+        expect((await viaHost(f.port, host, "GET", "/health/ready")).status).toBe(404);
+        expect((await viaHost(f.port, "other.example.test", "POST", "/graphql", query)).status).toBe(404);
+
+        // Without router.ingress, up takes it away, and the controller no longer knows the host name.
+        set(undefined);
+        expect(cli(work, ["up"]).code).toBe(0);
+        expect(kc(["--namespace", ns, "get", "ingress", "--output", "name"]).stdout.trim()).toBe("");
+        await until(
+          "Traefik to forget the host name",
+          async () => (await viaHost(f.port, host, "POST", "/graphql", query)).status === 404,
+          60_000,
+        );
+      } finally {
+        f.stop();
+      }
+      set({ hostname: host });
+      expect(cli(work, ["up"]).code).toBe(0);
+      expect(cli(work, ["down"]).code).toBe(0);
+      expect(kc(["--namespace", ns, "get", "ingress", "--output", "name"]).stdout.trim()).toBe("");
+      console.log("ingress: /graphql only, for its host name, through a real controller; taken away by up and by down");
     },
     900_000,
   );

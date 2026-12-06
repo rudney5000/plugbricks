@@ -172,7 +172,9 @@ function printDeclared(io: Io, s: StatusResult): void {
     const compose = r.address !== undefined || r.tls ? `${r.tls ? "https" : "http"} on ${r.address ?? "127.0.0.1"}` : "127.0.0.1 only";
     const k8s = r.gateway
       ? `https://${r.gateway.hostname}/graphql through the Gateway ${r.gateway.namespace ? `${r.gateway.namespace}/` : ""}${r.gateway.name}`
-      : "ClusterIP service";
+      : r.ingress
+        ? `https://${r.ingress.hostname}/graphql through an Ingress${r.ingress.className ? ` (class ${r.ingress.className})` : ""}`
+        : "ClusterIP service";
     io.stdout(`Router: port ${r.port} (Compose: ${compose}; Kubernetes: ${k8s}); image ${r.image}`);
   }
   io.stdout(`Retained volumes: ${s.retainedVolumes.length ? s.retainedVolumes.map(vol).join(", ") : "none"}`);

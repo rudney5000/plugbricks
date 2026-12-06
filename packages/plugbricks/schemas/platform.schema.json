@@ -84,6 +84,36 @@
             }
           }
         },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hostname"],
+          "description": "Kubernetes only (D56): an Ingress for this host name sends only /graphql to the router, for a cluster without the Gateway API. Clients call https://<hostname>/graphql: the certificate is tlsSecret's, or the one the controller or a load balancer in front of it holds.",
+          "properties": {
+            "hostname": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The host name clients call: https://<hostname>/graphql. It is an allowed origin too."
+            },
+            "className": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The IngressClass of the controller that serves it, such as nginx or traefik; the cluster's default class without it."
+            },
+            "tlsSecret": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A Secret of the platform's namespace holding the certificate (kubernetes.io/tls), which the company or a certificate manager creates."
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Annotations for the controller or a certificate manager, such as {\"cert-manager.io/cluster-issuer\": \"letsencrypt\"}."
+            }
+          }
+        },
         "allowedOrigins": {
           "type": "array",
           "items": {

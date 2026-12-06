@@ -61,7 +61,7 @@ export const K8S_ROUTER_CONFIG_FILE = `.generated/k8s/${ROUTER_CONFIG_FILE}`;
 /** Name of the router's ConfigMap. */
 export const ROUTER_CONFIGMAP = `${ROUTER_NAME}-config`;
 /** Kinds `up` deletes for removed bricks and `down` deletes for all. Never PersistentVolumeClaim, never Secret. */
-export const DISPOSABLE_KINDS = "deployment,service,configmap,poddisruptionbudget,networkpolicy";
+export const DISPOSABLE_KINDS = "deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress";
 
 /** Size a PersistentVolumeClaim requests when neither its manifest nor platform.json says (D57). */
 export const VOLUME_SIZE = DEFAULT_VOLUME_SIZE;
@@ -520,6 +520,35 @@ export function externalSecretDoc(plan: Plan): Yaml | undefined {
 }
 
 /**
+ * The Ingress of router.ingress (D56, stage 2), for a cluster without the Gateway API: the controller sends /graphql for
+ * the host name, and nothing else, to the router's Service. An Exact path, as the HTTPRoute's: the health endpoints stay
+ * inside the cluster. The certificate is tlsSecret's when given; otherwise the controller's, or a load balancer's in front.
+ */
+export function ingressDoc(plan: Plan): Yaml | undefined {
+  const r = plan.router;
+  if (!r?.ingress) return undefined;
+  const n = r.ingress;
+  const meta = routerMeta(plan, r.name);
+  return {
+    apiVersion: "networking.k8s.io/v1",
+    kind: "Ingress",
+    metadata: { ...meta, ...(n.annotations && Object.keys(n.annotations).length ? { annotations: { ...n.annotations } } : {}) },
+    spec: {
+      ...(n.className !== undefined ? { ingressClassName: n.className } : {}),
+      ...(n.tlsSecret !== undefined ? { tls: [{ hosts: [n.hostname], secretName: n.tlsSecret }] } : {}),
+      rules: [
+        {
+          host: n.hostname,
+          http: {
+            paths: [{ path: ROUTER_PUBLIC_PATH, pathType: "Exact", backend: { service: { name: r.name, port: { number: r.port } } } }],
+          },
+        },
+      ],
+    },
+  };
+}
+
+/**
  * The HTTPRoute of router.gateway (D56): the Gateway's listener for the host name sends /graphql, and nothing else, to
  * the router's Service. The Gateway holds the certificate; the router's health endpoints stay inside the cluster.
  */
@@ -594,6 +623,7 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
     ...plan.services.flatMap((s) => disruptionBudget(plan, s.name, s.replicas, meta(plan, s.name, s.brick))),
     ...(plan.router ? routerDocs(plan.router, plan) : []),
     ...(plan.router ? disruptionBudget(plan, plan.router.name, plan.router.replicas, routerMeta(plan, plan.router.name)) : []),
+    ...(ingressDoc(plan) ? [ingressDoc(plan)!] : []),
     ...networkPolicies(plan),
   ];
   return {
