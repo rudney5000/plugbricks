@@ -21,7 +21,7 @@ import { MANIFEST_DEFAULTS, PLATFORM_DEFAULTS } from "./schemas.js";
 import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./templates.js";
 import { toYaml } from "./yaml.js";
 import { applyNetworkSettings } from "./network.js";
-import { applyKubernetesSettings, type PlanScheduling, type Resources, type Security } from "./kubernetes-settings.js";
+import { applyKubernetesSettings, type PlanEgress, type PlanScheduling, type Resources, type Security } from "./kubernetes-settings.js";
 import {
   applyRouterAccess,
   DEFAULT_ROUTER_ADDRESS,
@@ -359,6 +359,8 @@ export interface Plan {
   scheduling?: PlanScheduling;
   /** Kubernetes (D57, stage 2): one NetworkPolicy per pod, which takes in only what the plan connects to it. */
   networkPolicies?: true;
+  /** Kubernetes (D57, stage 4): the policies restrict what goes out too, to what the plan draws and these ranges. */
+  egress?: PlanEgress;
 }
 
 export interface PlanNetwork {

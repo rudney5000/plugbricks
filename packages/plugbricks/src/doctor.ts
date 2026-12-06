@@ -46,6 +46,7 @@ export interface Check {
     | "existing-secret"
     | "external-secret"
     | "external-server"
+    | "egress"
     | "router-access"
     | "kubectl"
     | "context"
@@ -501,7 +502,12 @@ function secretCheck(project: Project, exec: Exec, root: string, flags: string[]
   }
   const external = externalSecretDoc(plan) !== undefined;
   const gateway = gatewayCheck(plan, exec, root, flags) ?? ingressCheck(plan, exec, root, flags);
-  const checks = [...(gateway ? [gateway] : []), ...(external ? [externalSecretCheck(plan, exec, root, flags)] : [])];
+  const egress = egressCheck(plan);
+  const checks = [
+    ...(egress ? [egress] : []),
+    ...(gateway ? [gateway] : []),
+    ...(external ? [externalSecretCheck(plan, exec, root, flags)] : []),
+  ];
   const r = existingSecretState((cmd, args, o) => exec(cmd, args, { ...o, timeoutMs: 15_000 }), root, flags, plan);
   // With an ExternalSecret, up creates the Secret and fills it again: a Secret not there yet, or short of keys, is up's to fix.
   if (external && (r.state === "not-found" || r.state === "keys-missing")) return checks;
@@ -802,6 +808,32 @@ function gatewayCheck(plan: Plan, exec: Exec, root: string, flags: string[]): Ch
       `the Gateway must allow routes from the namespace ${plan.namespace} (its listeners' allowedRoutes)${g.sectionName ? `, and have a listener "${g.sectionName}"` : ""}`,
     );
   return ok("router-access", `${gateway} accepts the router: clients call https://${g.hostname}/graphql`);
+}
+
+/**
+ * The ways out of kubernetes.egress (D57, stage 4), as far as the plan knows them: what talks to the outside (the consumers of
+ * a brick served elsewhere, an external subgraph, the proxy) is reached by an address a NetworkPolicy cannot read from a
+ * host name, so with no range at all it would be cut off. A warning, not a problem: the ranges may be the cluster's own.
+ */
+function egressCheck(plan: Plan): Check | undefined {
+  const e = plan.egress;
+  if (!e) return undefined;
+  const ranges = e.to.length + Object.values(e.bricks).reduce((n, r) => n + r.length, 0);
+  const outside = [
+    ...plan.services.filter((s) => s.hostGateway).map((s) => `${s.name} (a brick served elsewhere, D55)`),
+    ...(plan.router?.external ?? []).map((x) => `the router (the external subgraph ${x.brick}, D33)`),
+    ...(plan.network?.proxy ? ["every pod (the proxy, D63)"] : []),
+  ];
+  if (outside.length && ranges === 0)
+    return warning(
+      "egress",
+      `what goes out of the pods is restricted, and nothing outside the cluster is let out, while ${outside.join(", ")} must reach it`,
+      "list their address ranges in kubernetes.egress.to (or bricks.<name>.kubernetes.egress): a NetworkPolicy knows addresses, not host names",
+    );
+  return ok(
+    "egress",
+    `the pods reach DNS, what the plan connects them to${ranges ? `, and ${ranges} address range(s) of platform.json` : ", and nothing else"}`,
+  );
 }
 
 /**

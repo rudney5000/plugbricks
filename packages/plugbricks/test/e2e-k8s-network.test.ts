@@ -361,3 +361,83 @@ describe("NetworkPolicies drawn from the plan (D57, stage 2)", () => {
     900_000,
   );
 });
+
+describe("what goes out of the pods (D57, stage 4)", () => {
+  it.skipIf(!ready)(
+    `lets a pod out only to DNS, what the plan connects it to and the ranges of platform.json${why}`,
+    async () => {
+      const ns = "pbtest-k8s-egress";
+      loadImage("orders-api");
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const file = join(work, "platform.json");
+      const set = (ranges: { cidr: string; ports?: number[] }[]) => {
+        const platform = JSON.parse(readFileSync(file, "utf8"));
+        platform.kubernetes = { ...platform.kubernetes, networkPolicies: true, egress: {} };
+        platform.bricks.postgres.kubernetes = { egress: ranges };
+        writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      };
+      set([]);
+      // up creates the namespace, and waits for every rollout: the API's provision task (in its pod) went out to the
+      // database, by its name.
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      // A server outside the plan: a PostgreSQL of no brick, in the namespace, reached by its address only.
+      const run = kc([
+        "--namespace",
+        ns,
+        "run",
+        "outside",
+        "--image=postgres:16.4-alpine",
+        "--restart=Never",
+        "--env=POSTGRES_PASSWORD=outside",
+      ]);
+      expect(run.status, run.stderr).toBe(0);
+      try {
+        const started = kc(["--namespace", ns, "wait", "--for=condition=Ready", "pod/outside", "--timeout=180s"]);
+        expect(started.status, started.stderr).toBe(0);
+        const address = kc(["--namespace", ns, "get", "pod", "outside", "--output", "jsonpath={.status.podIP}"]).stdout.trim();
+        expect(address).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
+
+        await viaRouter(ns, async (port) => {
+          const answer = await through(port, "orders with the ways out restricted", "{ orders(limit: 1) { id } }");
+          expect(answer.status).toBe(200);
+          expect(answer.body.errors).toBeUndefined();
+        });
+        const fromDatabase = () =>
+          kc([
+            "--namespace",
+            ns,
+            "exec",
+            "deployment/postgres-db",
+            "--",
+            "pg_isready",
+            "--host",
+            address,
+            "--port",
+            "5432",
+            "--timeout",
+            "3",
+          ]).status;
+        const settles = async (what: string, check: () => boolean) => until(what, async () => check(), 120_000);
+        await settles("the database to be kept from a server outside the plan", () => fromDatabase() === 2);
+
+        // Its range in platform.json, for this brick only: the database reaches it.
+        set([{ cidr: `${address}/32`, ports: [5432] }]);
+        expect(cli(work, ["up"]).code).toBe(0);
+        await settles("the database to reach the range it was given", () => fromDatabase() === 0);
+      } finally {
+        kc(["--namespace", ns, "delete", "pod", "outside", "--ignore-not-found", "--wait=false"]);
+      }
+      expect(cli(work, ["down"]).code).toBe(0);
+      console.log("egress: DNS and the plan's paths open, a server outside the plan closed, then open through its range");
+    },
+    900_000,
+  );
+});

@@ -17,9 +17,9 @@ What plugbricks does not do today. The reasons are in the [decisions](../decisio
 - Inside the platform, services talk in plain text.
 - On Docker Compose the router has no health check: `up` can return a moment before it answers.
 - On Kubernetes the cluster pulls the images: an image you build has to be imported into it or pushed to a registry.
-- On Kubernetes the NetworkPolicies are on request (`kubernetes.networkPolicies`) and only for what comes into a pod: what
-  goes out (DNS, the company's servers, its proxy, the internet) is not restricted. A cluster whose network plugin does not
-  enforce NetworkPolicies ignores them.
+- On Kubernetes the NetworkPolicies are on request (`kubernetes.networkPolicies`), and what goes out of a pod is restricted
+  only with `kubernetes.egress`, by address ranges, not host names. DNS is let out to any address on port 53. A cluster
+  whose network plugin does not enforce NetworkPolicies ignores them.
 - `backup` writes to a folder of this machine, encrypted only when `backup.recipients` names age keys, and only for the
   providers that say how (the example `postgres`); no schedule, no object storage yet. RabbitMQ, Redis, NATS, SeaweedFS and Keycloak have no backup.
 - On Kubernetes a service runs restricted only when its brick declares `security`; the waits and provision tasks of its

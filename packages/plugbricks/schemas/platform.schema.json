@@ -266,7 +266,19 @@
         "networkPolicies": {
           "type": "boolean",
           "default": false,
-          "description": "Kubernetes (D57): one NetworkPolicy per pod, drawn from the plan. A service takes in only the pods of its brick, of the bricks that require its capabilities and, for a subgraph or the identity provider, the router; the router takes in everyone, on its port. What goes out is left alone. A cluster whose network plugin does not enforce NetworkPolicies ignores them."
+          "description": "Kubernetes (D57): one NetworkPolicy per pod, drawn from the plan. A service takes in only the pods of its brick, of the bricks that require its capabilities and, for a subgraph or the identity provider, the router; the router takes in everyone, on its port. What goes out is left alone, unless kubernetes.egress is set. A cluster whose network plugin does not enforce NetworkPolicies ignores them."
+        },
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Kubernetes (D57, stage 4), with networkPolicies: the policies restrict what goes out of the pods too. Each pod may reach DNS, the pods the plan connects it to (its brick, its providers, the router; the router its subgraphs and identity provider), and the ranges listed here: the company's servers (D55), its proxy (D63), an external subgraph (D33). A NetworkPolicy knows addresses, not host names.",
+          "properties": {
+            "to": {
+              "type": "array",
+              "description": "The ranges every pod may reach.",
+              "items": { "$ref": "#/$defs/egressRule" }
+            }
+          }
         }
       }
     },
@@ -370,6 +382,11 @@
             "additionalProperties": false,
             "description": "Kubernetes (D57): what this platform changes in the brick's services and volumes, usually in an environment (D53). The names are those of the brick's manifest.",
             "properties": {
+              "egress": {
+                "type": "array",
+                "description": "Kubernetes (D57, stage 4), with kubernetes.egress: the ranges this brick's pods may reach beyond every pod's, such as its managed database.",
+                "items": { "$ref": "#/$defs/egressRule" }
+              },
               "services": {
                 "type": "object",
                 "description": "By service name.",
@@ -424,6 +441,24 @@
     }
   },
   "$defs": {
+    "egressRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cidr"],
+      "properties": {
+        "cidr": {
+          "type": "string",
+          "description": "An IPv4 or IPv6 range, such as 10.20.0.0/16; one address is /32 (or /128)."
+        },
+        "ports": {
+          "type": "array",
+          "description": "Its TCP ports; all without.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        }
+      }
+    },
     "brickName": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"

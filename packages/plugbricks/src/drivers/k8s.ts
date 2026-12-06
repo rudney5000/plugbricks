@@ -263,18 +263,37 @@ function disruptionBudget(
  * takes in only what the plan draws. A service is reached by the pods of its own brick, by the pods of the bricks that
  * require one of its capabilities (their provision tasks and waits run in those pods), and by the router when it is a
  * subgraph or the identity provider whose keys the router reads. The router is the platform's way in: every pod and the
- * Gateway call it, on its port only. Only what comes in: what goes out (DNS, the company's servers, its proxy) is left
- * alone. Labelled with its service, so that `up` deletes the policy of a service that is gone.
+ * Gateway call it, on its port only. What goes out is left alone, unless kubernetes.egress is on (stage 4): then a pod
+ * reaches DNS, what it calls in the plan (its brick, its providers, the router; the router its subgraphs and identity
+ * provider), and the ranges of platform.json. Labelled with its service, so that `up` deletes the policy of a service that is gone.
  */
 export function networkPolicies(plan: Plan): Yaml[] {
   if (!plan.networkPolicies) return [];
   const brickPods = (brick: string) => ({ podSelector: { matchLabels: labels(plan, brick) } });
   const routerPods = { podSelector: { matchLabels: { ...labels(plan), [COMPONENT_LABEL]: ROUTER_NAME } } };
-  const policy = (name: string, metadata: { labels: Record<string, string> }, ingress: Yaml[]): Yaml => ({
+  const servicePods = (service: string) => ({ podSelector: { matchLabels: { ...labels(plan), [SERVICE_LABEL]: service } } });
+  const egress = plan.egress;
+  // What goes out (stage 4): DNS wherever the cluster serves it (a node-local cache, CoreDNS), the pods the plan draws, and
+  // the ranges of platform.json, every pod's then the brick's own.
+  const ways = (to: Yaml[], brick?: string): Yaml[] => [
+    { ports: ["UDP", "TCP"].map((protocol) => ({ protocol, port: 53 })) },
+    ...(to.length ? [{ to }] : []),
+    ...(plan.router && brick !== undefined ? [{ to: [routerPods], ports: [{ protocol: "TCP", port: ROUTER_CONTAINER_PORT }] }] : []),
+    ...[...egress!.to, ...(brick !== undefined ? (egress!.bricks[brick] ?? []) : [])].map((r) => ({
+      to: [{ ipBlock: { cidr: r.cidr } }],
+      ...(r.ports ? { ports: r.ports.map((port) => ({ protocol: "TCP", port })) } : {}),
+    })),
+  ];
+  const policy = (name: string, metadata: { labels: Record<string, string> }, ingress: Yaml[], out?: Yaml[]): Yaml => ({
     apiVersion: "networking.k8s.io/v1",
     kind: "NetworkPolicy",
     metadata: { name, namespace: plan.namespace, labels: { ...metadata.labels, [SERVICE_LABEL]: name } },
-    spec: { podSelector: { matchLabels: { [SERVICE_LABEL]: name } }, policyTypes: ["Ingress"], ingress },
+    spec: {
+      podSelector: { matchLabels: { [SERVICE_LABEL]: name } },
+      policyTypes: out ? ["Ingress", "Egress"] : ["Ingress"],
+      ingress,
+      ...(out ? { egress: out } : {}),
+    },
   });
   const docs = plan.services.map((s) => {
     const consumers = [...new Set(plan.requirements.filter((r) => r.providerService === s.name).map((r) => r.consumer))]
@@ -282,14 +301,32 @@ export function networkPolicies(plan: Plan): Yaml[] {
       .sort();
     const byRouter =
       plan.router !== undefined && (plan.router.subgraphs.some((g) => g.service === s.name) || plan.router.auth?.service === s.name);
-    return policy(s.name, meta(plan, s.name, s.brick), [
-      { from: [brickPods(s.brick), ...consumers.map(brickPods), ...(byRouter ? [routerPods] : [])] },
-    ]);
-  });
-  if (plan.router)
-    docs.push(
-      policy(plan.router.name, routerMeta(plan, plan.router.name), [{ ports: [{ protocol: "TCP", port: ROUTER_CONTAINER_PORT }] }]),
+    // Its providers' services: the provision task and the wait run in this pod, and so does the consumer itself.
+    const own = new Set(plan.services.filter((o) => o.brick === s.brick).map((o) => o.name));
+    const providers = [...new Set(plan.requirements.filter((r) => r.consumer === s.brick).map((r) => r.providerService))]
+      .filter((p) => !own.has(p))
+      .sort();
+    return policy(
+      s.name,
+      meta(plan, s.name, s.brick),
+      [{ from: [brickPods(s.brick), ...consumers.map(brickPods), ...(byRouter ? [routerPods] : [])] }],
+      egress ? ways([brickPods(s.brick), ...providers.map(servicePods)], s.brick) : undefined,
     );
+  });
+  if (plan.router) {
+    // The router calls its subgraphs and reads the identity provider's keys; an external subgraph is one of the ranges.
+    const called = [
+      ...new Set([...plan.router.subgraphs.map((g) => g.service), ...(plan.router.auth ? [plan.router.auth.service] : [])]),
+    ].sort();
+    docs.push(
+      policy(
+        plan.router.name,
+        routerMeta(plan, plan.router.name),
+        [{ ports: [{ protocol: "TCP", port: ROUTER_CONTAINER_PORT }] }],
+        egress ? ways(called.map(servicePods)) : undefined,
+      ),
+    );
+  }
   return docs;
 }
 

@@ -125,6 +125,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - A manifest's `services[].security {user, group, readOnlyRootFilesystem}` runs that service restricted on Kubernetes, as
   the router is: its user (never root), no capability, no privilege escalation, the default seccomp profile, its volumes
   given to its group, and with a read-only root an empty `/tmp` (D57, stage 3).
+- `kubernetes.egress` restricts what goes out of the pods too: DNS, what the plan connects each pod to, and the address
+  ranges of `kubernetes.egress.to` (every pod) and `bricks.<name>.kubernetes.egress` (one brick); `doctor` warns when the
+  platform talks to the outside and no range lets it out (D57, stage 4).
 
 ### Writing a service
 

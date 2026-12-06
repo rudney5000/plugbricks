@@ -73,8 +73,23 @@ usually in an environment ([D57](../decisions.md)). In `environments/production.
   provision tasks and waits run there), and the router when it is a subgraph or the identity provider whose keys it reads.
   Nothing else, from this namespace or another: a database answers only its consumers.
 - The router takes in everyone, on its port only: the services call it, and so does the company's Gateway.
-- **What goes out is left alone**: DNS, the servers of the company (D55), its proxy (D63), the internet. A policy for it
-  would break the platform the day a brick calls an address the plan does not know.
+- **What goes out is left alone**, unless you ask (below): DNS, the servers of the company (D55), its proxy (D63), the
+  internet.
+- **`kubernetes.egress` restricts what goes out too.** A pod then reaches DNS, what the plan connects it to (its own brick,
+  the providers of what it requires, the router; the router its subgraphs and the identity provider), and the address
+  ranges you list:
+
+  ```json
+  {
+    "kubernetes": { "networkPolicies": true, "egress": { "to": [{ "cidr": "10.20.0.0/16", "ports": [3128] }] } },
+    "bricks": { "postgres": { "kubernetes": { "egress": [{ "cidr": "192.0.2.10/32", "ports": [5432] }] } } }
+  }
+  ```
+
+  `egress.to` is for every pod (the proxy, an external subgraph), `bricks.<name>.kubernetes.egress` for that brick's pods
+  only. A NetworkPolicy knows addresses, not host names: a server behind a name whose address changes (a managed database,
+  a cloud's S3) needs its whole range. `doctor` warns when the platform talks to the outside (a brick served elsewhere, an
+  external subgraph, a proxy) and no range lets it out. Without `networkPolicies`, `egress` is refused.
 - Turned off, `up` deletes them. A cluster whose network plugin does not enforce NetworkPolicies (some do not) accepts and
   ignores them: k3s enforces them.
 - An account limited to a namespace needs the rights on `networkpolicies`, which `doctor` checks; the `edit` role has them.

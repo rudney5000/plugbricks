@@ -3081,7 +3081,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   recommendation). Stage 1 implemented on 2026-12-05: resources, replicas and their PodDisruptionBudget, volume sizes and
   storage classes, `nodeSelector` and `tolerations` (see "Stage 1" below). Stage 2 implemented on 2026-12-06: the
   NetworkPolicies on request, for what comes into a pod (see "Stage 2" below). Stage 3 implemented on 2026-12-06: the
-  `securityContext` of the services whose brick declares it (see "Stage 3" below). Left: what goes out of a pod. Proposed on 2026-11-28. Phase E2.
+  `securityContext` of the services whose brick declares it (see "Stage 3" below). Stage 4 implemented on 2026-12-06: what
+  goes out of a pod, on request (see "Stage 4" below; the owner's answer: the plan's paths and address ranges). Proposed on
+  2026-11-28. Phase E2.
 - **Context:** the Deployments run one replica (`replicas: 1`), set no resource requests or limits, and no
   `NetworkPolicy` exists; every volume claim asks for `1Gi` (`VOLUME_SIZE`) of the default storage class; only the
   router's pod sets a `securityContext` (non-root, read-only root filesystem).
@@ -3157,6 +3159,28 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     router runs restricted there, as before).
   - **Checked by `e2e-k8s-core`** on k3d in CI: the example API declared as user 1000 with a read-only root runs as
     1000:1000 with an empty capability set, cannot write to its own home, writes to `/tmp`, and answers through the router.
+- **Stage 4, as built (owner's answer: the recommendation).** `kubernetes.egress {to?}`, with `kubernetes.networkPolicies`
+  (`KUBERNETES_EGRESS_WITHOUT_POLICIES` otherwise): every policy gets `Egress` too, with these rules, in order:
+  - **DNS**, UDP and TCP 53 to any address: the cluster may serve it from CoreDNS, a node-local cache or the node itself,
+    and a selector for one of them would break the others.
+  - **What the plan draws.** A service reaches the pods of its own brick and the services that provide what its brick
+    requires (its provision tasks and waits run in its pod); every service reaches the router on its container port (a web
+    brick's `GRAPHQL_URL`, and nothing is lost: the router takes in everyone). The router reaches its subgraphs and the
+    identity provider whose keys it reads, and nothing of its own. Peers are selected with the platform's labels, as for
+    what comes in.
+  - **The ranges of platform.json**: `kubernetes.egress.to` for every pod, `bricks.<name>.kubernetes.egress` for that
+    brick's pods, each `{cidr, ports?}` (TCP; all ports without). A NetworkPolicy reads addresses only, so the company's
+    servers (D55), its proxy (D63) and an external subgraph (D33) are written as ranges; their host names are in secrets or
+    URLs that a policy cannot use. A CIDR that is not one is refused (`KUBERNETES_EGRESS_CIDR_INVALID`). A brick's ranges are
+    kept while egress is off, as its other Kubernetes settings are, so that an environment turns them on.
+  - **`doctor`** (an `egress` check) warns when something must go outside (the consumers of a brick served elsewhere, an
+    external subgraph, the proxy) and not one range is listed; it cannot tell whether a range is the right one.
+  - Not drawn: what the cluster's API server or an image pull needs (the kubelet pulls, not the pod), and backups, which go
+    through `kubectl exec`.
+  - **Checked by `e2e-k8s-network`** on k3d in CI (kube-router, which k3s embeds, enforces egress): with egress on, `up`
+    (the API's provision task reaching the database by name) and a federated read through the router; a PostgreSQL of no
+    brick in the namespace is out of the database's reach, then reached once its address is in
+    `bricks.postgres.kubernetes.egress`.
 
 ## D58. Observability: metrics, traces and logs, by a brick
 
