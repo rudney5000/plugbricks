@@ -16,7 +16,7 @@ import { applyEnvironment, activeEnvironment } from "./environment.js";
 import { checkNetworkSettings, type NetworkSettings } from "./network.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
-import type { BrickKubernetesSettings, Resources, Toleration } from "./kubernetes-settings.js";
+import type { BrickKubernetesSettings, EgressSettings, Resources, Toleration } from "./kubernetes-settings.js";
 import { dependencyScopes } from "./authorization.js";
 import { composeSubgraphs, composerVersion, type FederationLock, type SubgraphInput } from "./federation.js";
 import { writeFileAtomic } from "./fsutil.js";
@@ -66,6 +66,8 @@ export interface Platform {
     tolerations?: Toleration[];
     /** One NetworkPolicy per pod, drawn from the plan: each takes in only what the plan connects to it (D57, stage 2). */
     networkPolicies?: boolean;
+    /** What goes out of the pods too, beyond what the plan draws: the ranges every pod may reach (D57, stage 4). */
+    egress?: EgressSettings;
   };
   /** A mirror per source registry, and whether only the listed registries are allowed (D51). */
   images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };

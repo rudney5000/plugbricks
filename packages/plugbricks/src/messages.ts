@@ -32,6 +32,9 @@ export const MESSAGES = {
   KUBERNETES_UNKNOWN_VOLUME: 'the service "{service}" of "{brick}" has no volume "{volume}" (its volumes: {known})',
   KUBERNETES_REPLICAS_NOT_SCALABLE:
     'the service "{service}" of "{brick}" cannot run {replicas} replicas: its manifest does not say it is scalable (D57)',
+  KUBERNETES_EGRESS_WITHOUT_POLICIES:
+    "kubernetes.egress restricts what goes out of the pods, on top of the NetworkPolicies: set kubernetes.networkPolicies to true too (D57)",
+  KUBERNETES_EGRESS_CIDR_INVALID: '"{cidr}" is not an address range: write it as a CIDR, such as 10.20.0.0/16 or 192.0.2.10/32 (D57)',
   KUBERNETES_VOLUME_TOO_SMALL: 'the volume "{volume}" of "{brick}/{service}" cannot ask for {size}: its brick asks for {least} at least',
   ROUTER_ADDRESS_INVALID:
     'router.address "{address}" is not an IP address: write the address of this machine to publish the router on, such as 0.0.0.0 (every interface) or 10.0.0.5',

@@ -4,6 +4,7 @@
 // resources of a service and the size and storage class of its volumes (bricks.<name>.kubernetes), the router's replicas
 // and resources, and where every pod runs (kubernetes.nodeSelector, kubernetes.tolerations). Two replicas or more get a
 // PodDisruptionBudget. Docker Compose reads none of it.
+import { isIP } from "node:net";
 import { issue, type Issue } from "./issues.js";
 import type { BrickManifest, Plan } from "./plan.js";
 import { PlugbricksError } from "./platform.js";
@@ -31,6 +32,35 @@ export interface ServiceSettings {
 
 export interface BrickKubernetesSettings {
   services?: Record<string, ServiceSettings>;
+  /** The ways out of this brick's pods beyond the plan's, when kubernetes.egress is on (D57, stage 4). */
+  egress?: EgressRule[];
+}
+
+/** A way out of the platform (D57, stage 4): an address range, and its TCP ports (all without). */
+export interface EgressRule {
+  cidr: string;
+  ports?: number[];
+}
+
+/** kubernetes.egress: the NetworkPolicies restrict what goes out too, and these ranges are let out of every pod. */
+export interface EgressSettings {
+  to?: EgressRule[];
+}
+
+/** What the plan holds of the egress settings, checked: every pod's ranges, and each brick's own. */
+export interface PlanEgress {
+  to: EgressRule[];
+  bricks: Record<string, EgressRule[]>;
+}
+
+const copyRule = (r: EgressRule): EgressRule => ({ cidr: r.cidr, ...(r.ports?.length ? { ports: [...r.ports] } : {}) });
+
+/** Whether a CIDR is one: an IPv4 or IPv6 address and a prefix length that fits it. */
+export function isCidr(value: string): boolean {
+  const m = /^([^/]+)\/(\d{1,3})$/.exec(value);
+  if (!m) return false;
+  const version = isIP(m[1]);
+  return version !== 0 && Number(m[2]) <= (version === 4 ? 32 : 128);
 }
 
 /** How a service runs when its brick says it can run restricted (D57, stage 3). */
@@ -118,6 +148,7 @@ export function applyKubernetesSettings(
       nodeSelector?: Record<string, string>;
       tolerations?: Toleration[];
       networkPolicies?: boolean;
+      egress?: EgressSettings;
     };
   },
   manifests: Map<string, BrickManifest>,
@@ -180,6 +211,16 @@ export function applyKubernetesSettings(
     }
   }
   const k = platform.kubernetes;
+  // The ways out (D57, stage 4): on top of the policies, never without them; each range checked where it is written.
+  const cidrs = (rules: EgressRule[] | undefined, where: string) =>
+    (rules ?? []).forEach((r, i) => {
+      if (!isCidr(r.cidr)) issues.push(issue("KUBERNETES_EGRESS_CIDR_INVALID", `${where}/${i}/cidr`, { cidr: r.cidr }));
+    });
+  if (k?.egress) {
+    if (!k.networkPolicies) issues.push(issue("KUBERNETES_EGRESS_WITHOUT_POLICIES", "platform.json#/kubernetes/egress", {}));
+    cidrs(k.egress.to, "platform.json#/kubernetes/egress/to");
+  }
+  for (const [brick, b] of Object.entries(platform.bricks)) cidrs(b.kubernetes?.egress, `platform.json#/bricks/${brick}/kubernetes/egress`);
   if (k?.router?.resources) issues.push(...resourcesIssues(k.router.resources, "platform.json#/kubernetes/router/resources"));
   if (issues.length) throw new PlugbricksError(issues);
   const scheduling: PlanScheduling = {
@@ -201,5 +242,17 @@ export function applyKubernetesSettings(
       : {}),
     ...(Object.keys(scheduling).length ? { scheduling } : {}),
     ...(k?.networkPolicies ? { networkPolicies: true as const } : {}),
+    ...(k?.networkPolicies && k.egress
+      ? {
+          egress: {
+            to: (k.egress.to ?? []).map(copyRule),
+            bricks: Object.fromEntries(
+              Object.entries(platform.bricks)
+                .filter(([, b]) => b.kubernetes?.egress?.length)
+                .map(([brick, b]) => [brick, b.kubernetes!.egress!.map(copyRule)]),
+            ),
+          },
+        }
+      : {}),
   };
 }

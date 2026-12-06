@@ -304,6 +304,105 @@ describe("NetworkPolicies (stage 2)", () => {
   });
 });
 
+describe("what goes out of the pods (stage 4)", () => {
+  const platformLabels = { "app.kubernetes.io/managed-by": "plugbricks", "app.kubernetes.io/part-of": "demo" };
+  const brick = (name: string) => ({ podSelector: { matchLabels: { ...platformLabels, "plugbricks/brick": name } } });
+  const service = (name: string) => ({ podSelector: { matchLabels: { ...platformLabels, "plugbricks/service": name } } });
+  const router = { podSelector: { matchLabels: { ...platformLabels, "plugbricks/component": "router" } } };
+  const dns = {
+    ports: [
+      { protocol: "UDP", port: 53 },
+      { protocol: "TCP", port: 53 },
+    ],
+  };
+  const toRouter = { to: [router], ports: [{ protocol: "TCP", port: 3002 }] };
+  const range = (cidr: string, ports?: number[]) => ({
+    to: [{ ipBlock: { cidr } }],
+    ...(ports ? { ports: ports.map((port) => ({ protocol: "TCP", port })) } : {}),
+  });
+  const spec = (name: string) => {
+    const d = doc("NetworkPolicy", name)!;
+    return d.slice(d.indexOf("spec:"));
+  };
+  const egressOf = (name: string, egress: Yaml[]) => {
+    expect(spec(name)).toContain(
+      toYaml({ policyTypes: ["Ingress", "Egress"] })
+        .trim()
+        .replace(/^/gm, "  "),
+    );
+    expect(spec(name)).toContain(
+      toYaml({ egress })
+        .trim()
+        .split("\n")
+        .map((l) => `  ${l}`)
+        .join("\n"),
+    );
+  };
+
+  it("left alone without kubernetes.egress", () => {
+    platform((p) => (p.kubernetes = { networkPolicies: true }));
+    expect(cli(["generate", "--runtime", "k8s"]).code).toBe(0);
+    expect(spec("postgres-db")).not.toContain("Egress");
+    expect(spec("router")).not.toContain("egress");
+  });
+
+  it("DNS, what the plan connects a pod to, then every pod's ranges and its brick's own", () => {
+    platform((p) => {
+      p.kubernetes = { networkPolicies: true, egress: { to: [{ cidr: "10.20.0.0/16", ports: [3128] }] } };
+      p.bricks["orders-api"].kubernetes = { egress: [{ cidr: "192.0.2.10/32" }] };
+    });
+    const r = cli(["generate", "--runtime", "k8s"]);
+    expect(r.code, r.err).toBe(0);
+    // The API: its brick, its database, the router, the proxy's range and its own server.
+    egressOf("orders-api-app", [
+      dns,
+      { to: [brick("orders-api"), service("postgres-db")] },
+      toRouter,
+      range("10.20.0.0/16", [3128]),
+      range("192.0.2.10/32"),
+    ]);
+    // The database requires nothing: its brick, the router, and every pod's range only.
+    egressOf("postgres-db", [dns, { to: [brick("postgres")] }, toRouter, range("10.20.0.0/16", [3128])]);
+    // The router: its subgraphs, never itself.
+    egressOf("router", [dns, { to: [service("orders-api-app")] }, range("10.20.0.0/16", [3128])]);
+  });
+
+  it("the router reads the identity provider's keys", () => {
+    cpSync(join(pkg, "examples", "keycloak"), join(root, "bricks", "keycloak"), { recursive: true });
+    expect(cli(["add", "keycloak"]).code).toBe(0);
+    platform((p) => (p.kubernetes = { networkPolicies: true, egress: {} }));
+    const r = cli(["generate", "--runtime", "k8s"]);
+    expect(r.code, r.err).toBe(0);
+    egressOf("router", [dns, { to: [service("keycloak-app"), service("orders-api-app")] }]);
+    expect(spec("orders-api-app")).toContain("plugbricks/service: keycloak-app");
+  });
+
+  it("refuses it without the policies, and a range that is not one", () => {
+    platform((p) => (p.kubernetes = { egress: { to: [{ cidr: "10.20.0.0/33" }] } }));
+    platform((p) => (p.bricks.postgres.kubernetes = { egress: [{ cidr: "db.example.test" }, { cidr: "2001:db8::/32" }] }));
+    expect(codes(cli(["generate", "--runtime", "k8s"]).err)).toEqual([
+      "KUBERNETES_EGRESS_WITHOUT_POLICIES",
+      "KUBERNETES_EGRESS_CIDR_INVALID",
+      "KUBERNETES_EGRESS_CIDR_INVALID",
+    ]);
+  });
+
+  it("doctor warns when something must go outside and no range lets it out", () => {
+    const kubectl: Exec = (cmd, args) =>
+      ({ status: 0, stdout: args.includes("get-contexts") ? "corp\n" : args.includes("can-i") ? "yes\n" : "", stderr: "" }) as ExecResult;
+    const check = () => {
+      const r = cli(["doctor", "--runtime", "k8s", "--context", "corp"], kubectl);
+      return r.out.split("\n").find((l) => l.includes("the pods")) ?? "";
+    };
+    platform((p) => (p.kubernetes = { networkPolicies: true, egress: {} }));
+    expect(check()).toContain("the pods reach DNS, what the plan connects them to, and nothing else");
+    platform((p) => (p.network = { proxy: { https: "http://proxy.corp.test:3128" } }));
+    expect(check()).toContain("every pod (the proxy, D63)");
+    platform((p) => (p.kubernetes.egress = { to: [{ cidr: "10.20.0.0/16" }] }));
+    expect(check()).toContain("and 1 address range(s) of platform.json");
+  });
+});
+
 describe("up on Kubernetes", () => {
   const ok = (stdout = ""): ExecResult => ({ status: 0, stdout, stderr: "" }) as ExecResult;
   const fake =
