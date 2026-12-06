@@ -8,7 +8,7 @@
 // goes to its standard output as JSON, and a failure to its standard error with exit code 1. This file imports nothing but
 // Node's own modules, so that it runs as it is.
 import { createHash, createHmac } from "node:crypto";
-import { createReadStream, createWriteStream, readFileSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, readFileSync, realpathSync, rmSync } from "node:fs";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { rootCertificates } from "node:tls";
@@ -260,7 +260,9 @@ export async function run(o: S3Operation): Promise<unknown> {
 }
 
 // As a child process: the operation on standard input, the result on standard output.
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Run as a program, not imported: Node gives import.meta.url its real path, and a file of a mounted ConfigMap is a link
+// (<dir>/<file> → ..data/<file>), so the path it was started with is resolved first.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   let input = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c: string) => (input += c));
