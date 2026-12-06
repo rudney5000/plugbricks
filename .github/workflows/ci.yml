@@ -125,8 +125,8 @@ jobs:
       # e2e-oidc starts the admin, which serves its built interface.
       - run: npm run build -w plugbricks-admin
 
-      # Encrypted backups (D59): age and age-keygen from the release pinned in tools.json, the archive checked against its
-      # sha256 before it is extracted.
+      # Encrypted backups (D59): plugbricks writes age's format itself; the age program, from the release pinned in
+      # tools.json and checked against its sha256 before it is extracted, checks that format both ways.
       - name: Install age (sha256 from tools.json, checked before it is extracted)
         if: matrix.file == 'e2e-compose-core'
         run: |
@@ -204,18 +204,6 @@ jobs:
           k3d kubeconfig write "$CLUSTER" --output "$RUNNER_TEMP/kubeconfig.yaml"
           echo "PLUGBRICKS_K8S_CONTEXT=k3d-$CLUSTER" >> "$GITHUB_ENV"
           echo "PLUGBRICKS_K8S_KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
-
-      # The machine's restore of a backup the CronJob made (D59, stage 5, the core shard only): age from the release pinned
-      # in tools.json, the archive checked against its sha256 before it is extracted.
-      - name: Install age (sha256 from tools.json, checked before it is extracted)
-        if: matrix.shard == 'core'
-        run: |
-          pin() { node -p "require('./tools.json').tools.age.platforms['linux-amd64'].$1"; }
-          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/age.tar.gz" "$(pin url)"
-          echo "$(pin sha256)  $RUNNER_TEMP/age.tar.gz" | sha256sum --check --strict
-          tar --extract --gzip --file "$RUNNER_TEMP/age.tar.gz" --directory "$RUNNER_TEMP"
-          install -m 0755 "$RUNNER_TEMP/age/age" "$RUNNER_TEMP/age/age-keygen" "$RUNNER_TEMP/bin/"
-          "$RUNNER_TEMP/bin/age" --version
 
       # The External Secrets Operator, for the ExternalSecret of D54 (the secrets shard only): the release manifest pinned in
       # tools.json, checked against its sha256 before it is applied, with its image replaced by the digest pinned there too.

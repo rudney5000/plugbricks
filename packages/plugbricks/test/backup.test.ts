@@ -4,9 +4,11 @@
 // fake kubectl: e2e-compose-core and e2e-k8s-core run the real PostgreSQL.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
+import { decryptFile, generateIdentity, identitiesOf } from "../src/age.js";
 import { backup, backupName, restore } from "../src/backup.js";
 import { main } from "../src/cli.js";
 import { validateManifest } from "../src/manifest.js";
@@ -297,103 +299,103 @@ describe("restore", () => {
 });
 
 describe("encrypted backups (stage 2)", () => {
-  const RECIPIENT = `age1${"q".repeat(58)}`;
-  /** A fake age: "encrypts" by wrapping, decrypts only with the key file that holds "the key". */
-  const withAge =
-    (inner: Exec, f: Fake, installed = true): Exec =>
-    (cmd, args, opts) => {
-      if (cmd !== "age") return inner(cmd, args, opts);
-      f.calls.push([cmd, ...args].join(" "));
-      if (!installed) return { status: null, stdout: "", stderr: "", error: "ENOENT" };
-      if (args[0] === "--version") return ok("v1.3.2\n");
-      const output = args[args.indexOf("--output") + 1];
-      const input = args.at(-1)!;
-      if (args[0] === "--encrypt") {
-        writeFileSync(output, `AGE[${readFileSync(input, "utf8")}]`);
-        return ok();
-      }
-      if (readFileSync(args[args.indexOf("--identity") + 1], "utf8") !== "the key")
-        return fail("age: error: no identity matched any of the recipients");
-      writeFileSync(output, readFileSync(input, "utf8").replace(/^AGE\[(.*)\]$/s, "$1"));
-      return ok();
-    };
-  const encrypt = () => {
+  // Real keys: plugbricks writes and reads age's format itself (D59, stage 5), checked against the age program in CI.
+  const me = generateIdentity();
+  const someoneElse = generateIdentity();
+  const encrypt = (recipients = [me.recipient]) => {
     const file = join(root, "platform.json");
     const p = JSON.parse(readFileSync(file, "utf8"));
-    p.backup = { recipients: [RECIPIENT] };
+    p.backup = { recipients };
     writeFileSync(file, JSON.stringify(p, null, 2));
   };
+  const opened = (file: string, identity = me.identity) => {
+    const out = join(work, "opened");
+    decryptFile(file, out, identitiesOf(identity));
+    return readFileSync(out, "utf8");
+  };
+  const restoreDirs = () => readdirSync(tmpdir()).filter((d) => d.startsWith("plugbricks-restore-"));
 
-  it("encrypts each file for the recipients of platform.json, and keeps no clear copy", () => {
-    encrypt();
+  it("encrypts each file for the recipients of platform.json, with nothing installed, and keeps no clear copy", () => {
+    encrypt([me.recipient, someoneElse.recipient]);
     const f: Fake = { calls: [], restored: [] };
-    const r = backup(root, "compose", [], { now: () => NOW }, { exec: withAge(fakeDocker(f), f) });
+    const r = backup(root, "compose", [], { now: () => NOW }, { exec: fakeDocker(f) });
     const dir = join(root, r.folder);
     expect(readdirSync(dir).sort()).toEqual(["backup.json", "orders-api.database.backup.age"]);
-    expect(readFileSync(join(dir, "orders-api.database.backup.age"), "utf8")).toBe("AGE[PGDMP orders]");
+    const sealed = join(dir, "orders-api.database.backup.age");
+    expect(readFileSync(sealed, "utf8")).not.toContain("PGDMP");
+    expect(statSync(sealed).mode & 0o777).toBe(0o600);
+    // Each recipient opens it.
+    expect(opened(sealed)).toBe("PGDMP orders");
+    expect(opened(sealed, someoneElse.identity)).toBe("PGDMP orders");
     const description = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8"));
-    expect(description.recipients).toEqual([RECIPIENT]);
+    expect(description.recipients).toEqual([me.recipient, someoneElse.recipient]);
     expect(description.entries[0]).toMatchObject({ encrypted: "age", file: "orders-api.database.backup.age" });
-    expect(f.calls).toContain(
-      `age --encrypt --recipient ${RECIPIENT} --output ${join(dir, "orders-api.database.backup.age")} ${join(dir, "orders-api.database.backup")}`,
-    );
+    expect(f.calls.some((c) => c.startsWith("age"))).toBe(false);
   });
 
-  it("refuses to back up without age, and a recipient that is not an age public key", () => {
-    encrypt();
+  it("makes a key with backup-key, as age-keygen does, never over one that exists", () => {
+    const r = cli(["backup-key", "../backup.key"], () => ok());
+    expect(r.code, r.err).toBe(0);
+    const recipient = /^Public key: (age1[0-9a-z]+)$/m.exec(r.out)![1];
+    const file = join(work, "backup.key");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const text = readFileSync(file, "utf8");
+    expect(text).toMatch(new RegExp(`^# created: .+\\n# public key: ${recipient}\\nAGE-SECRET-KEY-1[0-9A-Z]+\\n$`));
+    // That key opens a backup made for its public key.
+    encrypt([recipient]);
     const f: Fake = { calls: [], restored: [] };
-    expect(codes(thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: withAge(fakeDocker(f), f, false) })))).toEqual([
-      "BACKUP_AGE_MISSING",
-    ]);
-    // Nothing ran in the provider.
-    expect(f.calls.some((c) => c.startsWith("docker exec"))).toBe(false);
-    const file = join(root, "platform.json");
-    const p = JSON.parse(readFileSync(file, "utf8"));
-    p.backup = { recipients: ["AGE-SECRET-KEY-1QQQ"] };
-    writeFileSync(file, JSON.stringify(p, null, 2));
-    expect(cli(["backup"], withAge(fakeDocker(f), f)).code).not.toBe(0);
+    const folder = join(root, backup(root, "compose", [], { now: () => NOW }, { exec: fakeDocker(f) }).folder);
+    expect(opened(join(folder, "orders-api.database.backup.age"), text)).toBe("PGDMP orders");
+    const again = cli(["backup-key", "../backup.key"], () => ok());
+    expect(again.err).toContain("BACKUP_KEY_EXISTS");
+    expect(readFileSync(file, "utf8")).toBe(text);
+  });
+
+  it("refuses a recipient that is not an age public key", () => {
+    const f: Fake = { calls: [], restored: [] };
+    encrypt(["AGE-SECRET-KEY-1QQQ"]);
+    expect(cli(["backup"], fakeDocker(f)).code).not.toBe(0);
+    // A key the schema takes but that is no point of the curve: refused, and no backup kept.
+    encrypt([`age1${"q".repeat(58)}`]);
+    const e = thrown(() => backup(root, "compose", [], { now: () => NOW }, { exec: fakeDocker(f) }));
+    expect(codes(e)).toEqual(["BACKUP_ENCRYPT_FAILED"]);
+    expect(existsSync(join(root, ".backups", NAME))).toBe(false);
   });
 
   it("restores with --identity, decrypting before anything stops; a wrong key or none stops nothing", () => {
     encrypt();
     const f: Fake = { calls: [], restored: [] };
-    const exec = withAge(fakeDocker(f), f);
+    const exec = fakeDocker(f);
     const folder = join(root, backup(root, "compose", [], { now: () => NOW }, { exec }).folder);
-    writeFileSync(join(work, "good.key"), "the key");
-    writeFileSync(join(work, "other.key"), "another key");
+    writeFileSync(join(work, "good.key"), `# created: 2026-12-07T00:00:00Z\n# public key: ${me.recipient}\n${me.identity}\n`);
+    writeFileSync(join(work, "other.key"), `${someoneElse.identity}\n`);
+    writeFileSync(join(work, "empty.key"), "# nothing here\n");
     f.calls.length = 0;
+    const before = restoreDirs();
     expect(codes(thrown(() => restore(root, "compose", "orders-api", folder, {}, { exec })))).toEqual(["RESTORE_IDENTITY_REQUIRED"]);
-    expect(codes(thrown(() => restore(root, "compose", "orders-api", folder, { identity: join(work, "other.key") }, { exec })))).toEqual([
-      "RESTORE_DECRYPT_FAILED",
-    ]);
+    for (const key of ["other.key", "empty.key"]) {
+      const e = thrown(() => restore(root, "compose", "orders-api", folder, { identity: join(work, key) }, { exec }));
+      expect(codes(e), key).toEqual(["RESTORE_DECRYPT_FAILED"]);
+    }
     expect(f.calls.some((c) => c.startsWith("docker stop"))).toBe(false);
     const r = cli(["restore", "orders-api", folder, "--identity", join(work, "good.key")], exec);
     expect(r.code, r.err).toBe(0);
     expect(f.restored).toEqual(["PGDMP orders"]);
-    // The clear copy is gone.
-    const decrypt = f.calls.find((c) => c.startsWith("age --decrypt"))!;
-    const clear = decrypt.split(" ")[decrypt.split(" ").indexOf("--output") + 1];
-    expect(existsSync(clear)).toBe(false);
+    // The clear copies are gone, whatever happened.
+    expect(restoreDirs().filter((d) => !before.includes(d))).toEqual([]);
     expect(cli(["backup", "--identity", "x"], exec).err).toContain('--identity only applies to "plugbricks restore"');
   });
 });
 
 describe("backups in an object storage (stage 4)", () => {
-  const RECIPIENT = `age1${"q".repeat(58)}`;
+  const me = generateIdentity();
+  const RECIPIENT = me.recipient;
   const SECRET = "s3-secret-never-on-a-command-line";
-  type Bucket = Map<string, string>;
-  /** A fake age, and a fake bucket behind the child process of s3.ts; `failPut` refuses the PUT of that file. */
+  type Bucket = Map<string, Buffer | string>;
+  /** A fake bucket behind the child process of s3.ts; `failPut` refuses the PUT of that file. */
   const fakes = (f: Fake, bucket: Bucket, inputs: string[], failPut?: string): Exec => {
     const docker = fakeDocker(f);
     return (cmd, args, opts) => {
-      if (cmd === "age") {
-        f.calls.push([cmd, ...args].join(" "));
-        if (args[0] === "--version") return ok("v1.3.2\n");
-        const output = args[args.indexOf("--output") + 1];
-        const content = readFileSync(args.at(-1)!, "utf8");
-        writeFileSync(output, args[0] === "--encrypt" ? `AGE[${content}]` : content.replace(/^AGE\[(.*)\]$/s, "$1"));
-        return ok();
-      }
       if (cmd !== process.execPath) return docker(cmd, args, opts);
       f.calls.push([cmd, ...args].join(" "));
       inputs.push(opts.input ?? "");
@@ -403,7 +405,7 @@ describe("backups in an object storage (stage 4)", () => {
         case "put":
           if (failPut && o.key.endsWith(failPut)) return fail(`PUT ${o.key}: HTTP 507 InsufficientStorage`);
           expect(createHash("sha256").update(readFileSync(o.file)).digest("hex")).toBe(o.sha256);
-          bucket.set(o.key, readFileSync(o.file, "utf8"));
+          bucket.set(o.key, readFileSync(o.file));
           return ok("{}");
         case "get":
           if (!bucket.has(o.key)) return fail(`GET ${o.key}: HTTP 404 NoSuchKey`);
@@ -460,8 +462,11 @@ describe("backups in an object storage (stage 4)", () => {
       `plugbricks/production/${NAME}/orders-api.database.backup.age`,
       `plugbricks/production/${NAME}/backup.json`,
     ]);
-    expect(bucket.get(`plugbricks/production/${NAME}/orders-api.database.backup.age`)).toBe("AGE[PGDMP orders]");
-    expect(JSON.parse(bucket.get(`plugbricks/production/${NAME}/backup.json`)!).recipients).toEqual([RECIPIENT]);
+    const sealed = join(work, "sealed.age");
+    writeFileSync(sealed, bucket.get(`plugbricks/production/${NAME}/orders-api.database.backup.age`)!);
+    decryptFile(sealed, join(work, "opened"), identitiesOf(me.identity));
+    expect(readFileSync(join(work, "opened"), "utf8")).toBe("PGDMP orders");
+    expect(JSON.parse(bucket.get(`plugbricks/production/${NAME}/backup.json`)!.toString()).recipients).toEqual([RECIPIENT]);
     expect(existsSync(join(root, ".backups"))).toBe(false);
     const runs = f.calls.filter((c) => c.startsWith(process.execPath));
     expect(runs.every((c) => !c.includes(SECRET) && !c.includes("AKIDEXAMPLE"))).toBe(true);
@@ -548,7 +553,7 @@ describe("backups in an object storage (stage 4)", () => {
     const bucket: Bucket = new Map();
     const exec = fakes(f, bucket, []);
     backup(root, "compose", [], { now: () => NOW }, { exec });
-    writeFileSync(join(work, "good.key"), "the key");
+    writeFileSync(join(work, "good.key"), `${me.identity}\n`);
     const r = cli(["restore", "orders-api", NAME, "--identity", join(work, "good.key")], exec);
     expect(r.code, r.err).toBe(0);
     expect(f.restored).toEqual(["PGDMP orders"]);

@@ -272,16 +272,21 @@ npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
   provider must be the brick that made the backup.
 - With `--runtime k8s` (and `--context`), the commands run in the provider's pod, and the brick is scaled to zero meanwhile.
 - **Encrypted**: name the [age](https://age-encryption.org) public keys that may read them, usually in the environment that
-  holds the real data:
+  holds the real data. `plugbricks backup-key <file>` makes a key (as `age-keygen` does) and prints its public key:
+
+  ```bash
+  npx plugbricks backup-key ~/keys/demo-backups.key     # Public key: age1…
+  ```
 
   ```json
   { "backup": { "folder": "/mnt/backups/demo", "recipients": ["age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"] } }
   ```
 
   Every file is then `….backup.age`, and its clear copy is removed at once. `restore` needs one of the private keys:
-  `--identity <file>` (made by `age-keygen`), and decrypts into a temporary folder of yours before it stops anything, so a
-  wrong key changes nothing. `age` must be installed where you run `backup` and `restore`, and only then. Keep the key
-  apart from the backups: one lost with the other is no backup.
+  `--identity <file>`, and decrypts into a temporary folder of yours before it stops anything, so a wrong key changes
+  nothing. Nothing is installed for it: plugbricks writes and reads age's format itself, so the `age` program opens these
+  files too, and `age-keygen` keys work here (not a key behind a passphrase, an SSH key or a plugin's). Keep the key apart
+  from the backups: one lost with the other is no backup.
 - **On a schedule**: plugbricks runs no daemon; the machine's own scheduler runs `backup`, with `--keep <n>` (or
   `"keep": 7` in `backup`) so that only the n newest backups of the same bricks stay. It deletes only folders it made for
   this platform, and never the one it has just written. A crontab line, every night at 02:30:

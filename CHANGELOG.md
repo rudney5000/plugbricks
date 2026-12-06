@@ -129,6 +129,8 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   image over the network (a manifest's `backup.job.env`), then encrypted with age and sent to the bucket by a pinned Node
   image running plugbricks' own programs from a ConfigMap; the age format is written by plugbricks itself, compatible with
   the age program both ways. `up` takes it away once the schedule is gone (D59, stage 5).
+- `backup` and `restore` encrypt and decrypt with that same code: the age program is no longer needed, and
+  `plugbricks backup-key <file>` makes a key as `age-keygen` does (D59, stage 5).
 - A manifest's `services[].security {user, group, readOnlyRootFilesystem}` runs that service restricted on Kubernetes, as
   the router is: its user (never root), no capability, no privilege escalation, the default seccomp profile, its volumes
   given to its group, and with a read-only root an empty `/tmp` (D57, stage 3).

@@ -18,10 +18,12 @@ import {
   readSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { decryptFile, encryptFile, generateIdentity, identitiesOf } from "./age.js";
 import { composeContainer } from "./attach.js";
 import { SERVICE_LABEL } from "./drivers/k8s.js";
 import { issue } from "./issues.js";
@@ -97,17 +99,29 @@ function planFor(root: string, runtime: Runtime, deps: RuntimeDeps): { plan: Pla
   return { plan, target, versions };
 }
 
-/** The age tool, required only when backups are encrypted (D59, stage 2). */
-function requireAge(root: string, deps: RuntimeDeps): void {
-  const r = (deps.exec ?? defaultExec)("age", ["--version"], { cwd: root, timeoutMs: 15_000 });
-  if (r.error || r.status !== 0) throw new PlugbricksError([issue("BACKUP_AGE_MISSING", "")]);
+/**
+ * `plugbricks backup-key <file>`: a new age key, written as age-keygen writes one, into a file that did not exist and that
+ * only its owner reads. The public key goes into backup.recipients; the file is what `restore --identity` reads.
+ */
+export function writeBackupKey(file: string, now: () => Date = () => new Date()): { file: string; recipient: string } {
+  const k = generateIdentity();
+  const text = `# created: ${now()
+    .toISOString()
+    .replace(/\.\d+Z$/, "Z")}\n# public key: ${k.recipient}\n${k.identity}\n`;
+  try {
+    // "wx": never over a key that exists, which may be the only one that opens older backups.
+    writeFileSync(file, text, { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    throw new PlugbricksError([
+      code === "EEXIST" ? issue("BACKUP_KEY_EXISTS", "", { file }) : issue("BACKUP_KEY_WRITE_FAILED", "", { file, detail: String(code) }),
+    ]);
+  }
+  return { file, recipient: k.recipient };
 }
 
-/** Runs age; its output is a file, never the terminal. */
-function age(root: string, args: string[], deps: RuntimeDeps): ExecResult {
-  deps.log?.(`$ age ${args.join(" ")}`);
-  return (deps.exec ?? defaultExec)("age", args, { cwd: root, timeoutMs: 3_600_000 });
-}
+/** An error of age's format, said after a colon, as `why` says a command's. */
+const ageDetail = (e: unknown) => `: ${e instanceof Error ? e.message : String(e)}`;
 
 /** sha256 and size of a file, read in pieces: a backup may be larger than memory. */
 function digest(file: string): { sha256: string; bytes: number } {
@@ -295,7 +309,6 @@ export function backup(
   const recipients = project.platform.backup?.recipients ?? [];
   // A bucket only without --to, and only encrypted: the schema requires the recipients with it (the owner's rule).
   const storage = opts.to === undefined ? objectStorage(project.root, runtime, plan, target, deps) : undefined;
-  if (recipients.length) requireAge(project.root, deps);
   const folder = opts.to ?? project.platform.backup?.folder ?? DEFAULT_BACKUP_FOLDER;
   // A backup for the bucket is made in a folder of this user's, then sent and removed.
   const base = storage ? mkdtempSync(join(tmpdir(), "plugbricks-backup-")) : backupFolder(project.root, folder, deps);
@@ -342,13 +355,18 @@ function made(
         throw new PlugbricksError([issue("BACKUP_EMPTY", "", { consumer: r.consumer, capability: r.capability, provider: r.provider })]);
       if (recipients.length) {
         // Encrypted for every recipient; the clear file, in this folder restricted to you, is removed at once.
+        // In the age v1 format, written by plugbricks itself (src/age.ts): the age program reads it, and nothing is installed.
         const encrypted = join(dir, file);
-        const a = age(project.root, ["--encrypt", ...recipients.flatMap((x) => ["--recipient", x]), "--output", encrypted, path], deps);
-        rmSync(path, { force: true });
-        if (a.status !== 0 || a.error)
+        try {
+          encryptFile(path, encrypted, recipients);
+        } catch (e) {
+          rmSync(encrypted, { force: true });
           throw new PlugbricksError([
-            issue("BACKUP_ENCRYPT_FAILED", "", { consumer: r.consumer, capability: r.capability, detail: why(a) }),
+            issue("BACKUP_ENCRYPT_FAILED", "", { consumer: r.consumer, capability: r.capability, detail: ageDetail(e) }),
           ]);
+        } finally {
+          rmSync(path, { force: true });
+        }
         chmodSync(encrypted, 0o600);
       }
       const { sha256, bytes } = digest(join(dir, file));
@@ -652,7 +670,7 @@ function restoreFrom(
   });
   if (runtime === "k8s") requireKubectl(deps, root, target);
   // Encrypted files are decrypted first, into a folder of this user's that is removed after: a wrong key stops nothing.
-  const clear = decrypted(root, steps, opts.identity, deps);
+  const clear = decrypted(steps, opts.identity);
   try {
     return restoreSteps(root, runtime, plan, brick, clear.steps, target, deps);
   } finally {
@@ -662,24 +680,33 @@ function restoreFrom(
 
 /** The files of the steps, decrypted where they are encrypted, and how to remove the clear copies. */
 function decrypted<T extends { entry: BackupEntry; file: string }>(
-  root: string,
   steps: T[],
   identity: string | undefined,
-  deps: RuntimeDeps,
 ): { steps: T[]; remove: () => void } {
   if (!steps.some((s) => s.entry.encrypted)) return { steps, remove: () => {} };
   if (identity === undefined) throw new PlugbricksError([issue("RESTORE_IDENTITY_REQUIRED", "")]);
   if (!existsSync(identity)) throw new PlugbricksError([issue("RESTORE_IDENTITY_MISSING", "", { file: identity })]);
-  requireAge(root, deps);
+  // The X25519 keys of the file, as age-keygen writes them; a key behind a passphrase, an SSH key or a plugin's are not read.
+  const keys = identitiesOf(readFileSync(identity, "utf8"));
+  if (!keys.length)
+    throw new PlugbricksError([
+      issue("RESTORE_DECRYPT_FAILED", "", {
+        file: steps.find((s) => s.entry.encrypted)!.entry.file,
+        identity,
+        detail: ": the file holds no AGE-SECRET-KEY-1… line",
+      }),
+    ]);
   const tmp = mkdtempSync(join(tmpdir(), "plugbricks-restore-"));
   const remove = () => rmSync(tmp, { recursive: true, force: true });
   try {
     const out = steps.map((s) => {
       if (!s.entry.encrypted) return s;
       const file = join(tmp, basename(s.file).replace(/\.age$/, ""));
-      const a = age(root, ["--decrypt", "--identity", identity, "--output", file, s.file], deps);
-      if (a.status !== 0 || a.error)
-        throw new PlugbricksError([issue("RESTORE_DECRYPT_FAILED", "", { file: s.entry.file, identity, detail: why(a) })]);
+      try {
+        decryptFile(s.file, file, keys);
+      } catch (e) {
+        throw new PlugbricksError([issue("RESTORE_DECRYPT_FAILED", "", { file: s.entry.file, identity, detail: ageDetail(e) })]);
+      }
       return { ...s, file };
     });
     return { steps: out, remove };
