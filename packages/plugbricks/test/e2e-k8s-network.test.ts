@@ -383,6 +383,11 @@ describe("what goes out of the pods (D57, stage 4)", () => {
         platform.bricks.postgres.kubernetes = { egress: ranges };
         writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
       };
+      set([]);
+      // up creates the namespace, and waits for every rollout: the API's provision task (in its pod) went out to the
+      // database, by its name.
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
       // A server outside the plan: a PostgreSQL of no brick, in the namespace, reached by its address only.
       const run = kc([
         "--namespace",
@@ -400,10 +405,6 @@ describe("what goes out of the pods (D57, stage 4)", () => {
         const address = kc(["--namespace", ns, "get", "pod", "outside", "--output", "jsonpath={.status.podIP}"]).stdout.trim();
         expect(address).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
 
-        set([]);
-        // up waits for every rollout: the API's provision task (in the API's pod) went out to the database, by its name.
-        const up = cli(work, ["up"]);
-        expect(up.code, `${up.out}\n${up.err}`).toBe(0);
         await viaRouter(ns, async (port) => {
           const answer = await through(port, "orders with the ways out restricted", "{ orders(limit: 1) { id } }");
           expect(answer.status).toBe(200);
