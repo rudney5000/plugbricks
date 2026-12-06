@@ -1,15 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { generateIdentity } from "../src/age.js";
 import type { LiveStatus } from "../src/live.js";
+import { amzDate, signature } from "../src/s3.js";
 import { schemaIssues, statusRuntimeSchema } from "../src/schemas.js";
+import { ensureSecretsDir } from "../src/secrets.js";
 import { get, through, until } from "./helpers/graphql.js";
 import { checkIsolation, readStores, writeStores, type Exec } from "./helpers/stores.js";
 import {
   cleanUpAfterAll,
   cli,
   context,
+  forward,
   kc,
   kubeconfig,
   loadImage,
@@ -882,6 +886,142 @@ describe("Kubernetes for production (D57)", () => {
       expect(await totals()).toEqual(kept);
       expect(cli(work, ["down"]).code).toBe(0);
       console.log(`backup: restored to ${kept.length} orders on Kubernetes`);
+    },
+    900_000,
+  );
+
+  it.skipIf(!ready)(
+    `backs up on a schedule: a CronJob dumps over the network, encrypts with Node's age, sends to a bucket in the cluster, and the machine restores it by its name (D59, stage 5)${why}`,
+    async () => {
+      loadImage("orders-api");
+      const ns = "pbtest-k8s-scheduled";
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      // The company's bucket: a SeaweedFS of its own in the namespace, reached by its Service name from the CronJob.
+      const keys = { accessKeyId: "backups", secretAccessKey: "backups-secret" };
+      const me = generateIdentity();
+      const key = join(work, "backup.key");
+      writeFileSync(key, me.identity + "\n", { mode: 0o600 });
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      // Once a year: the test starts the CronJob's Job itself.
+      platform.backup = {
+        recipients: [me.recipient],
+        objectStorage: { endpoint: "http://bucket:8333", bucket: "backups", prefix: "ci" },
+        schedule: "0 0 1 1 *",
+        keep: 3,
+      };
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+      expect(ensureSecretsDir(work).ok).toBe(true);
+      const secrets = join(work, ".secrets/secrets.env");
+      writeFileSync(
+        secrets,
+        (existsSync(secrets) ? readFileSync(secrets, "utf8") : "") +
+          `PB_BACKUP_S3_ACCESS_KEY_ID=${keys.accessKeyId}\nPB_BACKUP_S3_SECRET_ACCESS_KEY=${keys.secretAccessKey}\n`,
+      );
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      expect(kc(["--namespace", ns, "get", "cronjob", "backup"]).status).toBe(0);
+
+      const image = JSON.parse(readFileSync(join(pkg, "examples/seaweedfs/plugin.json"), "utf8")).services[0].image as string;
+      const manifest = [
+        {
+          apiVersion: "apps/v1",
+          kind: "Deployment",
+          metadata: { name: "bucket", namespace: ns },
+          spec: {
+            selector: { matchLabels: { app: "bucket" } },
+            template: {
+              metadata: { labels: { app: "bucket" } },
+              spec: {
+                containers: [
+                  {
+                    name: "s3",
+                    image,
+                    args: [
+                      "server",
+                      "-filer",
+                      "-s3",
+                      "-ip=127.0.0.1",
+                      "-ip.bind=127.0.0.1",
+                      "-s3.ip.bind=0.0.0.0",
+                      "-s3.iam.readOnly=false",
+                      "-s3.port.iceberg=0",
+                      "-s3.port.lance=0",
+                      "-master.telemetry=false",
+                    ],
+                    env: [
+                      { name: "AWS_ACCESS_KEY_ID", value: keys.accessKeyId },
+                      { name: "AWS_SECRET_ACCESS_KEY", value: keys.secretAccessKey },
+                    ],
+                    ports: [{ containerPort: 8333 }],
+                  },
+                ],
+              },
+            },
+          },
+        },
+        {
+          apiVersion: "v1",
+          kind: "Service",
+          metadata: { name: "bucket", namespace: ns },
+          spec: { selector: { app: "bucket" }, ports: [{ port: 8333, targetPort: 8333 }] },
+        },
+      ];
+      const applied = spawnSync("kubectl", ["--kubeconfig", kubeconfig, "--context", context, "apply", "--filename", "-"], {
+        encoding: "utf8",
+        input: manifest.map((d) => JSON.stringify(d)).join("\n---\n"),
+      });
+      expect(applied.status, applied.stderr).toBe(0);
+      expect(kc(["--namespace", ns, "rollout", "status", "deployment/bucket", "--timeout=300s"]).status).toBe(0);
+      const s3 = await forward(ns, "bucket", 8333);
+      try {
+        await until("SeaweedFS to answer", async () => (await get(s3.port, "/healthz")) === 200, 120_000);
+        // The bucket is the company's: made with a signed request, as an administrator would.
+        const headers: Record<string, string> = {
+          host: `127.0.0.1:${s3.port}`,
+          "x-amz-date": amzDate(new Date()),
+          "x-amz-content-sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        };
+        headers.authorization = signature({ method: "PUT", path: "/backups", query: {}, headers }, keys, "us-east-1");
+        expect((await fetch(`http://127.0.0.1:${s3.port}/backups`, { method: "PUT", headers })).status).toBe(200);
+
+        const totals = () =>
+          viaRouter(ns, async (port) =>
+            ((await through(port, "the orders", "{ orders(limit: 500) { total } }")).body.data.orders as { total: number }[])
+              .map((o) => o.total)
+              .sort((a, b) => a - b),
+          );
+        await viaRouter(ns, (port) => through(port, "an order to keep", "mutation { createOrder(total: 41) { id } }"));
+        const kept = await totals();
+
+        // What the schedule would start, now.
+        expect(kc(["--namespace", ns, "create", "job", "--from=cronjob/backup", "backup-now"]).status).toBe(0);
+        const done = kc(["--namespace", ns, "wait", "--for=condition=complete", "job/backup-now", "--timeout=600s"]);
+        const logs = kc(["--namespace", ns, "logs", "job/backup-now", "--all-containers", "--prefix"]);
+        expect(done.status, `${done.stderr}\n${logs.stdout}\n${logs.stderr}`).toBe(0);
+        const made = /Backup in s3:\/\/backups\/ci\/(\S+)$/m.exec(logs.stdout);
+        expect(made, logs.stdout).not.toBeNull();
+
+        await viaRouter(ns, (port) => through(port, "an order after the scheduled backup", "mutation { createOrder(total: 99) { id } }"));
+        expect(await totals()).toContain(99);
+        // The machine reaches the same bucket through its forward.
+        platform.backup.objectStorage.endpoint = `http://127.0.0.1:${s3.port}`;
+        writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+        const restored = cli(work, ["restore", "orders-api", made![1], "--identity", key]);
+        expect(restored.code, `${restored.out}\n${restored.err}`).toBe(0);
+        expect(await totals()).toEqual(kept);
+        console.log(`scheduled backup: ${made![1]} made by the CronJob, restored to ${kept.length} orders`);
+      } finally {
+        s3.stop();
+      }
+      expect(cli(work, ["down"]).code).toBe(0);
     },
     900_000,
   );

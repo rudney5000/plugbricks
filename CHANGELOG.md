@@ -125,6 +125,10 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - `backup.objectStorage {endpoint, bucket, prefix, region}` sends every backup to an S3 bucket instead of a folder,
   encrypted only, with its keys in the secrets; `restore <brick> <name>` fetches one from it, and `--keep` prunes it.
   plugbricks speaks S3 itself, with nothing to install (D59, stage 4).
+- `backup.schedule` (Kubernetes, with an object storage) renders a `CronJob`: each consumer's data dumped in its provider's
+  image over the network (a manifest's `backup.job.env`), then encrypted with age and sent to the bucket by a pinned Node
+  image running plugbricks' own programs from a ConfigMap; the age format is written by plugbricks itself, compatible with
+  the age program both ways. `up` takes it away once the schedule is gone (D59, stage 5).
 - A manifest's `services[].security {user, group, readOnlyRootFilesystem}` runs that service restricted on Kubernetes, as
   the router is: its user (never root), no capability, no privilege escalation, the default seccomp profile, its volumes
   given to its group, and with a read-only root an empty `/tmp` (D57, stage 3).

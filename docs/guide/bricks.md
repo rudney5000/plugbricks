@@ -121,6 +121,12 @@ replaces the consumer's data, all or nothing if it can. Only `${consumer.name}` 
 command runs inside the provider, where it can reach its data as its own administrator. `timeoutSeconds` gives each one
 more than an hour.
 
+`backup.job.env` lets the backup also run on a schedule in the cluster (`backup.schedule`, Kubernetes only): the same
+command then runs in a pod of the provider's image, which reaches the provider over the network. These variables tell it
+where, and may use `${provider.host}`, `${provider.port}` and the provider's secrets (the example `postgres` gives `PGHOST`,
+`PGPORT` and `PGPASSWORD`: `"job": { "env": { "PGHOST": "${provider.host}", … } }` beside `exec`). A provider without it is
+backed up from a machine only.
+
 ## Rotating its secrets
 
 `plugbricks secrets rotate` ([running](./running.md#rotating-a-secret)) gives a secret a new value only when the brick says

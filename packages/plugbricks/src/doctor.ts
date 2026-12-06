@@ -143,7 +143,7 @@ function externalServerCheck(
     return [
       problem(
         "external-server",
-        `${missing.length} value(s) of a brick served elsewhere not given yet: ${missing.join(", ")}`,
+        `${missing.length} value(s) given by you (a brick served elsewhere, or the backup bucket's keys) not given yet: ${missing.join(", ")}`,
         `write one PB_NAME=value line each in ${SECRETS_DIR}/${SECRETS_FILE}: plugbricks secrets list names them`,
       ),
     ];
@@ -471,6 +471,7 @@ export const K8S_RIGHTS: [verb: string, resource: string][] = [
     "poddisruptionbudgets.policy",
     "networkpolicies.networking.k8s.io",
     "ingresses.networking.k8s.io",
+    "cronjobs.batch",
   ].flatMap((r) => ["get", "create", "patch", "delete"].map((v): [string, string] => [v, r])),
   ["list", "pods"],
 ];

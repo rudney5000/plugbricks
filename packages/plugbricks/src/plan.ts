@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dependencyScopes } from "./authorization.js";
 import { buildRouterConfigFile, type SubgraphInput } from "./federation.js";
-import { ROUTER_IMAGE, ROUTER_NAME } from "./drivers/common.js";
+import { BACKUP_RUNNER_IMAGE, ROUTER_IMAGE, ROUTER_NAME } from "./drivers/common.js";
 import { issue, type Issue } from "./issues.js";
 import { validateManifest } from "./manifest.js";
 import {
@@ -29,7 +29,8 @@ import {
   type RouterIngressSettings,
   type RouterTls,
 } from "./router-access.js";
-import { applyImageSettings } from "./registries.js";
+import { applyImageSettings, mirrored, unlistedImages } from "./registries.js";
+import { endpointProblem, S3_KEY_SECRETS } from "./s3.js";
 
 /**
  * The plan: everything a driver needs, independent of the runtime. Built from platform.lock and
@@ -102,7 +103,7 @@ export interface BrickManifest {
       provision: { image: string; command: string[]; scripts?: string; env?: Record<string, string> };
       inject: Record<string, string>;
       /** D59: the commands that save and put back a consumer's data, in the provider's running service. */
-      backup?: DataCommand;
+      backup?: DataCommand & { job?: { env: Record<string, string> } };
       restore?: DataCommand;
     }
   >;
@@ -173,7 +174,13 @@ export interface PlanRequirement {
   wait?: { name: string; image: string; exec: string[]; intervalSeconds: number; timeoutSeconds: number };
   provision: { name: string; image: string; command: string[]; env: Record<string, Value>; scripts?: string };
   /** D59: the provider's commands for this consumer's data, templates resolved; absent when the capability has none. */
-  data?: { backup: Required<DataCommand>; restore: Required<DataCommand> };
+  data?: {
+    backup: Required<DataCommand> & {
+      /** D59, stage 5: the variables of the same command run in a pod of its own (a scheduled backup), resolved. */
+      jobEnv?: Record<string, Value>;
+    };
+    restore: Required<DataCommand>;
+  };
 }
 
 export interface PlanScripts {
@@ -361,6 +368,35 @@ export interface Plan {
   networkPolicies?: true;
   /** Kubernetes (D57, stage 4): the policies restrict what goes out too, to what the plan draws and these ranges. */
   egress?: PlanEgress;
+  /** Kubernetes (D59, stage 5): the CronJob of backup.schedule. */
+  backupSchedule?: PlanBackupSchedule;
+}
+
+/** A scheduled backup (D59, stage 5): a CronJob that dumps each consumer's data, then encrypts and sends it to the bucket. */
+export interface PlanBackupSchedule {
+  /** The CronJob, its ConfigMap of programs, and the label of its pods. */
+  name: string;
+  configMap: string;
+  schedule: string;
+  keep?: number;
+  recipients: string[];
+  storage: { endpoint: string; bucket: string; prefix: string; region: string };
+  /** The Node image of the last step, through the mirror. */
+  runnerImage: string;
+  /** One dump per consumer and capability: the provider's command in a pod of its image, writing `file`. */
+  dumps: {
+    consumer: string;
+    capability: string;
+    provider: string;
+    providerVersion: string;
+    /** The provider's service, which the dump reaches over the network. */
+    service: string;
+    image: string;
+    exec: string[];
+    env: Record<string, Value>;
+    file: string;
+    timeoutSeconds: number;
+  }[];
 }
 
 export interface PlanNetwork {
@@ -701,7 +737,15 @@ export function buildPlan(
         exec: c.exec.map((a) => textOf(resolveValue(a, "dataCommand", vars, secret))),
         timeoutSeconds: c.timeoutSeconds ?? DATA_COMMAND_TIMEOUT_SECONDS,
       });
-      const data = p.backup && p.restore ? { backup: command(p.backup), restore: command(p.restore) } : undefined;
+      const jobEnv = p.backup?.job
+        ? sortedRecord(
+            Object.fromEntries(Object.entries(p.backup.job.env).map(([k, v]) => [k, resolveValue(v, "provisionEnv", vars, secret)])),
+          )
+        : undefined;
+      const data =
+        p.backup && p.restore
+          ? { backup: { ...command(p.backup), ...(jobEnv ? { jobEnv } : {}) }, restore: command(p.restore) }
+          : undefined;
       requirements.push({
         consumer: brick,
         capability: cap,
@@ -1039,11 +1083,12 @@ export function planProject(project: Project, placement: { namespace?: string; p
     project.platform,
     installed,
   );
-  if (placement.secret === undefined) return settled;
+  const scheduled = withBackupSchedule(settled, project);
+  if (placement.secret === undefined) return scheduled;
   // The ExternalSecret fills the company's Secret (D54, stage 2): the schema requires kubernetes.secret with it.
   const es = project.platform.kubernetes?.externalSecret;
   return {
-    ...settled,
+    ...scheduled,
     existingSecret: placement.secret,
     ...(es
       ? {
@@ -1055,5 +1100,84 @@ export function planProject(project: Project, placement: { namespace?: string; p
           },
         }
       : {}),
+  };
+}
+
+/**
+ * backup.schedule (D59, stage 5): the dumps of every consumer whose provider says how to back up from a pod of its own
+ * (backup.job), and the keys of the bucket as two secrets the company gives, as those of a brick served elsewhere (D55).
+ */
+function withBackupSchedule(plan: Plan, project: Project): Plan {
+  const b = project.platform.backup;
+  if (!b?.schedule || !b.objectStorage) return plan;
+  const reason = endpointProblem(b.objectStorage.endpoint);
+  if (reason)
+    throw new PlugbricksError([
+      issue("BACKUP_OBJECT_STORAGE_ENDPOINT_INVALID", "platform.json#/backup/objectStorage/endpoint", {
+        endpoint: b.objectStorage.endpoint,
+        reason,
+      }),
+    ]);
+  const issues: Issue[] = [];
+  const dumps = plan.requirements
+    .filter((r) => r.data)
+    .flatMap((r) => {
+      const env = r.data!.backup.jobEnv;
+      if (!env) {
+        issues.push(
+          issue("BACKUP_SCHEDULE_NOT_POSSIBLE", "platform.json#/backup/schedule", {
+            consumer: r.consumer,
+            capability: r.capability,
+            provider: r.provider,
+          }),
+        );
+        return [];
+      }
+      return [
+        {
+          consumer: r.consumer,
+          capability: r.capability,
+          provider: r.provider,
+          providerVersion: project.lock.bricks[r.provider]?.version ?? "unknown",
+          service: r.providerService,
+          // The provider's own image, as its service runs it (through the mirror).
+          image: plan.services.find((s) => s.name === r.providerService)!.image,
+          exec: r.data!.backup.exec,
+          env,
+          file: `${r.consumer}.${r.capability}.backup`,
+          timeoutSeconds: r.data!.backup.timeoutSeconds,
+        },
+      ];
+    });
+  if (issues.length) throw new PlugbricksError(issues);
+  const runnerImage = mirrored(BACKUP_RUNNER_IMAGE, project.platform.images?.mirror);
+  const refused = unlistedImages([{ image: runnerImage, where: "the scheduled backup" }], project.platform);
+  if (refused.length) throw new PlugbricksError(refused);
+  const o = b.objectStorage;
+  return {
+    ...plan,
+    secrets: [
+      ...plan.secrets,
+      ...S3_KEY_SECRETS.filter((env) => !plan.secrets.some((s) => s.env === env)).map((env) => ({
+        env,
+        key: `backup/${env.slice("PB_BACKUP_".length).toLowerCase()}`,
+        given: true as const,
+      })),
+    ],
+    backupSchedule: {
+      name: plan.namePrefix + "backup",
+      configMap: plan.namePrefix + "backup-runner",
+      schedule: b.schedule,
+      ...(b.keep !== undefined ? { keep: b.keep } : {}),
+      recipients: [...(b.recipients ?? [])],
+      storage: {
+        endpoint: new URL(o.endpoint).origin,
+        bucket: o.bucket,
+        prefix: o.prefix ? `${o.prefix}/` : "",
+        region: o.region ?? "us-east-1",
+      },
+      runnerImage,
+      dumps,
+    },
   };
 }

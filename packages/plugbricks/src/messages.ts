@@ -112,7 +112,7 @@ export const MESSAGES = {
     "{file} line {line} is not PB_NAME=value, with a value that holds no space, quote, dollar sign, backtick or backslash; fix that line (never delete a secret still in use)",
   EXTERNAL_NOT_SUPPORTED: 'brick "{brick}" cannot be served by a system of your own (external): {reason}',
   EXTERNAL_SECRETS_MISSING:
-    '{count} secret(s) are given by you, not generated, because the brick that provides them is external, and are not in {where}: {names}; write one PB_NAME=value line each (the value is what the consumer receives, such as a postgres:// address); "plugbricks secrets list" names them',
+    '{count} secret(s) are given by you, not generated (the values of a brick that is external, or the keys of the backup bucket), and are not in {where}: {names}; write one PB_NAME=value line each (for an external brick, the value is what the consumer receives, such as a postgres:// address); "plugbricks secrets list" names them',
   RUNTIME_TOOL_MISSING: '"{tool}" was not found; {hint}',
   RUNTIME_COMMAND_FAILED: '"{command}" exited with {status}{detail}',
   VOLUME_PRUNE_FAILED: "could not delete volume {volume} ({detail}); it stays in pendingDeletion",
@@ -164,6 +164,10 @@ export const MESSAGES = {
   BACKUP_OBJECT_STORAGE_KEYS_MISSING:
     "backup.objectStorage needs its keys, the secrets {keys}: write them in .secrets/secrets.env as PB_NAME=value{where} (D59)",
   BACKUP_OBJECT_STORAGE_FAILED: "the object storage {location} refused or did not answer while {action}: {detail}",
+  BACKUP_SCHEDULE_KUBERNETES_ONLY:
+    "backup.schedule renders a CronJob, which only Kubernetes runs: on Docker Compose, run plugbricks backup from the machine's own scheduler (cron, a timer), and give each runtime its own environment (D59)",
+  BACKUP_SCHEDULE_NOT_POSSIBLE:
+    "backup.schedule cannot back up {consumer}'s {capability}: its provider {provider} says how to back up from its own container only (no backup.job in its manifest) (D59)",
   RESTORE_NOT_FOUND: 'there is no backup "{name}" in this folder or in {location} (it holds: {names})',
   BACKUP_INVALID: "{folder} is not a backup plugbricks can restore: {detail}",
   RESTORE_NOTHING: 'the backup {folder} holds nothing for "{brick}" (it holds: {consumers})',

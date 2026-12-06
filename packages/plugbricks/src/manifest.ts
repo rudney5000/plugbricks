@@ -138,7 +138,7 @@ export function validateManifest(manifest: unknown): ValidationResult {
         ready: { exec: string[]; image?: string };
         provision: { image: string; command: string[]; env?: Record<string, string> };
         inject: Record<string, string>;
-        backup?: { exec: string[] };
+        backup?: { exec: string[]; job?: { env: Record<string, string> } };
         restore?: { exec: string[] };
       }
     >;
@@ -202,6 +202,7 @@ export function validateManifest(manifest: unknown): ValidationResult {
     checkTemplates(p.provision.env, `/provides/${cap}/provision/env`, "provisionEnv", issues);
     checkTemplates(p.inject, `/provides/${cap}/inject`, "inject", issues);
     if (p.backup) checkTemplates(p.backup.exec, `/provides/${cap}/backup/exec`, "dataCommand", issues);
+    if (p.backup?.job) checkTemplates(p.backup.job.env, `/provides/${cap}/backup/job/env`, "provisionEnv", issues);
     if (p.restore) checkTemplates(p.restore.exec, `/provides/${cap}/restore/exec`, "dataCommand", issues);
   }
   checkSubgraph(m, names, issues);
@@ -241,7 +242,10 @@ export function validateManifest(manifest: unknown): ValidationResult {
 function checkRotation(
   m: {
     services: { name: string; env?: Record<string, string> }[];
-    provides?: Record<string, { provision: { env?: Record<string, string> }; inject: Record<string, string> }>;
+    provides?: Record<
+      string,
+      { provision: { env?: Record<string, string> }; inject: Record<string, string>; backup?: { job?: { env: Record<string, string> } } }
+    >;
     rotation?: Record<string, "restart" | { service: string; exec: string[] }>;
   },
   issues: ManifestIssue[],
@@ -253,7 +257,11 @@ function checkRotation(
   const own = new Set(m.services.flatMap((s) => used(s.env, "serviceEnv")));
   const all = new Set([
     ...own,
-    ...Object.values(m.provides ?? {}).flatMap((p) => [...used(p.provision.env, "provisionEnv"), ...used(p.inject, "inject")]),
+    ...Object.values(m.provides ?? {}).flatMap((p) => [
+      ...used(p.provision.env, "provisionEnv"),
+      ...used(p.inject, "inject"),
+      ...used(p.backup?.job?.env, "provisionEnv"),
+    ]),
   ]);
   for (const [name, r] of Object.entries(m.rotation)) {
     const at = `/rotation/${name}`;

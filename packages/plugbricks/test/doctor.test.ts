@@ -181,7 +181,7 @@ describe("doctor on Kubernetes", () => {
       detail: expect.stringContaining('namespace "team-a" (given'),
     });
     expect(asked).not.toContain("create namespaces");
-    expect(asked).toHaveLength(33);
+    expect(asked).toHaveLength(37);
     expect(asked.every((a) => a.endsWith("--namespace team-a"))).toBe(true);
   });
 

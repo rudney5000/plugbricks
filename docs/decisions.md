@@ -3277,6 +3277,35 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   the payload in 64 KiB chunks sealed with ChaCha20-Poly1305, files streamed, Node's own crypto only. Checked by unit tests
   (every size around a chunk, several recipients, another key, a changed header or payload, a payload cut short) and in
   `e2e-compose-core` against the real age, both ways. The CronJob itself, which uses it with `src/s3.ts`, comes next.
+- **Stage 5, as built: `backup.schedule`.** Five cron fields in `backup`, Kubernetes only (`BACKUP_SCHEDULE_KUBERNETES_ONLY`
+  on Docker Compose), with `objectStorage` (the schema requires it, and so `recipients`).
+  - **The dump over the network.** A provider says how in its manifest: `backup.job.env`, the variables that let its own
+    backup command reach it from another pod (`${provider.host}`, `${provider.port}`, its secrets; the example `postgres`
+    gives `PGHOST`, `PGPORT`, `PGPASSWORD` with the superuser's password). The command is the same `backup.exec`. A data
+    capability whose provider has none is refused with the schedule (`BACKUP_SCHEDULE_NOT_POSSIBLE`): it is still backed
+    up from a machine.
+  - **The CronJob** (`backup`, with the platform's labels and `plugbricks/component=backup`): one init container per
+    consumer and capability, in the provider's image (through the mirror), runs `sh -c 'exec "$@" > file'` with the
+    command and the variables, its secrets from the platform's Secret, into an `emptyDir`. Then the container `send`, the
+    image `node:22.23.5-alpine` pinned by digest in tools.json (listed with the other images, mirrored, refused by
+    `images.allowed` like them), runs `backup-runner`, `age` and `s3` of plugbricks, mounted from a ConfigMap
+    (`backup-runner`), as user 1000, restricted, read-only root: it encrypts each file and removes the clear one, writes
+    `backup.json` (runtime `k8s`), sends the files then `backup.json`, deletes what it sent on a failure, and prunes the
+    bucket beyond `keep` with the rules of stage 3. The configuration is one JSON variable; the bucket's keys come from the
+    platform's Secret as given secrets (`PB_BACKUP_S3_*`, which `generate` and `up` require, like an external brick's).
+  - **No account in the cluster**: `automountServiceAccountToken: false`, nothing execs into a pod. `concurrencyPolicy:
+    Forbid`, `backoffLimit: 0` (a failed backup is said, not tried again on half a dump), a deadline of the dumps' timeouts
+    plus an hour, three Jobs of each outcome kept.
+  - **The network.** With `networkPolicies`, each dumped provider takes in the backup pod, which takes in nothing; with
+    `egress`, it goes out to those providers, DNS and the ranges (the bucket's is the user's to list). An `http://`
+    endpoint is also taken for a name of the cluster (no dot, or ending in `.svc` or `.svc.cluster.local`).
+  - `up` applies it with the rest and deletes `cronjob,configmap` of `plugbricks/component=backup` once the schedule is
+    gone; deleting a CronJob deletes its Jobs. `doctor` asks for the rights on `cronjobs.batch`. A backup it made is
+    restored from a machine by its name, with the age program, unchanged.
+  - **Checked** by unit tests (the plan, the rendering, the policies, the refusals, `up`'s deletion, the runner with a
+    fake bucket: order, cleanup after a failure, pruning, a file the real age format opens) and in `e2e-k8s-core` in CI: a
+    SeaweedFS bucket in the namespace, the CronJob's Job started with `kubectl create job --from`, the data changed, then
+    restored from the bucket by the name the Job printed.
 - **Stage 4, as built: an S3 bucket (owner's answer: S3 spoken natively, with no tool).**
   - **`backup.objectStorage {endpoint, bucket, prefix?, region?}`**, usually in an environment. The schema requires
     `recipients` with it: an archive sent to an object storage without a key is refused (the owner's rule of stage 1). The

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ROUTER_IMAGE } from "../src/drivers/common.js";
+import { BACKUP_RUNNER_IMAGE, ROUTER_IMAGE } from "../src/drivers/common.js";
 import { GATEWAY_API } from "../src/router-access.js";
 import { EXTERNAL_SECRETS_API } from "../src/drivers/k8s.js";
 
@@ -89,6 +89,13 @@ describe("tools.json", () => {
 
   it("router digest is the multi-architecture index the registry returned on 2026-11-17", () => {
     expect(images.router.digest).toBe("sha256:bfe6d89a89ab70975bc874dc234600fe5a6ba6d9498485465a31be4c5b9d0205");
+  });
+
+  it("backup runner (D59, stage 5): node pinned by digest, the version of the create templates, and the one the drivers render", () => {
+    const node = images["backup-runner"];
+    expect(node.reference).toBe(`${node.repository}:${node.tag}@${node.digest}`);
+    expect(node.reference).toBe(BACKUP_RUNNER_IMAGE);
+    expect(readFileSync(new URL("../templates/api/service/Dockerfile.tmpl", import.meta.url), "utf8")).toContain(`FROM node:${node.tag}`);
   });
 
   it("External Secrets Operator (D54): a release manifest pinned by sha256, its image by digest, a version that serves the API rendered", () => {

@@ -69,7 +69,14 @@
           "--format=custom",
           "--no-password",
           "--dbname=${consumer.name}"
-        ]
+        ],
+        "job": {
+          "env": {
+            "PGHOST": "${provider.host}",
+            "PGPORT": "${provider.port}",
+            "PGPASSWORD": "${secrets.superuser_password}"
+          }
+        }
       },
       "restore": {
         "exec": [

@@ -308,6 +308,11 @@
             "pattern": "^age1[02-9ac-hj-np-z]{58}$"
           }
         },
+        "schedule": {
+          "type": "string",
+          "pattern": "^\\S+( \\S+){4}$",
+          "description": "D59, stage 5, Kubernetes only: a CronJob backs up every consumer whose provider says how (backup.job in its manifest) on this schedule (five cron fields, in the cluster's time zone, such as \"30 2 * * *\"), encrypted for recipients and sent to objectStorage, keeping the newest keep. Its pod reaches the providers over the network: it never execs into them."
+        },
         "objectStorage": {
           "type": "object",
           "additionalProperties": false,
@@ -338,7 +343,8 @@
         }
       },
       "dependentRequired": {
-        "objectStorage": ["recipients"]
+        "objectStorage": ["recipients"],
+        "schedule": ["objectStorage"]
       }
     },
     "network": {

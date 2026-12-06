@@ -310,9 +310,33 @@ npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
   bucket. `restore orders-api demo-2026-12-06T10-20-30Z` fetches a backup of the bucket by its name. `--to <folder>` still
   writes to a folder. Without `recipients` the bucket is refused; `http://` only for a server on this machine. Nothing to
   install: plugbricks speaks S3 itself, signing each request; the files are streamed, never held in memory.
-- Not yet: a CronJob in the cluster (after the object storage, as a pod that writes to the bucket itself). A command that
-  saves nothing it was told to is refused (an empty backup), but only putting a backup back proves it: try one now and then
-  on a copy of the platform.
+- **On a schedule in the cluster** (Kubernetes only), with an object storage: `"schedule": "30 2 * * *"` in `backup` (five
+  cron fields, in the cluster's time zone) renders a `CronJob` that `up` applies and takes away once the schedule is gone.
+
+  ```json
+  {
+    "backup": {
+      "recipients": ["age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"],
+      "objectStorage": { "endpoint": "https://s3.eu-west-1.amazonaws.com", "bucket": "acme-backups", "prefix": "demo/production", "region": "eu-west-1" },
+      "schedule": "30 2 * * *",
+      "keep": 14
+    }
+  }
+  ```
+
+  Its pod dumps each consumer's data with its provider's command, in the provider's image, reaching the provider over the
+  network (the provider's manifest says how: `backup.job`, which the example `postgres` has); then a Node container
+  (`node:22-alpine`, pinned by digest) encrypts every file with age for the recipients, writes `backup.json` and sends
+  everything to the bucket, and deletes the older backups beyond `keep`. It runs plugbricks' own programs, mounted from a
+  ConfigMap: there is no image to build, nothing to download, no account of the cluster in the pod (it never execs into
+  another), and a backup it makes is restored from a machine like any other: `restore orders-api <name> --identity <file>`.
+  The bucket's keys come from the platform's Secret, so give them as above. One backup runs at a time, a failed one is not
+  tried again (`kubectl get jobs` shows it, `kubectl logs job/<name> --all-containers` says why), and
+  `kubectl create job --from=cronjob/backup backup-now` runs one now. With `kubernetes.networkPolicies` the backup pod may
+  reach the providers it dumps; with `kubernetes.egress`, let it reach the bucket with a range of `kubernetes.egress.to`.
+  An `http://` endpoint is taken for a Service of the cluster (`http://minio.storage.svc:9000`).
+- A command that saves nothing it was told to is refused (an empty backup), but only putting a backup back proves it: try
+  one now and then on a copy of the platform.
 
 ## A database that your company runs
 

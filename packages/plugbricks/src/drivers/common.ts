@@ -49,6 +49,13 @@ export const ROUTER_NAME = "router";
 export const ROUTER_IMAGE =
   "ghcr.io/wundergraph/cosmo/router:0.372.0@sha256:bfe6d89a89ab70975bc874dc234600fe5a6ba6d9498485465a31be4c5b9d0205";
 
+/**
+ * The image of a scheduled backup's last step (D59, stage 5): Node, which runs plugbricks' own age and S3 modules from a
+ * ConfigMap, so that no image of plugbricks has to be built or trusted. tools.json holds the same reference; a test keeps
+ * the two equal.
+ */
+export const BACKUP_RUNNER_IMAGE = "node:22.23.5-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694";
+
 /** Port the router listens on inside its container. */
 export const ROUTER_CONTAINER_PORT = 3002;
 
