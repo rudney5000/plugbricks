@@ -96,6 +96,7 @@ export const MESSAGES = {
     'the new "{brick}" no longer has the volume {volume}: an upgrade keeps every volume, and its data would be left behind; keep it, or run "plugbricks remove {brick}" (the volume is retained) and "plugbricks add" the new version',
   UPGRADE_BREAKING:
     'upgrading "{brick}" breaks {count} thing(s) for the clients of the router: {changes}; keep them, or pass --allow-breaking when the break is meant',
+  IMPORT_FILE_UNREADABLE: "{file} cannot be imported: {detail}",
   SCHEMA_DIFF_FAILED: "the comparison of the two schemas failed: {detail}",
   SCHEMA_DIFF_PROJECT_UNUSABLE: "{which} ({dir}) cannot give its schema: {detail}",
   REGISTRY_CREDENTIALS_MISSING:

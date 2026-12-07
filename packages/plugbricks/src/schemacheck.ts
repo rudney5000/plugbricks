@@ -176,14 +176,15 @@ export function hostAddress(exec: Exec, root: string): string {
 }
 
 /** Asks a subgraph for its SDL, in a child process (the CLI is synchronous). The error text when it does not answer one. */
-export function fetchServiceSdl(url: string): { sdl: string } | { error: string } {
+export function fetchServiceSdl(url: string, headers: Record<string, string> = {}): { sdl: string } | { error: string } {
+  // The headers (an introspection that asks for a token, D66) go to the child as an argument and are written nowhere.
   const script = `
-    const [url] = process.argv.slice(1);
-    fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+    const [url, extra] = process.argv.slice(1);
+    fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...JSON.parse(extra) },
       body: JSON.stringify({ query: "{ _service { sdl } }" }), signal: AbortSignal.timeout(10000) })
       .then(async (r) => { const t = await r.text(); process.stdout.write(JSON.stringify({ status: r.status, body: t })); })
       .catch((e) => { process.stdout.write(JSON.stringify({ error: String(e.cause?.code ?? e.cause?.message ?? e.message) })); });`;
-  const r = spawnSync(process.execPath, ["-e", script, url], { encoding: "utf8", timeout: 15_000 });
+  const r = spawnSync(process.execPath, ["-e", script, url, JSON.stringify(headers)], { encoding: "utf8", timeout: 15_000 });
   let answer: { status?: number; body?: string; error?: string };
   try {
     answer = JSON.parse(r.stdout);

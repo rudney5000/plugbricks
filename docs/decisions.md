@@ -3639,26 +3639,47 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D66. Coming from Apollo: import a federation, then move it at one's own pace
 
-- **Status:** proposed (2026-11-28), not accepted. Phase EA.
+- **Status:** accepted and implemented (2026-12-07), stage 1: `import` and the migration guide. Proposed on 2026-11-28. Phase EA.
 - **Context:** a team that runs Apollo Federation has subgraphs written for it (Federation v2, `@key`, `@shareable`,
   `@external`), a Rover configuration that lists them (`supergraph.yaml`: names, routing URLs, schema files), and a
   router configuration. Its subgraphs are standard GraphQL services, and D33 can already federate a subgraph that runs
   elsewhere without moving it.
-- **Proposal.**
-  - `plugbricks import <supergraph.yaml>`: one external brick (D33) per subgraph of the file, with its URL and its
-    schema (a file, or read once from the service with `_service { sdl }`, D33 step 2), then the composition check;
-    nothing of the team's services moves. A subgraph that does not compose with Cosmo, or uses a directive plugbricks
-    refuses, is reported with its reason, and the others are imported.
-  - **A migration guide** mapping Apollo Router's configuration to plugbricks: CORS to D17, JWT authentication to D19,
-    header propagation to D20, `@authenticated` and `@requiresScopes` to D42 to D44; and saying what has **no
-    equivalent**: Rhai scripts, coprocessors, Rust plugins, and GraphOS's services (managed federation, contracts,
-    its schema checks, persisted queries).
-  - **Then one service at a time:** an external brick becomes a brick with its container, its database, its token
-    check and its roles; `schema check` (D33) and `schema diff` (D60) say nothing broke on the way.
-- **Questions for the owner.** Read `subgraphs` from a GraphOS graph ref too (it needs an Apollo API key), or only from a
-  local `supergraph.yaml`?
-- **Verify before code:** the fields of `supergraph.yaml` across Rover versions, and how a Federation v1 subgraph
-  composes with Cosmo's composition.
+- **Decision (owner's answers: the recommendations).**
+  - **`plugbricks import <supergraph.yaml>`** writes one brick per subgraph in `bricks/<name>/` (`plugin.json` with no service, the
+    address and `schema.graphql`; the version 0.1.0, the tag `imported`) and adds it, with the check that the subgraphs compose
+    (Cosmo's composition, D8). Nothing of the team's services moves. It takes the platform lock, like `add`.
+  - **Read from a local file only.** `subgraphs.<name>.routing_url`, and the schema from `schema.file` or from `schema.subgraph_url`,
+    read once with `_service { sdl }` (D33) from this machine. `${env.NAME}` and `${env.NAME:-default}` are expanded as Rover does; any other
+    `${...}` is refused for that subgraph. The `introspection_headers` are used for that one call and **written nowhere** (a test
+    looks for the token in every file of the project). A **GraphOS graph ref is not read**: it needs an Apollo API key, which plugbricks
+    does not keep (the owner's answer to the question of the proposal); that subgraph is named with the reason and a file is asked for.
+    `federation_version` is not used, and the report says so: Apollo's composition does not run here.
+  - **What it changes, and says.** An address that names this machine (`localhost`, `127.x`, `0.0.0.0`, `::1`) becomes
+    `host.docker.internal`, the only way for the router, in its container, to reach it (D33); each rewrite is printed. A name that is
+    not a brick name becomes one (`Product_Catalog` to `product-catalog`) and the report says so; two names that become one, or one
+    that cannot, leave the second out. The address is kept as it was written otherwise.
+  - **What it refuses, by name, while the others go on** (exit 1 when one was left out, so that a script notices): a graph ref, a schema
+    that is missing, empty or too large (5 MB), both or neither of `file` and `subgraph_url`, an address that is not http or https or
+    that carries a user name or a password (never written, never printed), a brick that is installed, a folder of `bricks/` that exists (never
+    overwritten), and a subgraph that does not compose (the composer's reason; its folder is removed). **A subgraph that extends
+    another one's entity is added after it**, whatever the order of the file: the ones that cannot be added are tried again after the others,
+    until none more can. Two subgraphs that only compose together are the limit of that (Federation 2 gives a stub with
+    `@key(resolvable: false)` for it).
+  - **A migration guide** (`docs/guide/from-apollo.md`): the import, a table of what Apollo Router's configuration becomes (CORS to
+    D17, JWT authentication to D19, header propagation to D20, `@authenticated` and `@requiresScopes` to D42 to D44, telemetry to D58, TLS
+    and listening to D56), and what has **no equivalent**: Rhai scripts, coprocessors and Rust plugins, and GraphOS's services (managed
+    federation, contracts, schema checks in Studio, persisted queries).
+  - **Then one service at a time:** an imported brick becomes a brick with its container, its database, its token check and its roles;
+    `schema check` (D33) and `schema diff` (D60) say nothing broke on the way.
+- **Verified before code.** The fields of `supergraph.yaml` from Rover's documentation: `federation_version`, then `subgraphs.<name>` with
+  `routing_url` and a `schema` of `file`, `subgraph_url` (with `introspection_headers`) or `graphref` and `subgraph`; Rover refuses Federation 1
+  (the documentation says so). **Cosmo's composition accepts Federation 1 style subgraphs** (`extend type`, `@key` without `@link`), alone
+  or mixed with Federation 2 ones (tried with the pinned composer, 0.68.2), so the import has nothing to refuse there.
+- **Left.** Reading a graph ref from GraphOS; a `schema.file` in the Rover directory layout that uses `${file.path}`; and D65, D67.
+- **Checked.** `test/import.test.ts`: two subgraphs written and added with their address and schema, a subgraph added after the one it
+  extends (a mutation of the retry fails the test), the rewrites of an address, the names, a schema read from a real service in a process of its
+  own with a header that is checked and written nowhere, the expansion of variables, each refusal with the others imported and nothing left behind,
+  a folder or a brick that exists, and a file that is not one.
 
 ## D67. Keeping one's Apollo Router: plugbricks without its router
 

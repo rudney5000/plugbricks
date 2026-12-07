@@ -23,6 +23,7 @@ import {
 import { isEnvironmentName, withEnvironment } from "./environment.js";
 import { listSecrets, secretsListText } from "./secrets-list.js";
 import { check } from "./check.js";
+import { importSupergraph } from "./import.js";
 import { schemaDiff } from "./schema-diff.js";
 import { rotateSecret } from "./rotate.js";
 import { backup, restore, writeBackupKey } from "./backup.js";
@@ -71,6 +72,9 @@ Commands:
   upgrade <brick> [<name or path>] [--allow-breaking] [--dry-run]
                          Replace the installed <brick> by a newer version (bricks/<brick> by default), keeping its volumes and
                          secrets: refused if it breaks the clients of the router, drops a capability or a volume (D60)
+  import <supergraph.yaml>
+                         Bring the subgraphs of an Apollo federation, without moving them: one brick per subgraph in bricks/, with
+                         its address and its schema, then added; the ones that cannot be imported are named, the others go on (D66)
   create <name> --kind api|web [--lang node|python|go] [--image <ref>]
                          Write a new brick <name>-api or <name>-web in bricks/ and its code in services/, and add it
   remove <name>          Uninstall a brick
@@ -209,7 +213,7 @@ function version(): string {
 }
 
 /** The commands that write platform.json, platform.lock, .generated/, .secrets/ or the runtime. */
-const CHANGING_COMMANDS = new Set(["add", "upgrade", "create", "remove", "enable", "disable", "generate", "up", "down"]);
+const CHANGING_COMMANDS = new Set(["add", "upgrade", "import", "create", "remove", "enable", "disable", "generate", "up", "down"]);
 
 /** Runs one CLI invocation and returns the exit code. Never calls process.exit, so tests can run it in-process. */
 export function main(argv: string[], io: Io): number {
@@ -485,6 +489,29 @@ export function main(argv: string[], io: Io): number {
           for (const v of r.volumesAdded) io.stdout(`  new volume ${v}`);
           io.stdout(r.dryRun ? "  nothing was written" : '  its volumes and secrets are kept; "plugbricks up" applies it');
           return 0;
+        }
+        case "import": {
+          only(1, "a supergraph.yaml");
+          // The file is relative to where the command was typed, like a brick path.
+          const file = resolve(io.cwd, args[0]);
+          const r = importSupergraph(root, file);
+          for (const note of r.notes) io.stdout(`note: ${note}`);
+          if (r.imported.length) io.stdout(`Imported ${r.imported.length} subgraph(s) of ${args[0]}:`);
+          for (const i of r.imported) {
+            io.stdout(
+              `  ${i.subgraph}${i.brick !== i.subgraph ? ` -> brick ${i.brick}` : ""}  ${i.url}  (schema from ${i.schema === "file" ? "a file" : "the service"})`,
+            );
+            for (const n of i.notes) io.stdout(`      ${n}`);
+          }
+          if (r.skipped.length) io.stdout("Not imported:");
+          for (const k of r.skipped) io.stdout(`  ${k.subgraph}: ${k.reason}`);
+          if (r.imported.length) {
+            io.stdout(
+              'Nothing of your services moved: each runs where it did, and the router that "plugbricks up" starts calls them there.',
+            );
+          }
+          // A partial import is an exit 1 so that a script notices, with the others in place.
+          return r.skipped.length || !r.imported.length ? 1 : 0;
         }
         case "create": {
           only(1, "a name");

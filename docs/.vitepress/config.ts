@@ -55,6 +55,7 @@ export default defineConfig({
           { text: "Writing a brick", link: "/guide/bricks" },
           { text: "Databases, queues and tokens", link: "/guide/capabilities" },
           { text: "Existing services", link: "/guide/existing-services" },
+          { text: "Coming from Apollo", link: "/guide/from-apollo" },
           { text: "Running a platform", link: "/guide/running" },
           { text: "The admin", link: "/guide/admin" },
           { text: "Known limits", link: "/guide/limits" },

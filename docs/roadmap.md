@@ -246,7 +246,7 @@ services, the router, tokens and roles, and checks between them. What a company 
 | Images it can trust | npm provenance; images neither signed nor described | D61 |
 | A catalogue of validated bricks for every team | folders copied into each project | D62 |
 | A contract, a compatibility matrix, support, no Node prerequisite | 0.x, one maintainer, Node 22 | D64 |
-| Come from Apollo, or keep Apollo Router | plugbricks replaces an Apollo federation, the router is Cosmo's | D65, D66, D67 |
+| Come from Apollo, or keep Apollo Router | `import` of a `supergraph.yaml` and a migration guide (D66, accepted and implemented on 2026-12-07); the router is Cosmo's (D65, D67 are left) | D65, D66, D67 |
 
 ### Order of work
 
@@ -258,7 +258,7 @@ A phase starts when the decisions of the one before are accepted; inside a phase
 | **E2. Run in production** | A platform a company can put in front of users | D53 environments (done), D54 secrets (stage 1 done), D55 external providers (stage 1 done), D56 TLS and entry point (stages 1 and 2 done), D57 Kubernetes (done), D59 backups (stages 1 to 5 done) | D53 is done: the others are values per environment, and join its overlay |
 | **E3. Operate it** | Seeing it run, and changing it safely | D58 observability (stages 1 and 2 done), D60 (done) schema evolution and the CI check | Needs E2's environments to be worth it |
 | **E4. Scale and trust** | Many teams, an audited supply chain, a stable product | D61 signatures and SBOM, D62 brick catalogue, D64 product contract | 1.0 (D64) closes the phase |
-| **EA. Coming from Apollo** | A team on Apollo Federation adopts plugbricks without starting over | D66 import, D65 Apollo Router as the router (a study first), D67 no router | Beside E1 to E4, not after them: D66 builds on D33 and can come first; D65 starts with its study; D67 needs D53's addresses |
+| **EA. Coming from Apollo** | A team on Apollo Federation adopts plugbricks without starting over | D66 import (done), D65 Apollo Router as the router (a study first), D67 no router | Beside E1 to E4, not after them: D66 builds on D33 and can come first; D65 starts with its study; D67 needs D53's addresses |
 
 ### What stays out
 
