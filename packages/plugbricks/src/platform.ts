@@ -18,6 +18,7 @@ import { checkObservabilitySettings, type ObservabilitySettings } from "./observ
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
 import { checkRouterNone, FIRST_SUBGRAPH_PORT, type RouterNoneSettings } from "./router-none.js";
+import { checkTrustSettings, type TrustSettings } from "./trust.js";
 import type { BrickKubernetesSettings, EgressSettings, Resources, Toleration } from "./kubernetes-settings.js";
 import { dependencyScopes } from "./authorization.js";
 import { diffClientSchemas, type SchemaChange } from "./schema-diff.js";
@@ -73,7 +74,7 @@ export interface Platform {
     egress?: EgressSettings;
   };
   /** A mirror per source registry, and whether only the listed registries are allowed (D51). */
-  images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };
+  images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean; trust?: TrustSettings };
   /** The way out of a company network (D63): a proxy and a bundle of certification authorities, given to every container. */
   network?: NetworkSettings;
   /** Where the router and the services send their traces and the router its metrics (D58): a collector of the company's. */
@@ -446,6 +447,7 @@ export function readProject(root: string, environment: string | undefined = acti
     ...checkObservabilitySettings(p),
     ...checkRouterAccess(p),
     ...checkRouterNone(p),
+    ...checkTrustSettings(p),
   ];
   if (imageIssues.length) throw new PlugbricksError(imageIssues);
   return { root: dir, platform: p, lock: l, ...(environment !== undefined ? { environment } : {}) };

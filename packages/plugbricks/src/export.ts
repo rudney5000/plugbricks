@@ -14,6 +14,7 @@ import {
 import { writeFileAtomic } from "./fsutil.js";
 import { issue } from "./issues.js";
 import { planProject, type Plan } from "./plan.js";
+import { imagesOf } from "./plan-images.js";
 import { registryConfigs } from "./registries.js";
 import { checkRouterRuntime, DEFAULT_ROUTER_ADDRESS } from "./router-access.js";
 import { PlugbricksError, readProject } from "./platform.js";
@@ -39,20 +40,7 @@ export interface ExportResult {
   images: string[];
 }
 
-/** Every image the exported files name, without duplicates, sorted. */
-export function imagesOf(plan: Plan): string[] {
-  const images = new Set<string>();
-  for (const s of plan.services) images.add(s.image);
-  for (const r of plan.requirements) {
-    if (r.wait) images.add(r.wait.image);
-    images.add(r.provision.image);
-  }
-  if (plan.router) {
-    images.add(plan.router.image);
-    if (plan.router.auth) images.add(plan.router.auth.wait.image);
-  }
-  return [...images].sort();
-}
+export { imagesOf } from "./plan-images.js";
 
 function checkTarget(root: string, dir: string): void {
   for (const own of OWN_FOLDERS) {

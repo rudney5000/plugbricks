@@ -12,11 +12,15 @@ const e2eFiles = readdirSync(join(pkg, "test"))
   .filter((f) => /^e2e-.*\.test\.ts$/.test(f))
   .map((f) => f.replace(/\.test\.ts$/, ""));
 
-/** The value of `key: [a, b, c]` as a list, from the first line of the workflow that has it. */
+/** The value of `key: [a, b, c]` as a list, from the first place of the workflow that has it. */
 const listOf = (key: string): string[] => {
-  const m = new RegExp(`^\\s+${key}: \\[(.*)\\]$`, "m").exec(workflow);
+  // A list on one line, or folded over several by Prettier when it is long.
+  const m = new RegExp(`^\\s+${key}:\\s*\\[([^\\]]*)\\]`, "m").exec(workflow);
   if (!m) throw new Error(`no "${key}: [...]" in ci.yml`);
-  return m[1].split(",").map((v) => v.trim());
+  return m[1]
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
 };
 
 describe("the CI workflow", () => {

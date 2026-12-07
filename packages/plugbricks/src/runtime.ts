@@ -46,6 +46,8 @@ import {
 } from "./platform.js";
 import { registryConfigs } from "./registries.js";
 import { checkRouterRuntime, GATEWAY_API } from "./router-access.js";
+import { imagesOf } from "./plan-images.js";
+import { judge, trustRefusal, verifyImages } from "./trust.js";
 import { ensureSecrets, SECRETS_DIR, SECRETS_FILE, writePrivateFile, type RestrictOptions } from "./secrets.js";
 
 export const RUNTIMES = ["compose", "k8s"] as const;
@@ -725,11 +727,24 @@ export interface UpResult {
  * platform.lock pendingDeletion, once the runtime no longer uses them, and removes each one
  * deleted from the lock. Nothing else is ever deleted.
  */
+/**
+ * The images of the plan against images.trust (D61), before anything starts: an image that no rule verifies is a warning, and a
+ * refusal with `required`. Nothing is asked of cosign without images.trust.
+ */
+function checkImageTrust(root: string, plan: Plan, deps: RuntimeDeps): void {
+  const trust = readProject(root).platform.images?.trust;
+  if (!trust) return;
+  const { refused, warned } = judge(trust, verifyImages(root, trust, imagesOf(plan), deps.exec ?? defaultExec));
+  for (const w of warned) deps.log?.(`warning: the image ${w.image} is not verified (${w.status}): ${w.detail}`);
+  if (refused.length) throw new PlugbricksError(trustRefusal(refused));
+}
+
 export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolean } = {}, deps: RuntimeDeps = {}): UpResult {
   // First, so a refused cluster changes nothing: not even .generated/ or .secrets/.
   const target = runtime === "k8s" ? k8sTargetFlags(deps.k8s) : [];
   const generated = generate(root, runtime, deps);
   const { plan } = generated;
+  checkImageTrust(root, plan, deps);
   const dir = resolve(root);
 
   if (runtime === "compose") {
