@@ -121,7 +121,7 @@ describe("up, down, logs and export in a namespace that is given", () => {
     expect(cli(["down", ...k8s], fakeKubectl(calls)).code).toBe(0);
     expect(calls).toEqual([
       "kubectl --context corp version --client",
-      "kubectl --context corp --namespace team-a delete deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --ignore-not-found",
+      "kubectl --context corp --namespace team-a delete deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress,cronjob --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo --ignore-not-found",
       "kubectl --context corp --namespace team-a delete httproutes.gateway.networking.k8s.io --selector app.kubernetes.io/managed-by=plugbricks,app.kubernetes.io/part-of=demo,plugbricks/component=router --ignore-not-found",
     ]);
   });

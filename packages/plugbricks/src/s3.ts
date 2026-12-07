@@ -8,11 +8,14 @@
 // goes to its standard output as JSON, and a failure to its standard error with exit code 1. This file imports nothing but
 // Node's own modules, so that it runs as it is.
 import { createHash, createHmac } from "node:crypto";
-import { createReadStream, createWriteStream, readFileSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, readFileSync, realpathSync, rmSync } from "node:fs";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
+
+/** The secrets that hold the keys of backup.objectStorage (D59, stages 4 and 5). */
+export const S3_KEY_SECRETS = ["PB_BACKUP_S3_ACCESS_KEY_ID", "PB_BACKUP_S3_SECRET_ACCESS_KEY"] as const;
 
 export interface S3Location {
   /** https://host[:port], or http:// on this machine only. */
@@ -43,6 +46,29 @@ export interface S3Listing {
 }
 
 const EMPTY_SHA256 = createHash("sha256").update("").digest("hex");
+
+/**
+ * Why an endpoint cannot be used, or undefined: https, or http only on this machine or inside the cluster (a Service's
+ * name), where the backups' names do not cross a network in clear; never keys, a path, a query.
+ */
+export function endpointProblem(endpoint: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return "write an https:// address, such as https://s3.eu-west-1.amazonaws.com";
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return "write an https:// address, such as https://s3.eu-west-1.amazonaws.com";
+  if (url.username || url.password) return "the keys go in the secrets, never in the address";
+  if (url.pathname !== "/" || url.search || url.hash)
+    return "write the server's address only: the bucket and the prefix have their own fields";
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const loopback = host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+  const inCluster = !host.includes(".") || /\.svc(\.cluster\.local)?$/.test(host);
+  if (url.protocol === "http:" && !loopback && !inCluster)
+    return "http:// is for a server on this machine or a Service of the cluster only: elsewhere the backups' names would travel in clear";
+  return undefined;
+}
 
 /** RFC 3986 encoding, as Signature Version 4 wants it: everything but A-Z a-z 0-9 - _ . ~ (and "/" in a path). */
 export function uriEncode(value: string, keepSlash = false): string {
@@ -234,7 +260,9 @@ export async function run(o: S3Operation): Promise<unknown> {
 }
 
 // As a child process: the operation on standard input, the result on standard output.
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Run as a program, not imported: Node gives import.meta.url its real path, and a file of a mounted ConfigMap is a link
+// (<dir>/<file> → ..data/<file>), so the path it was started with is resolved first.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   let input = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c: string) => (input += c));

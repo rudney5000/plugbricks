@@ -5,6 +5,7 @@ import { ROUTER_NAME, WAIT_TIMEOUT_EXIT } from "./drivers/common.js";
 import { COMPOSE_FILE, composeVolumeName, renderCompose } from "./drivers/compose.js";
 import {
   BRICK_LABEL,
+  BACKUP_COMPONENT,
   COMPONENT_LABEL,
   DISPOSABLE_KINDS,
   EXTERNAL_SECRETS_API,
@@ -175,6 +176,12 @@ function listFiles(dir: string, rel = ""): string[] {
   });
 }
 
+/** A CronJob only Kubernetes runs (D59, stage 5): on Compose, the machine's own scheduler runs plugbricks backup. */
+export function checkBackupRuntime(plan: Plan, runtime: Runtime): void {
+  if (runtime === "compose" && plan.backupSchedule)
+    throw new PlugbricksError([issue("BACKUP_SCHEDULE_KUBERNETES_ONLY", "platform.json#/backup/schedule")]);
+}
+
 /**
  * Builds the plan, makes sure every secret it uses exists in .secrets/, and writes the runtime
  * files into .generated/<runtime>/ (stale files there are removed). Deterministic: the same lock
@@ -186,6 +193,7 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
   const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, deps.k8s) : {});
   // What one runtime cannot do with the router's access (D56): each environment says what its runtime needs.
   checkRouterRuntime(plan, runtime);
+  checkBackupRuntime(plan, runtime);
   const files = runtime === "compose" ? renderCompose(plan) : renderK8s(plan);
 
   // A Secret that the company creates (D54): no value is generated, and none is written for Kubernetes.
@@ -831,6 +839,19 @@ export function up(root: string, runtime: Runtime, opts: { pruneVolumes?: boolea
       ];
       const s = kubectl(deps, dir, target, stale);
       if (s.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...stale], s)]);
+    }
+    // The CronJob of backup.schedule (D59, stage 5) and its programs: taken away when no longer asked for.
+    if (!plan.backupSchedule) {
+      const scheduled = [
+        ...kubectlBase(plan),
+        "delete",
+        "cronjob,configmap",
+        "--selector",
+        `${platformSelector(plan.platform)},${COMPONENT_LABEL}=${BACKUP_COMPONENT}`,
+        "--ignore-not-found",
+      ];
+      const r = kubectl(deps, dir, target, scheduled);
+      if (r.status !== 0) throw new PlugbricksError([failed("kubectl", [...target, ...scheduled], r)]);
     }
     // The Ingress of router.ingress (D56, stage 2) is in resources.yaml: taken away here when no longer asked for.
     if (plan.router && !plan.router.ingress) {

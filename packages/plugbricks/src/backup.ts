@@ -19,7 +19,6 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,7 +41,7 @@ import {
   type Runtime,
   type RuntimeDeps,
 } from "./runtime.js";
-import type { S3Keys, S3Listing, S3Location, S3Request } from "./s3.js";
+import { endpointProblem, S3_KEY_SECRETS, type S3Keys, type S3Listing, type S3Location, type S3Request } from "./s3.js";
 import { isRestrictedToCurrentUser, readSecrets, restrictToCurrentUser, SECRETS_DIR, SECRETS_FILE } from "./secrets.js";
 
 /** Where backups go when neither --to nor backup.folder of platform.json says. */
@@ -127,9 +126,6 @@ function digest(file: string): { sha256: string; bytes: number } {
   return { sha256: hash.digest("hex"), bytes };
 }
 
-/** The keys of backup.objectStorage, by their secret names (D59, stage 4). */
-export const S3_KEY_SECRETS = ["PB_BACKUP_S3_ACCESS_KEY_ID", "PB_BACKUP_S3_SECRET_ACCESS_KEY"] as const;
-
 /** The bucket of backup.objectStorage, checked, with its keys and where its backups go. */
 interface ObjectStorage {
   location: S3Location;
@@ -142,30 +138,17 @@ interface ObjectStorage {
   shown: string;
 }
 
-const LOOPBACK = (host: string) => host === "localhost" || host === "::1" || (isIP(host) === 4 && host.startsWith("127."));
-
 /** backup.objectStorage of platform.json, its endpoint checked and its keys read; undefined without it. */
 function objectStorage(root: string, runtime: Runtime, plan: Plan, target: string[], deps: RuntimeDeps): ObjectStorage | undefined {
   const project = readProject(root);
   const o = project.platform.backup?.objectStorage;
   if (!o) return undefined;
-  let url: URL | undefined;
-  try {
-    url = new URL(o.endpoint);
-  } catch {
-    url = undefined;
-  }
-  const bad = (reason: string) =>
-    new PlugbricksError([
+  const reason = endpointProblem(o.endpoint);
+  if (reason)
+    throw new PlugbricksError([
       issue("BACKUP_OBJECT_STORAGE_ENDPOINT_INVALID", "platform.json#/backup/objectStorage/endpoint", { endpoint: o.endpoint, reason }),
     ]);
-  if (!url || (url.protocol !== "https:" && url.protocol !== "http:"))
-    throw bad("write an https:// address, such as https://s3.eu-west-1.amazonaws.com");
-  if (url.username || url.password) throw bad("the keys go in the secrets, never in the address");
-  if (url.pathname !== "/" || url.search || url.hash)
-    throw bad("write the server's address only: the bucket and the prefix have their own fields");
-  if (url.protocol === "http:" && !LOOPBACK(url.hostname.replace(/^\[|\]$/g, "")))
-    throw bad("http:// is for a server on this machine only: the keys sign every request, and the backups' names travel in clear");
+  const url = new URL(o.endpoint);
   const keys = s3Keys(root, runtime, plan, target, deps);
   const prefix = o.prefix ? `${o.prefix}/` : "";
   return {

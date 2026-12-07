@@ -205,6 +205,18 @@ jobs:
           echo "PLUGBRICKS_K8S_CONTEXT=k3d-$CLUSTER" >> "$GITHUB_ENV"
           echo "PLUGBRICKS_K8S_KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
 
+      # The machine's restore of a backup the CronJob made (D59, stage 5, the core shard only): age from the release pinned
+      # in tools.json, the archive checked against its sha256 before it is extracted.
+      - name: Install age (sha256 from tools.json, checked before it is extracted)
+        if: matrix.shard == 'core'
+        run: |
+          pin() { node -p "require('./tools.json').tools.age.platforms['linux-amd64'].$1"; }
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/age.tar.gz" "$(pin url)"
+          echo "$(pin sha256)  $RUNNER_TEMP/age.tar.gz" | sha256sum --check --strict
+          tar --extract --gzip --file "$RUNNER_TEMP/age.tar.gz" --directory "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/age/age" "$RUNNER_TEMP/age/age-keygen" "$RUNNER_TEMP/bin/"
+          "$RUNNER_TEMP/bin/age" --version
+
       # The External Secrets Operator, for the ExternalSecret of D54 (the secrets shard only): the release manifest pinned in
       # tools.json, checked against its sha256 before it is applied, with its image replaced by the digest pinned there too.
       - name: Install the External Secrets Operator (sha256 and digest from tools.json)
@@ -248,10 +260,12 @@ jobs:
       # cluster whose network is not yet programmed, and a failed run costs six minutes. A test that failed twice fails the
       # job; one that passed on its second try is named in the next step, as a warning, so that it is never hidden.
       # Each test starts by deleting its namespace, so a second try starts clean.
+      # Naming the reporters drops the github-actions one vitest adds by itself: it is named again, so that a failure is an
+      # annotation of the job (the test, its message and its stack), readable without opening the log.
       - name: Kubernetes end-to-end test
         run: >-
           npm test -w plugbricks -- e2e-k8s-${{ matrix.shard }} --retry=1
-          --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/k8s-results.json"
+          --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/k8s-results.json"
 
       - name: Say which tests needed a retry
         if: always()

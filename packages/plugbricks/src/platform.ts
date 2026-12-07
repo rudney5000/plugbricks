@@ -80,6 +80,8 @@ export interface Platform {
     keep?: number;
     /** An S3 bucket the backups go to, encrypted only (D59, stage 4). */
     objectStorage?: { endpoint: string; bucket: string; prefix?: string; region?: string };
+    /** Kubernetes: a CronJob backs up on this schedule, to objectStorage (D59, stage 5). */
+    schedule?: string;
   };
   /** webPort: the loopback port of a web brick's pages (D17), written by add. */
   /** kubernetes: the replicas, resources and volumes of its services on Kubernetes (D57). */

@@ -17,7 +17,7 @@ import { planProject, type Plan } from "./plan.js";
 import { registryConfigs } from "./registries.js";
 import { checkRouterRuntime, DEFAULT_ROUTER_ADDRESS } from "./router-access.js";
 import { PlugbricksError, readProject } from "./platform.js";
-import { COMPOSE_ENV_FILE, k8sPlacement, type Runtime } from "./runtime.js";
+import { checkBackupRuntime, COMPOSE_ENV_FILE, k8sPlacement, type Runtime } from "./runtime.js";
 import { readSecrets, writePrivateFile } from "./secrets.js";
 
 /** Folders of a project that plugbricks owns and rewrites: an export written there would be lost or leaked. */
@@ -84,6 +84,7 @@ export function exportPlatform(
   const project = readProject(root);
   const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, { namespace: opts.namespace }) : {});
   checkRouterRuntime(plan, runtime);
+  checkBackupRuntime(plan, runtime);
   // The router's key stays on this machine, and the user it runs as is this machine's (D56): the copy brings its own TLS.
   if (runtime === "compose" && plan.router?.tls) throw new PlugbricksError([issue("EXPORT_ROUTER_TLS", "", {})]);
   const dir = resolve(out);

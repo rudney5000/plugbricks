@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { extname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { issue } from "../issues.js";
 import {
   initContainerName,
@@ -61,7 +64,15 @@ export const K8S_ROUTER_CONFIG_FILE = `.generated/k8s/${ROUTER_CONFIG_FILE}`;
 /** Name of the router's ConfigMap. */
 export const ROUTER_CONFIGMAP = `${ROUTER_NAME}-config`;
 /** Kinds `up` deletes for removed bricks and `down` deletes for all. Never PersistentVolumeClaim, never Secret. */
-export const DISPOSABLE_KINDS = "deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress";
+export const DISPOSABLE_KINDS = "deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress,cronjob";
+
+/** The label value of a scheduled backup's objects (D59, stage 5): its CronJob, its ConfigMap, its pods. */
+export const BACKUP_COMPONENT = "backup";
+/** Where a scheduled backup's pod keeps the dumps, and its programs. */
+const BACKUP_WORK = "/backup";
+const BACKUP_PROGRAMS = "/plugbricks";
+/** The user of node's image ("node"). */
+const NODE_UID = 1000;
 
 /** Size a PersistentVolumeClaim requests when neither its manifest nor platform.json says (D57). */
 export const VOLUME_SIZE = DEFAULT_VOLUME_SIZE;
@@ -271,6 +282,7 @@ export function networkPolicies(plan: Plan): Yaml[] {
   if (!plan.networkPolicies) return [];
   const brickPods = (brick: string) => ({ podSelector: { matchLabels: labels(plan, brick) } });
   const routerPods = { podSelector: { matchLabels: { ...labels(plan), [COMPONENT_LABEL]: ROUTER_NAME } } };
+  const backupPods = { podSelector: { matchLabels: { ...labels(plan), [COMPONENT_LABEL]: BACKUP_COMPONENT } } };
   const servicePods = (service: string) => ({ podSelector: { matchLabels: { ...labels(plan), [SERVICE_LABEL]: service } } });
   const egress = plan.egress;
   // What goes out (stage 4): DNS wherever the cluster serves it (a node-local cache, CoreDNS), the pods the plan draws, and
@@ -306,10 +318,12 @@ export function networkPolicies(plan: Plan): Yaml[] {
     const providers = [...new Set(plan.requirements.filter((r) => r.consumer === s.brick).map((r) => r.providerService))]
       .filter((p) => !own.has(p))
       .sort();
+    // A scheduled backup's pod dumps a provider's data over the network (D59, stage 5).
+    const byBackup = plan.backupSchedule?.dumps.some((d) => d.service === s.name) ?? false;
     return policy(
       s.name,
       meta(plan, s.name, s.brick),
-      [{ from: [brickPods(s.brick), ...consumers.map(brickPods), ...(byRouter ? [routerPods] : [])] }],
+      [{ from: [brickPods(s.brick), ...consumers.map(brickPods), ...(byRouter ? [routerPods] : []), ...(byBackup ? [backupPods] : [])] }],
       egress ? ways([brickPods(s.brick), ...providers.map(servicePods)], s.brick) : undefined,
     );
   });
@@ -327,6 +341,17 @@ export function networkPolicies(plan: Plan): Yaml[] {
       ),
     );
   }
+  // The scheduled backup's pod (D59, stage 5): nothing comes in; out, its providers and the ranges (the bucket's among them).
+  const b = plan.backupSchedule;
+  if (b)
+    docs.push(
+      policy(
+        b.name,
+        { labels: { ...labels(plan), [COMPONENT_LABEL]: BACKUP_COMPONENT } },
+        [],
+        egress ? ways([...new Set(b.dumps.map((d) => d.service))].sort().map(servicePods)) : undefined,
+      ),
+    );
   return docs;
 }
 
@@ -617,6 +642,130 @@ export function routeDoc(plan: Plan): Yaml | undefined {
  * each required capability (wait: healthy) and run the provision task. Volumes are
  * PersistentVolumeClaims, which no command but `up --prune-volumes` deletes.
  */
+/**
+ * The programs of a scheduled backup's last step: backup-runner, age and s3, as this plugbricks runs them (.ts in the
+ * sources, .js once built), read from beside this driver.
+ */
+function backupPrograms(): Record<string, string> {
+  const ext = extname(fileURLToPath(import.meta.url));
+  return Object.fromEntries(
+    ["backup-runner", "age", "s3"].map((name) => [`${name}${ext}`, readFileSync(new URL(`../${name}${ext}`, import.meta.url), "utf8")]),
+  );
+}
+
+/**
+ * backup.schedule (D59, stage 5): a CronJob whose pod dumps each consumer's data with its provider's command, in a pod of
+ * the provider's image that reaches it over the network (backup.job of the manifest), then encrypts with age, writes
+ * backup.json and sends everything to the bucket with Node, from plugbricks' own programs in a ConfigMap. It never execs
+ * into a pod, and holds no account of the cluster.
+ */
+export function backupDocs(plan: Plan): Yaml[] {
+  const b = plan.backupSchedule;
+  if (!b) return [];
+  const programs = backupPrograms();
+  const runner = Object.keys(programs).find((f) => f.startsWith("backup-runner"))!;
+  const podLabels = { ...labels(plan), [COMPONENT_LABEL]: BACKUP_COMPONENT, [SERVICE_LABEL]: b.name };
+  const metadata = { name: b.name, namespace: plan.namespace, labels: { ...labels(plan), [COMPONENT_LABEL]: BACKUP_COMPONENT } };
+  const config = {
+    platform: plan.platform,
+    recipients: b.recipients,
+    ...(b.keep !== undefined ? { keep: b.keep } : {}),
+    storage: b.storage,
+    entries: b.dumps.map((d) => ({
+      consumer: d.consumer,
+      capability: d.capability,
+      provider: d.provider,
+      providerVersion: d.providerVersion,
+      file: d.file,
+    })),
+  };
+  const work = { name: "work", mountPath: BACKUP_WORK };
+  const deadline = b.dumps.reduce((n, d) => n + d.timeoutSeconds, 0) + 3600;
+  const images = [...b.dumps.map((d) => d.image), b.runnerImage];
+  return [
+    {
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { ...metadata, name: b.configMap },
+      data: programs,
+    },
+    {
+      apiVersion: "batch/v1",
+      kind: "CronJob",
+      metadata,
+      spec: {
+        schedule: b.schedule,
+        // One backup at a time: one still running when the next is due is let finish.
+        concurrencyPolicy: "Forbid",
+        successfulJobsHistoryLimit: 3,
+        failedJobsHistoryLimit: 3,
+        jobTemplate: {
+          metadata: { labels: metadata.labels },
+          spec: {
+            // A failed backup is said by the Job, not tried again on half a dump.
+            backoffLimit: 0,
+            activeDeadlineSeconds: deadline,
+            template: {
+              metadata: { labels: podLabels, ...(caAnnotations(plan) ? { annotations: caAnnotations(plan) } : {}) },
+              spec: {
+                restartPolicy: "Never",
+                automountServiceAccountToken: false,
+                ...scheduling(plan),
+                ...(imagePullSecrets(images, plan) ? { imagePullSecrets: imagePullSecrets(images, plan) } : {}),
+                initContainers: b.dumps.map((d, i) => ({
+                  name: `dump-${i + 1}`,
+                  image: d.image,
+                  // The provider's command, its output to the work folder: the only shell of the pod.
+                  command: ["sh", "-c", 'exec "$@" > "$PB_BACKUP_FILE"', "sh", ...d.exec].map(escapeDollars),
+                  env: envList(withNetwork({ ...d.env, PB_BACKUP_FILE: [`${BACKUP_WORK}/${d.file}`] }, plan), secretName(plan)),
+                  volumeMounts: [work, ...caMounts(plan)],
+                })),
+                containers: [
+                  {
+                    name: "send",
+                    image: b.runnerImage,
+                    command: ["node", "--no-warnings", `${BACKUP_PROGRAMS}/${runner}`],
+                    env: [
+                      ...["PB_BACKUP_S3_ACCESS_KEY_ID", "PB_BACKUP_S3_SECRET_ACCESS_KEY"].map((k) => ({
+                        name: k,
+                        valueFrom: { secretKeyRef: { name: secretName(plan), key: k } },
+                      })),
+                      { name: "PB_BACKUP_CONFIG", value: escapeDollars(JSON.stringify(config)) },
+                      { name: "PB_BACKUP_DIR", value: BACKUP_WORK },
+                      ...(plan.network?.ca ? [{ name: "PB_BACKUP_CA_FILE", value: `${NETWORK_CA_MOUNT}/${NETWORK_CA_FILE}` }] : []),
+                    ],
+                    securityContext: {
+                      runAsNonRoot: true,
+                      runAsUser: NODE_UID,
+                      runAsGroup: NODE_UID,
+                      readOnlyRootFilesystem: true,
+                      allowPrivilegeEscalation: false,
+                      capabilities: { drop: ["ALL"] },
+                      seccompProfile: { type: "RuntimeDefault" },
+                    },
+                    volumeMounts: [
+                      work,
+                      { name: "programs", mountPath: BACKUP_PROGRAMS, readOnly: true },
+                      { name: "tmp", mountPath: "/tmp" },
+                      ...caMounts(plan),
+                    ],
+                  },
+                ],
+                volumes: [
+                  { name: "work", emptyDir: {} },
+                  { name: "programs", configMap: { name: b.configMap, defaultMode: 0o444 } },
+                  { name: "tmp", emptyDir: {} },
+                  ...caVolumes(plan),
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  ];
+}
+
 export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<string, string> {
   const header = o.exported ? EXPORTED_HEADER : HEADER;
   const namespace: Yaml = { apiVersion: "v1", kind: "Namespace", metadata: { name: plan.platform, labels: labels(plan) } };
@@ -662,6 +811,7 @@ export function renderK8s(plan: Plan, o: { exported?: boolean } = {}): Record<st
     ...(plan.router ? disruptionBudget(plan, plan.router.name, plan.router.replicas, routerMeta(plan, plan.router.name)) : []),
     ...(ingressDoc(plan) ? [ingressDoc(plan)!] : []),
     ...networkPolicies(plan),
+    ...backupDocs(plan),
   ];
   return {
     // A namespace that is given exists already: plugbricks neither creates nor labels it (D52).

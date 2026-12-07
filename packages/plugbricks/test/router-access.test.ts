@@ -410,7 +410,9 @@ describe("Kubernetes, with an Ingress (D56, stage 2)", () => {
     expect(again).toContain(remove);
     const down: string[] = [];
     expect(cli(["down", ...k8s], fakeKubectl(down)).code).toBe(0);
-    expect(down.some((c) => c.includes("delete deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress "))).toBe(true);
+    expect(down.some((c) => c.includes("delete deployment,service,configmap,poddisruptionbudget,networkpolicy,ingress,cronjob "))).toBe(
+      true,
+    );
   });
 
   it("doctor: the IngressClass named or the cluster's default, and the rights on Ingresses", () => {
