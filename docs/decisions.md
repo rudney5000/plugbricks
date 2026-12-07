@@ -3601,8 +3601,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D65. Apollo Router as the platform's router, instead of Cosmo
 
-- **Status:** proposed (2026-11-28), not accepted; a study first, then code. Phase EA of section 10 of
-  `docs/roadmap.md`.
+- **Status:** studied (2026-12-07); **not accepted, and not recommended for now** (see the study). Proposed on 2026-11-28; a
+  study first, then code. Phase EA of section 10 of `docs/roadmap.md`.
 - **Context:** the router is the Cosmo router, rendered by plugbricks from its own composition (D8, D9). Many companies
   already run Apollo Router, often with GraphOS (Apollo's hosted service), and would keep it. What was checked on
   2026-11-28 in Apollo's documentation (to check again before code, since terms change):
@@ -3636,6 +3636,57 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   Apollo on the examples (`extends`, `@shareable`, the rules of D43).
 - **Questions for the owner.** Support `apollo` at all, given ELv2 and the licensed features? If so, with GraphOS (the
   router connected to Apollo's service) or only self-contained (no connection, no licensed feature)?
+
+**The study (2026-12-07).**
+
+**Method.** Docker only, nothing in the repository. The Apollo Router in its image, run unlicensed with its telemetry off, on the
+supergraph that Apollo's composition made of the example subgraphs (`orders-api`, `shipping-api`); two throwaway subgraphs that check
+nothing and log what they are asked (as D42 did for Cosmo); an isolated network whose DNS answers nothing and prints every name asked, to
+see what the router reaches for.
+
+**Not done, said as it is.** **Rover itself was not run:** downloading and running its binary was refused by the safety check of the
+environment, and the study did not go round it. The composition was made with `@apollo/composition` 2.14.5, which Rover's plugin is built on
+(not checked), in a container. Nothing was tried **connected to GraphOS** (it needs an Apollo account and a graph API key), nor with a licence,
+nor on Kubernetes.
+
+**What was found** (Apollo Router v2.19.2, released 2026-12-03; `ghcr.io/apollographql/router@sha256:b5462bcc7984f29c9a9892cbba8ce066319562c53bdfb538e08eea8ea21521b5`):
+
+- **The licence is the Elastic License 2.0**, as the repository's `LICENSE` says and as the router prints at start; `@apollo/composition` is ELv2 too.
+  plugbricks (Apache-2.0, D23) cannot ship either; it could only fetch them at the person's request, as it does for `wgc`.
+- **Size and user:** 289 MB, against 42 MB for the pinned Cosmo router; user `router`, entrypoint `/dist/router_wrapper.sh`.
+- **Composition parity.** Six cases were composed by Apollo's composition (2.14.5) and by Cosmo's (0.68.2): the two example subgraphs, a field that
+  two subgraphs define without `@shareable`, a Federation 1 `extend type` of another subgraph's entity (alone, and with its definition), `@authenticated` reached
+  through a union, and `@requiresScopes`. **They agree on every verdict**; only the wording of the errors differs. Both accept the union bypass silently, so
+  the check of D43 is plugbricks' own and applies with either. Apollo's library composes Federation 1 too, though Rover refuses `federation_version: 1`.
+  It runs with no network once installed (`--network none`).
+- **It serves.** The supergraph of `orders-api` and `shipping-api` was served by the real router, and a query that reaches an entity of the second subgraph through the
+  first returned the joined data. Its health check is on its own listener (`health_check.listen`, port 8088 `/health`), not on the GraphQL port.
+- **The configuration changes between versions.** On 2.19 an old file is migrated in memory, with an `ERROR` at every start: CORS became `cors.policies[].origins`,
+  the propagation rules `headers.all.request.operations`, the limits `limits.router.*`. plugbricks would have to render the format of the version it pins, and check it
+  again at each upgrade (`router config upgrade` helps).
+- **CORS and the cross-site attack of D17.** A `text/plain` POST from another origin is **refused by default** with 400 (CSRF protection), and never reaches a subgraph;
+  an `application/json` request that names another origin **does run** (200, with no `access-control-allow-origin`: only the browser's CORS stops it reading the answer).
+  Cosmo as rendered by plugbricks answers 403 and runs nothing for any origin it was not given (D17). The protection is browser-side either way, but not the same.
+- **The token passed on** needs no licence: `headers.all.request.operations: - propagate: named: Authorization` reached both the first fetch and the entity fetch of the
+  second subgraph; a header that was not named did not.
+- **Telemetry.** With `APOLLO_TELEMETRY_DISABLED=true` the router asked for **no name outside its network in 28 s**; left on, it asked `router.apollo.dev` (A and AAAA).
+  So the variable is needed, as for Cosmo (D9).
+- **Without a licence the router does not degrade, it does not start.** Each of these ended the container with "Not connected to GraphOS ... license violation":
+  `authentication.router.jwt`, the directives **`@authenticated` and `@requiresScopes`** in the supergraph, demand control, federated subscriptions, batching, the
+  limits (`limits.router.max_depth`) and persisted queries with a safelist. What ran with no licence: CORS, header propagation, `sandbox` and `homepage` off,
+  introspection off, the health check, `include_subgraph_errors`. The message names the way out: a graph connected to GraphOS (`APOLLO_KEY`, `APOLLO_GRAPH_REF`), or an offline licence.
+
+**What it means for plugbricks.**
+- With the Apollo router, **the router cannot check the token** (D19) nor apply the rule of a field (D42 to D45), unless the person has a licence. A brick whose schema uses
+  `@authenticated` or `@requiresScopes` would make the router refuse to start: plugbricks would have to refuse it before, as it does for gRPC, and say why. The APIs still check
+  the token themselves (D20), so the platform stays protected, with a layer less: that is the proposal's own conclusion, now measured.
+- **D67 already serves most of the need.** A team that wants Apollo Router keeps its own with `router.kind: "none"` and gets the supergraph with `export rover`: its licence
+  and GraphOS are its own, nothing of Apollo's is rendered, pinned or downloaded by plugbricks, and no format of Apollo's configuration has to be kept up to date.
+  `kind: "apollo"` would add to that only that plugbricks starts the router, at the price of an ELv2 tool to fetch and accept, a 289 MB image, a configuration that moves with
+  every version, and a router that cannot do what plugbricks' own does for tokens.
+
+**Recommendation.** Do not build `kind: "apollo"` now. Keep D67 as the answer, and reopen D65 if a team asks to have Apollo's router run for it, in the one mode that gives it
+its features: connected to GraphOS, with the team's own `APOLLO_KEY`, given as a secret (D54). That mode was **not studied** here.
 
 ## D66. Coming from Apollo: import a federation, then move it at one's own pace
 
