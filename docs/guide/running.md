@@ -514,6 +514,22 @@ npx plugbricks status --env staging                                     # says w
 - `.generated/` and `.secrets/` belong to the project, not to an environment: rendering two environments in turn leaves the
   files of the last one.
 
+## A new version of a brick
+
+Edit the brick in `bricks/<name>/` (raise its `version`), then:
+
+```bash
+npx plugbricks upgrade orders-api --dry-run     # what it would change, nothing written
+npx plugbricks upgrade orders-api
+npx plugbricks up
+```
+
+`upgrade` ([D60](../decisions.md)) replaces the installed brick by the new version, where `add` would refuse it. The brick's volumes, its
+secrets and the port of its pages stay: they are named after it. It refuses a version that is not newer, a capability that another brick
+requires and that the new version no longer provides, a volume the new version drops or renames (its data would be left behind: `remove`
+keeps the volume and `add` puts it back), and a change that **breaks the clients of the router** (a field removed, an argument made required),
+which `--allow-breaking` accepts when the break is meant. It changes the project's files and nothing runs: `up` applies it.
+
 ## Checking a pull request
 
 What does this change do to the clients of your router? `plugbricks check` answers without starting anything ([D60](../decisions.md)), and

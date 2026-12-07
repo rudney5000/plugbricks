@@ -3401,7 +3401,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 
-- **Status:** accepted and implemented (2026-12-07), stage 1: `schema diff` and `check`. Left: `upgrade` (stage 2). Proposed on
+- **Status:** accepted and implemented (2026-12-07), stage 1: `schema diff` and `check`; stage 2 (2026-12-07): `upgrade`. Proposed on
   2026-11-28. Phase E3. Items 3 and 4 of section 6 of the roadmap.
 - **Context:** `add` checks that the subgraphs compose today (D8); nothing says whether a new version of a subgraph
   breaks a client of the old one (a field removed, an argument made required, a type narrowed). A change to an installed
@@ -3429,17 +3429,33 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - Not what the proposal said: the basis is the composed schema, not each subgraph (a field moved to another subgraph would be
     reported as removed); the base is a folder, not a lock or a git reference; and `schema diff <brick>`, which previews what a
     new version of one brick would change, comes with `upgrade`.
-- **Left.** `plugbricks upgrade <brick> <path or name>`: replace an installed brick by a new version in one step, refused on a
-  breaking change unless `--allow-breaking`, keeping its volumes and secrets, with a `version` that grows. It writes the lock and
-  touches bricks in use, so it is its own stage. And the check of `wgc` (section 6 of the roadmap): its schema check goes through a
-  Cosmo control plane, so nothing here depends on it.
+- **Stage 2: `plugbricks upgrade <brick> [<name or path>] [--allow-breaking] [--dry-run]`.** Replaces an installed brick by a newer version in
+  one step, where `add` refuses it (`BRICK_NAME_CONFLICT`). The new version is read like `add` reads a brick (by default the brick's own
+  folder of `bricks/`, which is what a new version is written over; or a name or a path). It writes the lock, the installed copy and
+  the federation, and nothing runs: `up` applies it. The brick's name is its identity, so **its volumes, its secrets and the port of
+  its pages stay**: they are named after it, and a service that only changes image restarts on the same data.
+  - **Refused**, all at once, when they apply: a **version that does not grow** (semver precedence, pre-releases included:
+    `UPGRADE_VERSION_NOT_NEWER`; the same content at the same version is "already installed"); a **capability that another brick
+    requires** and that the new version no longer provides (`UPGRADE_CAPABILITY_DROPPED`; an optional requirement may lose its
+    provider); a capability that another brick already provides; a mandatory requirement with no provider; a **volume the new version
+    drops or renames** (`UPGRADE_VOLUME_DROPPED`: the lock cannot keep a volume of a brick that is still installed in its
+    retained list, so its data would be left behind; `remove` keeps it and `add` puts it back), while a new volume or a changed
+    retention is allowed; runtime names that collide; subgraphs that do not compose with the new one in place of the old; and a **change
+    that breaks the clients of the router** (`UPGRADE_BREAKING`, the same rules as `schema diff`, on the schema composed with the new
+    version against the one composed now), unless `--allow-breaking`.
+  - `--dry-run` checks all of it and writes nothing, so it also says what a new version would change before it is installed (what
+    `schema diff <brick>` of the proposal was for).
+  - It takes the platform lock, like `add` and `remove`.
+- **Left.** The check of `wgc` (section 6 of the roadmap): its schema check goes through a Cosmo control plane, so nothing here depends
+  on it. A change of provider (another brick for the same capability) is `remove` then `add`.
 - **Options considered.** Each subgraph compared apart (simpler, wrong for a field that moves); our own rules on graphql-js (no
   dependency, but every rule written, tested and kept); a git reference for the base (shorter to type, needs git and a clone deeper
   than the CI's default).
 - **Checked.** `test/schema-diff.test.ts`: the sorting of the changes, a field removed, an argument made required, a field added, no
   change, a schema that appears and one that goes, a comment that is no change, the refusals, and `check` on a project in order, on a
   breaking change with and without `--allow-breaking`, on an edited brick, an environment that cannot be used, and its JSON report;
-  nothing is written by `check`.
+  nothing is written by `check`. Stage 2: `test/upgrade.test.ts` (the lock, the copy, the secrets and volumes kept, the port of a web brick,
+  a path, `--dry-run`, and each refusal; a mutation of the volume rule fails one) and the semver order of `compareVersions`.
 
 ## D61. Supply chain: signed images, SBOMs, and checking them before running
 

@@ -8,6 +8,7 @@ import { devRebuild } from "./dev.js";
 import { exportPlatform } from "./export.js";
 import {
   addBrick,
+  upgradeBrick,
   brickByName,
   isBrickName,
   initPlatform,
@@ -67,6 +68,9 @@ Commands:
   add <name>             Install the brick bricks/<name> of this project (or the folder <name> here)
   add <path>             Install the brick at <path> (a directory with a plugin.json)
                          Either way, what it needs from bricks/ is proposed first (--yes: add it without asking)
+  upgrade <brick> [<name or path>] [--allow-breaking] [--dry-run]
+                         Replace the installed <brick> by a newer version (bricks/<brick> by default), keeping its volumes and
+                         secrets: refused if it breaks the clients of the router, drops a capability or a volume (D60)
   create <name> --kind api|web [--lang node|python|go] [--image <ref>]
                          Write a new brick <name>-api or <name>-web in bricks/ and its code in services/, and add it
   remove <name>          Uninstall a brick
@@ -205,7 +209,7 @@ function version(): string {
 }
 
 /** The commands that write platform.json, platform.lock, .generated/, .secrets/ or the runtime. */
-const CHANGING_COMMANDS = new Set(["add", "create", "remove", "enable", "disable", "generate", "up", "down"]);
+const CHANGING_COMMANDS = new Set(["add", "upgrade", "create", "remove", "enable", "disable", "generate", "up", "down"]);
 
 /** Runs one CLI invocation and returns the exit code. Never calls process.exit, so tests can run it in-process. */
 export function main(argv: string[], io: Io): number {
@@ -228,6 +232,7 @@ export function main(argv: string[], io: Io): number {
           env: { type: "string" },
           base: { type: "string" },
           "allow-breaking": { type: "boolean" },
+          "dry-run": { type: "boolean" },
           "prune-volumes": { type: "boolean" },
           yes: { type: "boolean", short: "y" },
           kind: { type: "string" },
@@ -284,7 +289,8 @@ export function main(argv: string[], io: Io): number {
       if (values[opt] !== undefined) optionFor(opt, "admin");
     }
     if (values.base !== undefined) optionFor("base", "schema", "check");
-    if (values["allow-breaking"] !== undefined) optionFor("allow-breaking", "check");
+    if (values["allow-breaking"] !== undefined) optionFor("allow-breaking", "check", "upgrade");
+    if (values["dry-run"] !== undefined) optionFor("dry-run", "upgrade");
     if (values["prune-volumes"] !== undefined) optionFor("prune-volumes", "up");
     if (values.yes !== undefined) optionFor("yes", "add");
     if (values.kind !== undefined) optionFor("kind", "create");
@@ -455,6 +461,29 @@ export function main(argv: string[], io: Io): number {
             );
           }
           if (r.notice) io.stdout(`  ${r.notice}`);
+          return 0;
+        }
+        case "upgrade": {
+          if (args.length < 1) throw usage("USAGE_MISSING_ARGUMENT", "", { command, argument: "a brick name" });
+          if (args.length > 2) throw usage("USAGE_UNEXPECTED_ARGUMENT", "", { command, argument: args[2] });
+          const brick = args[0];
+          // Where the new version is: a folder name of bricks/ or here, or a path relative to where the command was typed. By
+          // default the brick's own folder in bricks/, which is what a new version is written over.
+          const arg = args[1] ?? brick;
+          const byName = isBrickName(arg) ? brickByName(root, arg, io.cwd) : undefined;
+          const dir = byName ? byName.dir : resolve(io.cwd, arg);
+          const r = upgradeBrick(root, brick, dir, { allowBreaking: values["allow-breaking"], dryRun: values["dry-run"] });
+          if (r.status === "unchanged") {
+            io.stdout(`${r.name} ${r.to} is already installed; nothing changed`);
+            return 0;
+          }
+          io.stdout(`${r.dryRun ? "Would upgrade" : "Upgraded"} ${r.name} from ${r.from} to ${r.to}`);
+          if (r.schema.note) io.stdout(`  ${r.schema.note}`);
+          for (const c of r.schema.changes) io.stdout(`  ${c.criticality.toUpperCase().padEnd(9)} ${c.message}`);
+          if (r.schema.changes.length) io.stdout(`  ${r.schema.breaking} breaking, ${r.schema.dangerous} dangerous, ${r.schema.safe} safe`);
+          for (const cap of r.providesAdded) io.stdout(`  now provides ${cap}`);
+          for (const v of r.volumesAdded) io.stdout(`  new volume ${v}`);
+          io.stdout(r.dryRun ? "  nothing was written" : '  its volumes and secrets are kept; "plugbricks up" applies it');
           return 0;
         }
         case "create": {
