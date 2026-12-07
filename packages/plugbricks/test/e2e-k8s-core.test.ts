@@ -961,6 +961,9 @@ describe("Kubernetes for production (D57)", () => {
                       { name: "AWS_SECRET_ACCESS_KEY", value: keys.secretAccessKey },
                     ],
                     ports: [{ containerPort: 8333 }],
+                    // Without it the rollout is "done" as soon as the container starts, and kubectl port-forward, opened
+                    // while SeaweedFS does not listen yet, exits ("lost connection to pod") and never comes back.
+                    readinessProbe: { httpGet: { path: "/healthz", port: 8333 }, periodSeconds: 2, failureThreshold: 90 },
                   },
                 ],
               },
