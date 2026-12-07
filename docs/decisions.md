@@ -3459,8 +3459,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D61. Supply chain: signed images, SBOMs, and checking them before running
 
-- **Status:** accepted and implemented (2026-12-07), stage 1: checking the images before they run. Left: the publication of signed images with an SBOM and a
-  provenance (stage 2). Proposed on 2026-11-28. Phase E4. Item 2 of section 8 of the roadmap.
+- **Status:** accepted and implemented (2026-12-07): stage 1, checking the images before they run; stage 2, the publication of signed images with an SBOM and a
+  provenance (below; its first run is on `main`, so its result is written in "Checked"). Proposed on 2026-11-28. Phase E4. Item 2 of section 8 of the roadmap.
 - **Context:** the npm packages are published with provenance (D24); the images of the examples are published by the
   CI with labels (D29) but neither signed nor described by an SBOM, and nothing checks an image before it runs.
 - **Decision (owner's answers: the recommendations).** The consuming side first: it is testable here, and a platform can use it with any signed image, its own or a vendor's.
@@ -3482,13 +3482,29 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     rotated by Sigstore from time to time: the file is to be renewed.
   - **A limit, said.** The check is of the tag as the registry gives it when it is made; it is no guard against a registry that serves another image when the image is
     pulled. A digest in the manifest (`image@sha256:...`) is the guard.
-- **Left.** **Stage 2: publication.** The images workflow signs each image it publishes with no key (cosign, with the CI's OIDC identity), attaches an SBOM and a
-  provenance attestation, and signs the versions already published. It cannot be tried before it runs on `main`, so it is its own step. The CLI's own release keeps its
-  npm provenance (D24). Also left: verifying attestations (the SBOM and the provenance), not only signatures.
+- **Stage 2: publication** (owner's answers: the recommendations). The images workflow (`.github/workflows/images.yml`) signs what it publishes, and it can only be run on `main`.
+  - **Keyless, by the identity of the workflow**: `cosign sign` with the OIDC token of GitHub Actions (`id-token: write`, given to the job and not to the workflow, and used only when
+    publishing), so there is **no key to keep**. The certificate says `https://github.com/rudney5000/plugbricks/.github/workflows/images.yml@refs/heads/main`, issued for
+    `https://token.actions.githubusercontent.com`: that pair is what `images.trust` names (stage 1) and what the guide gives for our images. The repository is public, so the signature
+    is logged in the public Rekor. A run from another branch or a pull request publishes and signs nothing: it would carry another identity.
+  - **By digest, and on every publication.** The step signs `image@sha256:...` (the tag moves, the digest does not), for **every** image of the examples and not only the new ones: an image already
+    signed by this identity is left as it is (`cosign verify` first), and a signature is checked right after it is made, so a run that cannot be verified fails. A run that stopped half-way
+    is repaired by the next. **The versions published before (0.1.1) are signed by the first run on `main`**; they get no SBOM or provenance, which would be made after the fact (the owner's
+    answer: sign only). A published version is still never replaced.
+  - **SBOM and provenance by BuildKit**, in one build (`docker buildx build --push --sbom --provenance=mode=max`, with the builder of `docker/setup-buildx-action`): an SPDX document (syft, run by
+    BuildKit; its image pinned by digest) and a SLSA provenance, stored in the registry as attestation manifests of the image **index**. The signature is of the digest of that index, so it covers
+    them. A pull request runs the same build and keeps the result in a file: what would break the attestations is seen before `main`. The image becomes an index (the image and its attestations); the
+    `docker manifest inspect` guard of "never replace a published version" works on it as on an image.
+  - **Pinned, as the rest of the workflow**: cosign 3.1.6 (the version the check of stage 1 was made with) through `sigstore/cosign-installer`, `docker/setup-buildx-action`, all by commit SHA.
+  - **Left.** Verifying the attestations (the SBOM and the provenance) with plugbricks, not only the signatures, and signing the CLI's release (it keeps its npm provenance, D24).
 - **Checked.** `test/trust.test.ts` with a cosign that answers what it is told (the exact commands, the reading of its answers, the policy, `up` before and after, `doctor`,
   an environment) and `test/e2e-trust.test.ts` with the **real cosign 3.1.6** in its official image, on a real signature (the image of cosign itself, signed with no key by
   Sigstore's own identity): verified by its identity, refused for another identity, refused for an unsigned image of ours, and verified with the services of Sigstore out of reach
   when the project holds the trust root, and not without it.
+  Stage 2, here: `test/images-workflow.test.ts` reads the workflow (the identity it signs with is the one the guide gives; the right to sign is the job's, once; cosign, the login, the push and
+  the signature only when publishing; the digest, not the tag, is signed and each signature is checked; every action pinned by SHA). The flow itself was run with a registry and cosign 3.1.6 in
+  throwaway containers: BuildKit's build pushes an index with an SPDX SBOM and a SLSA provenance (`imagetools inspect --format '{{json .SBOM}}'` and `.Provenance`), `cosign sign` by digest
+  of that index and `cosign verify` by tag give the same digest. Not run here: the keyless signing itself, which needs GitHub's token.
 
 ## D62. Bricks in an OCI registry: a company's catalogue
 

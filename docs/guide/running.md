@@ -548,7 +548,32 @@ npx plugbricks doctor            # the same check, among the others
 - **A closed network:** keep the Sigstore trust root in the project (`cosign initialize` writes `trusted_root.json` under `~/.sigstore/root/`; copy it and set `"trustedRoot": "certs/trusted_root.json"`). A
   keyless signature is then checked without reaching Sigstore: only the registry must answer. Renew the file when Sigstore rotates its root.
 - The check is of the tag as the registry gives it now. For more, put a digest in the manifest (`image@sha256:...`). With a mirror ([D51](../decisions.md)) the images are the mirrored ones: the mirror must
-  serve the signatures. Signing the images that plugbricks publishes is the next step.
+  serve the signatures.
+
+### The images of the examples
+
+The images that this repository publishes (`ghcr.io/rudney5000/plugbricks/...`, the ones the example bricks run) are signed by its images workflow, with no key: the signer is the workflow itself, on `main`, as
+GitHub vouches for it. Each also carries its SBOM (SPDX) and its build provenance (SLSA), in the registry, next to the image. To check them before they run:
+
+```json
+{
+  "images": {
+    "trust": {
+      "rules": [
+        {
+          "images": "ghcr.io/rudney5000/plugbricks/*",
+          "identity": "https://github.com/rudney5000/plugbricks/.github/workflows/images.yml@refs/heads/main",
+          "issuer": "https://token.actions.githubusercontent.com"
+        }
+      ]
+    }
+  }
+}
+```
+
+By hand, the same: `cosign verify --certificate-identity https://github.com/rudney5000/plugbricks/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/rudney5000/plugbricks/orders-api:0.1.1`.
+The SBOM and the provenance of an image published from now on: `docker buildx imagetools inspect <image> --format '{{ json .SBOM }}'` (and `.Provenance`). They are part of the image index that the signature covers.
+The versions published before signing existed (0.1.1) are signed, and have no SBOM or provenance: what was built then cannot be told after the fact.
 
 ## A new version of a brick
 
