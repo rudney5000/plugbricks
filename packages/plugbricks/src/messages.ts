@@ -88,6 +88,14 @@ export const MESSAGES = {
     "observability.otlp.endpoint names {host}, which inside a container is the container itself and no collector: name the address your collector has on the platform's network (a service name, a host name), or host.docker.internal for one on this machine",
   OBSERVABILITY_NOTHING:
     "observability: traces and metrics are both false, so nothing would be sent; remove the field, or leave one of them on",
+  UPGRADE_VERSION_NOT_NEWER:
+    'the brick "{name}" at {version} is not newer than the installed {installed}: an upgrade raises "version" (semver) in its plugin.json',
+  UPGRADE_CAPABILITY_DROPPED:
+    'the new "{brick}" no longer provides "{capability}", which {consumers} require: keep providing it, or remove those bricks first',
+  UPGRADE_VOLUME_DROPPED:
+    'the new "{brick}" no longer has the volume {volume}: an upgrade keeps every volume, and its data would be left behind; keep it, or run "plugbricks remove {brick}" (the volume is retained) and "plugbricks add" the new version',
+  UPGRADE_BREAKING:
+    'upgrading "{brick}" breaks {count} thing(s) for the clients of the router: {changes}; keep them, or pass --allow-breaking when the break is meant',
   IMPORT_FILE_UNREADABLE: "{file} cannot be imported: {detail}",
   SCHEMA_DIFF_FAILED: "the comparison of the two schemas failed: {detail}",
   SCHEMA_DIFF_PROJECT_UNUSABLE: "{which} ({dir}) cannot give its schema: {detail}",

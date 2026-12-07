@@ -98,12 +98,10 @@ function schemaOf(root: string, label: string): string | undefined {
 }
 
 /**
- * What the project at `root` changes for the clients of the router, compared with the project at `baseRoot`. A project with no
- * GraphQL schema has nothing to compare with: nothing breaks when a schema appears, and its disappearance is one breaking change.
+ * The changes from the schema `from` to the schema `to`, either of which may be absent (a platform with no subgraph). Nothing
+ * the base had can break when it had no schema, and a schema that disappears is one breaking change.
  */
-export function schemaDiff(root: string, baseRoot: string): SchemaDiff {
-  const from = schemaOf(baseRoot, "the base");
-  const to = schemaOf(root, "this project");
+export function diffClientSchemas(from: string | undefined, to: string | undefined): SchemaDiff {
   if (from === undefined && to === undefined) return { ...counted([]), note: "neither project serves a GraphQL schema" };
   if (from === undefined) return { ...counted([]), note: "the base serves no GraphQL schema: nothing it had can break" };
   if (to === undefined) {
@@ -116,4 +114,9 @@ export function schemaDiff(root: string, baseRoot: string): SchemaDiff {
     ]);
   }
   return counted(diffSchemas(from, to));
+}
+
+/** What the project at `root` changes for the clients of the router, compared with the project at `baseRoot`. */
+export function schemaDiff(root: string, baseRoot: string): SchemaDiff {
+  return diffClientSchemas(schemaOf(baseRoot, "the base"), schemaOf(root, "this project"));
 }
