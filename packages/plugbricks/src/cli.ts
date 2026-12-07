@@ -30,6 +30,7 @@ import { exportRover } from "./router-none.js";
 import { schemaDiff } from "./schema-diff.js";
 import { rotateSecret } from "./rotate.js";
 import { backup, restore, writeBackupKey } from "./backup.js";
+import { findInCatalogues, isOciReference, pullBrick, pushBrick, type PulledBrick } from "./brick-oci.js";
 import { liveStatusText } from "./live.js";
 import { startAdmin } from "./admin/server.js";
 import { platformOidcIssuer } from "./plan.js";
@@ -72,8 +73,11 @@ Commands:
   init [--name <name>]   Create platform.json, platform.lock and .platform/bricks/ here
   add <name>             Install the brick bricks/<name> of this project (or the folder <name> here)
   add <path>             Install the brick at <path> (a directory with a plugin.json)
+  add oci://<registry>/<path>:<version>
+                         Install a brick of a registry, and record the digest pulled (D62); a <name> that bricks/ does not
+                         hold, or <name>@<version>, is looked for in the catalogues of platform.json
                          Either way, what it needs from bricks/ is proposed first (--yes: add it without asking)
-  upgrade <brick> [<name or path>] [--allow-breaking] [--dry-run]
+  upgrade <brick> [<name, path or oci:// reference>] [--allow-breaking] [--dry-run]
                          Replace the installed <brick> by a newer version (bricks/<brick> by default), keeping its volumes and
                          secrets: refused if it breaks the clients of the router, drops a capability or a volume (D60)
   import <supergraph.yaml>
@@ -82,6 +86,9 @@ Commands:
   create <name> --kind api|web [--lang node|python|go] [--image <ref>]
                          Write a new brick <name>-api or <name>-web in bricks/ and its code in services/, and add it
   remove <name>          Uninstall a brick
+  brick push <dir> oci://<registry>/<path>/<name>[:<version>] [--json]
+                         Publish the brick of <dir> to a registry, as an OCI artifact tagged with its version (D62): the
+                         registry's credentials are those of platform.json's registries, or docker login's
   enable <name>          Deploy an installed brick again (it was disabled)
   disable <name>         Stop deploying an installed brick; its volumes and secrets are kept
   status [--json]        Show installed bricks, capabilities and retained volumes
@@ -296,7 +303,7 @@ export function main(argv: string[], io: Io): number {
       }
     };
     if (values.name !== undefined) optionFor("name", "init");
-    if (values.json !== undefined) optionFor("json", "status", "secrets", "backup", "restore", "check", "schema", "verify");
+    if (values.json !== undefined) optionFor("json", "status", "secrets", "backup", "restore", "check", "schema", "verify", "brick");
     if (values.runtime !== undefined)
       optionFor(
         "runtime",
@@ -471,6 +478,49 @@ export function main(argv: string[], io: Io): number {
       }
     }
 
+    /** What add prints of a brick it installed; `source` when it came from a registry (D62). */
+    function added(r: ReturnType<typeof addBrick>, source?: string) {
+      if (r.status === "unchanged") io.stdout(`${r.name} ${r.version} is already installed; nothing changed`);
+      else io.stdout(`Added ${r.name} ${r.version}${source ? ` from ${source}` : ""}`);
+      for (const v of r.reattachedVolumes) io.stdout(`  re-attached retained volume ${vol(v)}`);
+      for (const v of r.cancelledDeletions) io.stdout(`  cancelled the pending deletion of volume ${vol(v)}`);
+      for (const dep of r.missingDependencies) {
+        io.stdout(`  dependency "${dep}" is not installed; ${r.name} will not work without it`);
+      }
+      if (r.inClear) {
+        io.stdout(`  ${r.name} is called over http at ${r.inClear}: its requests and answers travel in clear (D33)`);
+      }
+      if (r.openApi) {
+        io.stdout(
+          `  ${r.name} serves GraphQL and requires oidc but has no "authorization" block: with an oidc provider, any valid token can call it`,
+        );
+      }
+      if (r.notice) io.stdout(`  ${r.notice}`);
+    }
+
+    /**
+     * The brick an argument names in a registry (D62), pulled: an oci:// reference, a name@version of a catalogue, or a
+     * name that neither bricks/ nor this folder holds and a catalogue does. Undefined for a folder: bricks/ first, offline.
+     */
+    function fromRegistry(arg: string): { brick: PulledBrick; name?: string } | undefined {
+      const ociDeps = { exec: io.runtime?.exec };
+      if (isOciReference(arg)) return { brick: pullBrick(root, arg, ociDeps) };
+      const at = /^(.+)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(arg);
+      const name = at ? at[1] : arg;
+      if (!isBrickName(name)) return undefined;
+      if (!at) {
+        if (!(readProject(root).platform.catalogues ?? []).length) return undefined;
+        try {
+          brickByName(root, name, io.cwd);
+          return undefined;
+        } catch (e) {
+          if (!(e instanceof PlugbricksError) || e.code !== "BRICK_NOT_IN_FOLDER") throw e;
+        }
+      }
+      const ref = findInCatalogues(root, name, at?.[2], ociDeps);
+      return { brick: pullBrick(root, ref, ociDeps), name };
+    }
+
     function run(command: string): number {
       switch (command) {
         case "init": {
@@ -483,27 +533,37 @@ export function main(argv: string[], io: Io): number {
           only(1, "a brick name or path");
           // A name is a brick of the project's bricks/ folder, or a folder of that name here (D25); a path is relative
           // to where the user typed the command, not to --dir.
+          // A reference oci://… is a brick of a registry, and so is a name that bricks/ does not hold but a catalogue of
+          // platform.json does, or a name@version (D62): pulled into a folder of this user's, then added like a folder.
           const arg = args[0];
-          const byName = isBrickName(arg) ? brickByName(root, arg, io.cwd) : undefined;
-          const dir = byName ? byName.dir : resolve(io.cwd, arg);
-          addNeeds(arg, dir);
-          const r = addBrick(root, dir, { byName: byName?.byName });
-          if (r.status === "unchanged") io.stdout(`${r.name} ${r.version} is already installed; nothing changed`);
-          else io.stdout(`Added ${r.name} ${r.version}`);
-          for (const v of r.reattachedVolumes) io.stdout(`  re-attached retained volume ${vol(v)}`);
-          for (const v of r.cancelledDeletions) io.stdout(`  cancelled the pending deletion of volume ${vol(v)}`);
-          for (const dep of r.missingDependencies) {
-            io.stdout(`  dependency "${dep}" is not installed; ${r.name} will not work without it`);
+          const pulled = fromRegistry(arg);
+          try {
+            const byName = pulled ? undefined : isBrickName(arg) ? brickByName(root, arg, io.cwd) : undefined;
+            const dir = pulled ? pulled.brick.dir : byName ? byName.dir : resolve(io.cwd, arg);
+            addNeeds(arg, dir);
+            const r = addBrick(root, dir, pulled ? { byName: pulled.name, source: pulled.brick.source } : { byName: byName?.byName });
+            added(r, pulled?.brick.source);
+          } finally {
+            pulled?.brick.remove();
           }
-          if (r.inClear) {
-            io.stdout(`  ${r.name} is called over http at ${r.inClear}: its requests and answers travel in clear (D33)`);
+          return 0;
+        }
+        case "brick": {
+          // Publishing a brick to a registry (D62): the platform team's command, outside any platform.
+          if (args[0] !== "push")
+            throw usage("USAGE_INVALID_OPTION", "", {
+              detail: 'the brick command has one subcommand: "plugbricks brick push <dir> oci://<registry>/<path>/<name>[:<version>]"',
+            });
+          if (args.length < 3)
+            throw usage("USAGE_MISSING_ARGUMENT", "", { command: "brick push", argument: "a brick folder and a reference" });
+          if (args.length > 3) throw usage("USAGE_UNEXPECTED_ARGUMENT", "", { command: "brick push", argument: args[3] });
+          const r = pushBrick(root, resolve(io.cwd, args[1]), args[2], { exec: io.runtime?.exec });
+          if (values.json) io.stdout(JSON.stringify(r, null, 2));
+          else {
+            io.stdout(`Pushed ${r.name} ${r.version} (${r.bytes} bytes)`);
+            io.stdout(`  ${r.reference}`);
+            io.stdout(`  plugbricks add ${r.reference.replace(/@sha256:.*$/, "")} installs it, and records its digest`);
           }
-          if (r.openApi) {
-            io.stdout(
-              `  ${r.name} serves GraphQL and requires oidc but has no "authorization" block: with an oidc provider, any valid token can call it`,
-            );
-          }
-          if (r.notice) io.stdout(`  ${r.notice}`);
           return 0;
         }
         case "upgrade": {
@@ -513,9 +573,20 @@ export function main(argv: string[], io: Io): number {
           // Where the new version is: a folder name of bricks/ or here, or a path relative to where the command was typed. By
           // default the brick's own folder in bricks/, which is what a new version is written over.
           const arg = args[1] ?? brick;
-          const byName = isBrickName(arg) ? brickByName(root, arg, io.cwd) : undefined;
-          const dir = byName ? byName.dir : resolve(io.cwd, arg);
-          const r = upgradeBrick(root, brick, dir, { allowBreaking: values["allow-breaking"], dryRun: values["dry-run"] });
+          // Or a brick of a registry, by its reference (D62).
+          const pulled = isOciReference(arg) ? pullBrick(root, arg, { exec: io.runtime?.exec }) : undefined;
+          let r: ReturnType<typeof upgradeBrick>;
+          try {
+            const byName = pulled ? undefined : isBrickName(arg) ? brickByName(root, arg, io.cwd) : undefined;
+            const dir = pulled ? pulled.dir : byName ? byName.dir : resolve(io.cwd, arg);
+            r = upgradeBrick(root, brick, dir, {
+              allowBreaking: values["allow-breaking"],
+              dryRun: values["dry-run"],
+              ...(pulled ? { source: pulled.source } : {}),
+            });
+          } finally {
+            pulled?.remove();
+          }
           if (r.status === "unchanged") {
             io.stdout(`${r.name} ${r.to} is already installed; nothing changed`);
             return 0;

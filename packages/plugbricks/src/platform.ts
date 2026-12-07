@@ -59,6 +59,8 @@ export interface Platform {
   router?: { port?: number; image?: string } & RouterAccessSettings & RouterNoneSettings;
   /** The registries pulled from with credentials, and the name of each one's credentials in .secrets/registries/ (D51). */
   registries?: Record<string, { secret?: string }>;
+  /** OCI repositories where `add <name>` finds a brick that bricks/ does not hold (D62). */
+  catalogues?: string[];
   /** Kubernetes: an existing namespace to use as it is, and the prefix "<name>-" on every runtime name (D52). */
   kubernetes?: {
     namespace?: string;
@@ -319,7 +321,7 @@ export function brickIntegrity(dir: string, brick: string): string {
   return `sha256-${h.digest("hex")}`;
 }
 
-interface Manifest {
+export interface Manifest {
   name: string;
   version: string;
   notice?: string;
@@ -732,6 +734,7 @@ export function contractRefresh(root: string, brick: string): ContractRefresh {
   const copy = join(project.root, BRICKS_DIR, brick);
   // The copy is what the lock says, or nothing is built on it.
   if (!existsSync(copy) || brickIntegrity(copy, brick) !== entry.integrity) fail("BRICK_MODIFIED", { brick });
+  if (entry.source.startsWith("oci://")) fail("DEV_BRICK_FROM_REGISTRY", { brick, source: entry.source });
   const from = resolve(project.root, entry.source.endsWith(".json") ? dirname(entry.source) : entry.source);
   if (!existsSync(join(from, "plugin.json"))) fail("BRICK_NOT_FOUND", { path: entry.source });
   const integrity = brickIntegrity(from, brick);
@@ -907,8 +910,27 @@ function loadBrick(
 ): { raw: unknown; m: Manifest; brickDir: string; shown: string; integrity: string } {
   const target = resolve(project.root, brickPath);
   const manifestFile = target.endsWith(".json") ? target : join(target, "plugin.json");
-  const brickDir = dirname(manifestFile);
   const shown = portableRelative(project.root, manifestFile) || manifestFile.split(path.sep).join("/");
+  return checkBrick(manifestFile, shown, byName);
+}
+
+/**
+ * A brick's folder read and checked as `add` reads it, outside any platform: what `brick push` sends (D62). `shown` is how
+ * its plugin.json is named in a message.
+ */
+export function readBrickFolder(
+  dir: string,
+  shown = join(dir, "plugin.json"),
+): { raw: unknown; m: Manifest; brickDir: string; shown: string; integrity: string } {
+  return checkBrick(join(dir, "plugin.json"), shown);
+}
+
+function checkBrick(
+  manifestFile: string,
+  shown: string,
+  byName?: string,
+): { raw: unknown; m: Manifest; brickDir: string; shown: string; integrity: string } {
+  const brickDir = dirname(manifestFile);
   if (!existsSync(manifestFile) || !statSync(manifestFile).isFile()) fail("BRICK_NOT_FOUND", { path: shown });
 
   const raw = readJson(manifestFile, shown);
@@ -959,7 +981,7 @@ function lockedEntry(m: Manifest, source: string, integrity: string, capabilitie
  * `brickPath` is a brick directory or its plugin.json, absolute or relative to `root`. With `byName` (D25), the brick
  * was asked for by that name, and its manifest must carry it (BRICK_NAME_MISMATCH).
  */
-export function addBrick(root: string, brickPath: string, options: { byName?: string } = {}): AddResult {
+export function addBrick(root: string, brickPath: string, options: { byName?: string; source?: string } = {}): AddResult {
   const project = readProject(root);
   const { raw, m, brickDir, integrity } = loadBrick(project, brickPath, options.byName);
 
@@ -991,7 +1013,8 @@ export function addBrick(root: string, brickPath: string, options: { byName?: st
     );
   if (conflicts.length) throw new PlugbricksError(conflicts);
 
-  const source = brickSource(project.root, brickDir, m.name);
+  // A brick of a registry (D62) is recorded by its reference and digest; a folder, by its path.
+  const source = options.source ?? brickSource(project.root, brickDir, m.name);
 
   // An optional requirement (D19) needs no provider now: the plan wires it once there is one.
   const mandatory = Object.keys(m.requires ?? {}).filter((cap) => !m.requires![cap].optional);
@@ -1133,7 +1156,7 @@ export function upgradeBrick(
   root: string,
   name: string,
   brickPath: string,
-  options: { allowBreaking?: boolean; dryRun?: boolean } = {},
+  options: { allowBreaking?: boolean; dryRun?: boolean; source?: string } = {},
 ): UpgradeResult {
   const project = readProject(root);
   const { lock, platform } = project;
@@ -1180,7 +1203,7 @@ export function upgradeBrick(
       refusals.push(issue("PROVIDER_DISABLED", `/requires/${cap}`, { capability: cap, provider }));
     }
   }
-  const entry = lockedEntry(m, brickSource(project.root, brickDir, name), integrity, lock.capabilities);
+  const entry = lockedEntry(m, options.source ?? brickSource(project.root, brickDir, name), integrity, lock.capabilities);
   const kept = new Set(entry.volumes.map((v) => `${v.service}/${v.name}`));
   for (const v of installed.volumes.filter((v) => !kept.has(`${v.service}/${v.name}`))) {
     refusals.push(

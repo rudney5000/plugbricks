@@ -31,6 +31,11 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - `add` installs a brick by name from `bricks/` or by path (D25), and proposes what it needs, asking before it adds
   anything; `--yes` for a script (D26). `remove`, `enable` and `disable` refuse what would break another brick
   (D14, D21).
+- Bricks in an OCI registry (D62): `brick push <dir> oci://<registry>/<path>/<name>` publishes a brick as an OCI
+  artifact tagged with its version, the same bytes for the same brick; `add oci://…:<version>` installs it and records
+  the digest it pulled, and `add <name>` (or `<name>@<version>`) finds a brick that `bricks/` does not hold in the
+  `catalogues` of `platform.json`. The registry's credentials are those of `registries` or the machine's `docker login`;
+  nothing to install (no `oras`).
 - `create <name> --kind api|web` writes a new GraphQL subgraph or web brick, with its code and its image recipe in
   `services/` (D28); `--lang python` or `--lang go` writes the API in that language (D38, D39).
 

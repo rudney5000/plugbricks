@@ -145,6 +145,12 @@
         }
       }
     },
+    "catalogues": {
+      "type": "array",
+      "description": "Where `plugbricks add <name>` finds a brick that is not in the project's bricks/ folder (D62): OCI repositories, such as oci://harbor.example.com/bricks, under which each brick is pushed by `plugbricks brick push` at <catalogue>/<name>:<version>. A name is looked for in every catalogue, and refused when more than one holds it. The credentials are those of `registries` for that host, or the machine's docker login.",
+      "items": { "type": "string", "pattern": "^oci://[^/@]+/[a-z0-9._/-]+$" },
+      "uniqueItems": true
+    },
     "registries": {
       "type": "object",
       "description": "The registries the platform's images are pulled from with credentials (D51), keyed by host (with its port). The credentials are never here: they are in .secrets/registries/<secret>.env, as a username= line and a password= line. Kubernetes: one kubernetes.io/dockerconfigjson Secret per registry, and imagePullSecrets on every pod that pulls from it. Docker Compose: the machine's own docker login, which doctor checks.",
@@ -498,7 +504,7 @@
           "source": {
             "type": "string",
             "minLength": 1,
-            "description": "Directory the brick was added from, relative to this file, with / separators."
+            "description": "Directory the brick was added from, relative to this file, with / separators; or, for a brick of a registry (D62), its reference with the digest pulled: oci://<registry>/<path>:<version>@sha256:<digest>."
           },
           "enabled": {
             "type": "boolean",
