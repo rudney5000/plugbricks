@@ -35,6 +35,7 @@ The guide is in [`docs/guide/`](docs/guide/getting-started.md), and the same fil
 | [Writing a brick](docs/guide/bricks.md)                       | the manifest, field by field; web pages                             |
 | [Databases, queues and tokens](docs/guide/capabilities.md)    | `postgres`, `rabbitmq`, `nats`, `redis`, `seaweedfs`, `keycloak`     |
 | [Existing services](docs/guide/existing-services.md)          | a subgraph that runs elsewhere, gRPC, REST                          |
+| [Coming from Apollo](docs/guide/from-apollo.md)               | `import` a federation, what the router's configuration becomes      |
 | [Running a platform](docs/guide/running.md)                   | `up`, `status --runtime`, `doctor`, Kubernetes, `export`            |
 | [The admin](docs/guide/admin.md)                              | the local web interface                                             |
 | [Known limits](docs/guide/limits.md)                          | what it does not do                                                 |

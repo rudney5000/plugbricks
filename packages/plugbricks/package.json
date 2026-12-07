@@ -60,7 +60,8 @@
     "@wundergraph/cosmo-shared": "0.50.3",
     "ajv": "8.20.0",
     "graphql": "16.15.0",
-    "openid-client": "6.9.1"
+    "openid-client": "6.9.1",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
