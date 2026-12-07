@@ -98,6 +98,13 @@ describe("tools.json", () => {
     expect(readFileSync(new URL("../templates/api/service/Dockerfile.tmpl", import.meta.url), "utf8")).toContain(`FROM node:${node.tag}`);
   });
 
+  it("registry (D62): the CNCF registry bricks are pushed to and pulled from in e2e-compose-core, pinned by digest", () => {
+    const r = images.registry;
+    expect(r.reference).toBe(`${r.repository}:${r.tag}@${r.digest}`);
+    expect(r.tag).toMatch(/^3\.\d+\.\d+$/);
+    expect(r.digest).toBe("sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469");
+  });
+
   it("External Secrets Operator (D54): a release manifest pinned by sha256, its image by digest, a version that serves the API rendered", () => {
     const m = file.manifests["external-secrets"];
     expect(m.url).toBe(`https://github.com/external-secrets/external-secrets/releases/download/${m.version}/external-secrets.yaml`);

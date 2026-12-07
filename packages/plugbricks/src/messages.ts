@@ -117,6 +117,8 @@ export const MESSAGES = {
   TRUST_PATH_INVALID: 'images.trust.{field} "{path}" must be a path inside the project, written with "/" and with no ".."',
   TRUST_REQUIRED_WITHOUT_RULES: "images.trust.required is on and no rule says who must have signed what: every image would be refused",
   TRUST_RULE_INVALID: "images.trust rule {index}: {reason}",
+  TRUST_BRICK_REFUSED:
+    "the brick {reference} is not verified ({status}): {detail}; images.trust.required is on, so it was not installed (D62)",
   TRUST_IMAGE_REFUSED: "the image {image} is not verified ({status}): {detail}; images.trust.required is on, so nothing was started",
   SCHEMA_DIFF_FAILED: "the comparison of the two schemas failed: {detail}",
   SCHEMA_DIFF_PROJECT_UNUSABLE: "{which} ({dir}) cannot give its schema: {detail}",
@@ -263,6 +265,18 @@ export const MESSAGES = {
   // add
   BRICK_NOT_FOUND: "no plugin.json found at {path}",
   BRICK_NOT_IN_FOLDER: 'no brick named "{name}" in {folder}: {detail}',
+  OCI_REFERENCE_INVALID: '"{reference}" is not a brick reference: {detail}; write oci://<registry>/<path>[:<version>][@sha256:<digest>]',
+  OCI_FAILED: "could not {action} {reference}: {detail}",
+  OCI_BRICK_INVALID: "{reference} holds no brick plugbricks can install: {detail}",
+  BRICK_REPOSITORY_NOT_NAME:
+    '{reference} ends with "{last}", and the brick is {brick}: a brick is pushed under its own name, so that a catalogue finds it by that name',
+  BRICK_TAG_NOT_VERSION:
+    "the tag {tag} is not the version of {brick} ({version}): a brick's tag is its version, so that a catalogue finds its versions; leave the tag out, or change the version in plugin.json",
+  CATALOGUE_BRICK_NOT_FOUND: 'no catalogue holds the brick "{name}": {detail}',
+  CATALOGUE_AMBIGUOUS:
+    'the brick "{name}" is in more than one catalogue ({found}): add it by its reference to say which one, such as plugbricks add {example}',
+  DEV_BRICK_FROM_REGISTRY:
+    "{brick} was added from a registry ({source}): dev refreshes a brick from its folder; add it from the folder where it is written to develop it",
   BRICK_NAME_AMBIGUOUS: 'both {folder}{name} and the folder "{name}" here hold a brick; write ./{name} or {folder}{name} to say which one',
   BRICK_CREATE_INVALID_NAME:
     '"{name}" cannot name a brick created with --kind {kind}: use lowercase letters, digits and "-", starting with a letter, 40 characters at most with the suffix',

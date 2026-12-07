@@ -106,6 +106,8 @@ export type TrustStatus = "verified" | "failed" | "unlisted" | "error";
 
 export interface TrustResult {
   image: string;
+  /** For a brick of a registry (D62): its name; `image` is then the artifact, by its digest. */
+  brick?: string;
   status: TrustStatus;
   /** What the check says: who signed, or why it did not pass. */
   detail: string;

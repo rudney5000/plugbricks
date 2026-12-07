@@ -225,7 +225,7 @@ What plugbricks needs so that a company runs it, not only a developer on a lapto
 code does today (each decision says where it was checked): every item is a **proposed** decision, D51 to D64, with its
 recommendation and the questions that are the owner's. None starts before its decision is accepted; D51 and D52 were
 accepted and implemented on 2026-11-29, D63, D53, D54 (stage 1) and D55 (stage 1) on 2026-12-04, D56 (stage 1) and D57 (stage 1) on 2026-12-05, D57 (stages 2 and 3) on 2026-12-06;
-D59 was accepted on 2026-12-05, its stages 1 to 4 implemented on 2026-12-06 and stage 5 on 2026-12-07.
+D59 was accepted on 2026-12-05, its stages 1 to 4 implemented on 2026-12-06 and stage 5 on 2026-12-07; D62 was accepted on 2026-12-08, its four stages implemented the same day.
 
 Today plugbricks is good for starting, developing and demonstrating a federated platform: one command gives the
 services, the router, tokens and roles, and checks between them. What a company asks in addition, and what is missing:
@@ -234,7 +234,7 @@ services, the router, tokens and roles, and checks between them. What a company 
 | --- | --- | --- |
 | Pull from its own registry, through its mirror | done (D51, accepted and implemented on 2026-11-29): `registries`, `images.mirror`, `router.image` | D51 |
 | Run with the rights of one namespace | done (D52, accepted and implemented on 2026-11-29): `kubernetes.namespace`, `--namespace` | D52 |
-| Run behind its proxy and its certificate authority | done at run time (D63, accepted and implemented on 2026-12-04): `network.proxy`, `network.caCertificates`; left: what `create` builds | D63 |
+| Run behind its proxy and its certificate authority | done (D63, accepted and implemented on 2026-12-04, the images `create` builds on 2026-12-05): `network.proxy`, `network.caCertificates` | D63 |
 | One platform for development, staging and production | done for what `platform.json` holds (D53, accepted and implemented on 2026-12-04): `environments/<name>.json`, `--env`; left: the values of D54 and D57 | D53 |
 | Secrets in a vault, rotated | done on Kubernetes for a Secret the company creates (D54, accepted and implemented on 2026-12-04): `kubernetes.secret`, `secrets list`, the `ExternalSecret` that fills it, and `secrets rotate` (2026-12-05); left: SOPS | D54 |
 | Its own database, object storage, cache, identity provider | done for a database, a cache or a bucket that the company runs and describes (D55, accepted and implemented on 2026-12-04): `bricks.<name>.external`; left: plugbricks creating the role and the database, and an identity provider | D55 |
@@ -244,7 +244,7 @@ services, the router, tokens and roles, and checks between them. What a company 
 | Backups that are restored | stage 1 done (D59, 2026-12-06): `backup` and `restore` with the provider's own commands (the example `postgres`), into a local folder restricted to you; stage 2 (2026-12-06): age encryption with the recipients an environment names; stage 3: `--keep` for a backup run by cron or a timer; stage 4: an S3 bucket, encrypted only; stage 5 (2026-12-07): a CronJob in the cluster that sends to the bucket; left: SeaweedFS | D59 |
 | Changes reviewed: breaking schema changes, upgrades, a CI check | done (D60, accepted and implemented on 2026-12-07): `schema diff` and `check`, offline, on the schema the clients see; `upgrade` (stage 2) | D60 |
 | Images it can trust | done (D61, accepted and implemented on 2026-12-07): `images.trust`, `plugbricks verify`, `up` and `doctor` check signatures with cosign; the images workflow signs the published images with no key, with an SBOM and a provenance (first run on `main`); left: verifying the attestations | D61 |
-| A catalogue of validated bricks for every team | folders copied into each project | D62 |
+| A catalogue of validated bricks for every team | done (D62, accepted and implemented on 2026-12-08): `brick push` to an OCI registry, `add oci://…` with the digest recorded, `catalogues` for `add <name>`, `upgrade` to the next version of the repository, the signatures checked by `images.trust` | D62 |
 | A contract, a compatibility matrix, support, no Node prerequisite | 0.x, one maintainer, Node 22 | D64 |
 | Come from Apollo, or keep Apollo Router | `import` of a `supergraph.yaml` and a migration guide (D66, accepted and implemented on 2026-12-07); keeping one's Apollo Router with `router.kind: "none"` and `export rover` (D67, accepted and implemented on 2026-12-07); the router is Cosmo's (D65 was studied on 2026-12-07 and is not recommended for now: without a licence Apollo's router cannot check the token or the rules per field, and D67 already keeps one's own) | D65, D66, D67 |
 
@@ -254,10 +254,10 @@ A phase starts when the decisions of the one before are accepted; inside a phase
 
 | Phase | What it gives | Decisions | Why in this order |
 | --- | --- | --- | --- |
-| **E1. Unblock** | It installs and pulls inside a company network | D51 registries (done), D52 namespace (done), D63 proxies and authorities (done at run time; the `create` templates at build time are left) | Small, and without them nothing else can be tried there |
+| **E1. Unblock** | It installs and pulls inside a company network | D51 registries (done), D52 namespace (done), D63 proxies and authorities (done) | Small, and without them nothing else can be tried there |
 | **E2. Run in production** | A platform a company can put in front of users | D53 environments (done), D54 secrets (stage 1 done), D55 external providers (stage 1 done), D56 TLS and entry point (stages 1 and 2 done), D57 Kubernetes (done), D59 backups (stages 1 to 5 done) | D53 is done: the others are values per environment, and join its overlay |
 | **E3. Operate it** | Seeing it run, and changing it safely | D58 observability (stages 1 and 2 done), D60 (done) schema evolution and the CI check | Needs E2's environments to be worth it |
-| **E4. Scale and trust** | Many teams, an audited supply chain, a stable product | D61 signatures and SBOM, D62 brick catalogue, D64 product contract | 1.0 (D64) closes the phase |
+| **E4. Scale and trust** | Many teams, an audited supply chain, a stable product | D61 signatures and SBOM (done), D62 brick catalogue (done), D64 product contract | 1.0 (D64) closes the phase |
 | **EA. Coming from Apollo** | A team on Apollo Federation adopts plugbricks without starting over | D66 import (done), D65 Apollo Router as the router (a study first), D67 no router (done) | Beside E1 to E4, not after them: D66 builds on D33 and can come first; D65 starts with its study; D67 needs D53's addresses |
 
 ### What stays out

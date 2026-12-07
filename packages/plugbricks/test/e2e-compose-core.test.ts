@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import { get, through, until } from "./helpers/graphql.js";
 import { exampleImage } from "./helpers/images.js";
 import { amzDate, signature } from "../src/s3.js";
 import { decryptFile, encryptFile, generateIdentity, identitiesOf } from "../src/age.js";
+import { ensureSecretsDir } from "../src/secrets.js";
 import {
   buildExampleApis,
   cli,
@@ -816,5 +817,93 @@ describe("backup and restore (D59)", () => {
       }
     },
     600_000,
+  );
+
+  it.skipIf(!ready)(
+    `pushes a brick to the CNCF registry with a password, and adds it from there by name, with the digest recorded (D62)${why}`,
+    () => {
+      const tools = JSON.parse(readFileSync(join(pkg, "../../tools.json"), "utf8"));
+      const image = tools.images.registry.reference as string;
+      const name = "pbtest-brick-oci";
+      const port = 14114;
+      const host = `127.0.0.1:${port}`;
+      const container = `${name}-registry`;
+      // htpasswd with bcrypt, as the registry reads it: user "ci", password "ci-push-only".
+      const htpasswd = "ci:$2a$05$jyxdnnmFbjBBIfy5Dm6EOuLHEjtUS8qeHo6EU48feqlaQ2icBOPJq";
+      spawnSync("docker", ["rm", "--force", container], { encoding: "utf8" });
+      const started = spawnSync(
+        "docker",
+        [
+          "run",
+          "--detach",
+          "--name",
+          container,
+          "--publish",
+          `${host}:5000`,
+          "--env",
+          `HTPASSWD=${htpasswd}`,
+          "--env",
+          "REGISTRY_AUTH=htpasswd",
+          "--env",
+          "REGISTRY_AUTH_HTPASSWD_REALM=ci",
+          "--env",
+          "REGISTRY_AUTH_HTPASSWD_PATH=/tmp/htpasswd",
+          "--entrypoint",
+          "sh",
+          image,
+          "-c",
+          'printf "%s\\n" "$HTPASSWD" > /tmp/htpasswd && exec registry serve /etc/distribution/config.yml',
+        ],
+        { encoding: "utf8" },
+      );
+      expect(started.status, started.stderr).toBe(0);
+      const saved = process.env.DOCKER_CONFIG;
+      try {
+        const work = project(name, []);
+        // No postgres folder here: the brick comes from the catalogue (a folder of that name would be taken first).
+        rmSync(join(work, "postgres"), { recursive: true, force: true });
+        expect(cli(work, ["init", "--name", name]).code).toBe(0);
+        let answered = false;
+        for (let i = 0; i < 60 && !answered; i++) {
+          answered = spawnSync("docker", ["exec", container, "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5000/"]).status === 0;
+          if (!answered) spawnSync("sleep", ["1"]);
+        }
+        expect(answered, "the registry did not answer").toBe(true);
+
+        // The platform team pushes with its docker login.
+        const docker = join(work, "docker");
+        mkdirSync(docker, { recursive: true });
+        writeFileSync(
+          join(docker, "config.json"),
+          JSON.stringify({ auths: { [host]: { auth: Buffer.from("ci:ci-push-only").toString("base64") } } }),
+        );
+        process.env.DOCKER_CONFIG = docker;
+        const pushed = cli(work, ["brick", "push", join(pkg, "examples/postgres"), `oci://${host}/bricks/postgres`, "--json"]);
+        expect(pushed.code, `${pushed.out}\n${pushed.err}`).toBe(0);
+        const { reference } = JSON.parse(pushed.out) as { reference: string };
+
+        // A team adds it by name from its catalogue, with the platform's credentials (D51) and no docker login.
+        process.env.DOCKER_CONFIG = join(work, "no-docker");
+        const file = join(work, "platform.json");
+        const platform = JSON.parse(readFileSync(file, "utf8"));
+        platform.catalogues = [`oci://${host}/bricks`];
+        platform.registries = { [host]: { secret: "bricks" } };
+        writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+        expect(ensureSecretsDir(work).ok).toBe(true);
+        mkdirSync(join(work, ".secrets/registries"), { recursive: true, mode: 0o700 });
+        writeFileSync(join(work, ".secrets/registries/bricks.env"), "username=ci\npassword=ci-push-only\n");
+        const added = cli(work, ["add", "postgres"]);
+        expect(added.code, `${added.out}\n${added.err}`).toBe(0);
+        expect(JSON.parse(readFileSync(join(work, "platform.lock"), "utf8")).bricks.postgres.source).toBe(reference);
+        const generated = cli(work, ["generate"]);
+        expect(generated.code, `${generated.out}\n${generated.err}`).toBe(0);
+        console.log(`brick push and add: ${reference}`);
+      } finally {
+        if (saved === undefined) delete process.env.DOCKER_CONFIG;
+        else process.env.DOCKER_CONFIG = saved;
+        spawnSync("docker", ["rm", "--force", container], { encoding: "utf8" });
+      }
+    },
+    300_000,
   );
 });

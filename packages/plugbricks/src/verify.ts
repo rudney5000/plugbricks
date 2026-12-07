@@ -1,10 +1,12 @@
-// `plugbricks verify` (D61): the images of this platform, against `images.trust`. Read-only: it asks cosign, which asks the registry,
-// and writes nothing. The images are those the plan names, as they would be pulled (a mirror's included).
+// `plugbricks verify` (D61): the images of this platform, and its bricks of registries (D62), against `images.trust`. Read-only:
+// it asks cosign, which asks the registry, and writes nothing. The images are those the plan names, as they would be pulled (a
+// mirror's included); the bricks, the artifacts by the digest that was pulled.
 import { imagesOf } from "./plan-images.js";
 import { planProject } from "./plan.js";
 import { readProject } from "./platform.js";
 import { defaultExec, k8sPlacement, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
 import { verifyImages, type TrustResult, type TrustSettings } from "./trust.js";
+import { verifyInstalledBricks } from "./brick-oci.js";
 
 export interface VerifyReport {
   /** Absent when platform.json has no images.trust: nothing says who must have signed what. */
@@ -20,7 +22,11 @@ export function verifyProject(root: string, runtime: Runtime, deps: { exec?: Exe
   const trust = project.platform.images?.trust;
   if (!trust) return { results: [], failing: [], ok: true };
   const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, deps.k8s) : {});
-  const results = verifyImages(root, trust, imagesOf(plan), deps.exec ?? defaultExec);
+  // The images, then the bricks of registries by the digest that was pulled (D62, stage 4).
+  const results = [
+    ...verifyImages(root, trust, imagesOf(plan), deps.exec ?? defaultExec),
+    ...verifyInstalledBricks(project, deps.exec ?? defaultExec),
+  ];
   const failing = results.filter(
     (r) => r.status === "failed" || r.status === "error" || (trust.required === true && r.status === "unlisted"),
   );

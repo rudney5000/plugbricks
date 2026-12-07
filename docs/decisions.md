@@ -3508,7 +3508,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D62. Bricks in an OCI registry: a company's catalogue
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E4.
+- **Status:** accepted on 2026-12-08, stages 1 to 4 implemented (below). Accepted with the recommendation put to the
+  owner: OCI artifacts only, no Git repository as a catalogue (a team clones one and adds the folder, as today).
+  Proposed on 2026-11-28. Phase E4.
 - **Context:** a brick comes from a folder: the project's `bricks/` (D25) or a path, copied into `.platform/bricks/`.
   A company wants a platform team to publish validated bricks (a hardened PostgreSQL, the internal S3 of D55, the
   company's identity provider) once, with versions, and every team to add them by name, from the registry it already
@@ -3522,6 +3524,71 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Questions for the owner.** OCI artifacts only, or also a plain Git repository as a catalogue?
 - **Verify before code:** the artifact support of Harbor and GitLab for a custom media type, and a library to push and
   pull without the `oras` binary.
+- **What was verified (2026-12-08).** GitLab's registry refuses a media type it does not know: each one is added on
+  its side (Flux, Falco), so a custom config or layer type would be refused there. The form of OCI 1.1 for an artifact
+  (an empty config `application/vnd.oci.empty.v1+json`, the type in `artifactType`, a layer of the standard type) is the
+  one of BuildKit's attestations, which GitLab takes since 18.6 according to a third party's table, not GitLab's own
+  notes. Harbor classifies an artifact type it does not know as `UNKNOWN`; no setting that refuses or admits one was
+  found. Both stay **not verified**; the CNCF registry (Distribution 3.1.3) is tested in CI. No library: the Distribution
+  API is small enough to speak with Node alone, as `s3.ts` speaks S3 (D59) and `age.ts` age.
+- **Stages.** 1: `brick push` and `add oci://…`, with the digest recorded. 2: `catalogues` in `platform.json`, for
+  `add <name>`. 3: `upgrade <brick>` takes the next tag of its repository (D60). 4: the bricks are
+  signed and checked like the images (D61).
+- **Stages 1 and 2, as built (2026-12-08).**
+  - **The artifact.** An OCI 1.1 image manifest with `artifactType: application/vnd.plugbricks.brick.v1`, the empty
+    config, and one layer of type `application/vnd.oci.image.layer.v1.tar+gzip`: the files `add` copies and hashes
+    (`listBrickFiles`), with the line endings it writes, in sorted order, ustar headers with no owner and no time, a mode
+    of 644 or 755, and gzip's operating system byte set to "unknown". The same brick gives the same bytes on Linux and
+    Windows, so pushing it again gives the same digest. Annotations: the brick's name and version.
+  - **`plugbricks brick push <dir> oci://<registry>/<path>/<name>[:<version>]`.** The folder is checked as `add` checks
+    it; the tag is the manifest's `version` and the last segment of the path its `name` (`BRICK_TAG_NOT_VERSION`,
+    `BRICK_REPOSITORY_NOT_NAME`), so that a catalogue finds a brick by name and version. A blob the registry has already
+    is not sent again. It prints the reference with the digest, and `--json` gives it.
+  - **`add oci://…`.** The reference names a version or a digest. The manifest is read, its digest computed from the
+    bytes received (a reference with a digest gets those bytes or nothing), its `artifactType` and its single layer
+    checked, the layer's digest and size compared before it is unpacked. The archive holds plain files with paths inside
+    the brick only: a link, a device, an absolute path, `..`, a file twice or no `plugin.json` is refused
+    (`OCI_BRICK_INVALID`). The files are unpacked into a folder of this user's, added as a folder is, and the folder
+    removed. `platform.lock` and `platform.json` record `oci://…:<version>@sha256:<digest>` as the brick's `source`; the
+    copy in `.platform/bricks/` and its integrity hash are those of a folder, so nothing after `add` needs the network.
+    `upgrade <brick> oci://…` takes a reference as well. `dev` refuses a brick of a registry (`DEV_BRICK_FROM_REGISTRY`):
+    it refreshes a brick from its folder.
+  - **`catalogues`** in `platform.json`: OCI repositories without tag. A name that neither `bricks/` nor the folder
+    where the command is typed holds is looked for at `<catalogue>/<name>` in each, through the tags list (every page);
+    the highest version that is not a pre-release is taken, or the one of `<name>@<version>`. Two catalogues that hold
+    it: refused (`CATALOGUE_AMBIGUOUS`), as D25 never picks one of two folders. None: `CATALOGUE_BRICK_NOT_FOUND`, with
+    what each catalogue holds. The local folders come first, so a project without catalogues, or a name that `bricks/`
+    holds, never reaches the network. What a brick needs is proposed from `bricks/` only (D26).
+  - **The client.** `src/oci.ts`, a child Node process as `s3.ts` (plugbricks runs synchronously): the operation and the
+    credentials on its standard input, never on a command line (D6). It answers the registry's challenge, Bearer (a token
+    for the scope asked, again when a push asks for more) or Basic; it follows a blob's redirect to the registry's
+    storage without the credentials on another host; it trusts the authorities of `network.caCertificates` (D63). https
+    everywhere, http on this machine only. A manifest over 4 MiB or a layer over 64 MiB is not downloaded.
+  - **The credentials.** Those the platform names in `registries` (D51, `.secrets/registries/<secret>.env`) first, then
+    the machine's `docker login`: `config.json`'s `auths`, or the credential helper it names (`credHelpers`,
+    `credsStore`), asked with Docker's protocol. An identity token (an OAuth refresh token) is not exchanged: the
+    registry is asked without credentials.
+  - **Tested.** A registry of the tests (`test/helpers/fake-registry.ts`) asks for a Bearer token with a scope per
+    request, sends blobs through a redirect, pages its tags and can send a manifest that is not the one its digest names;
+    e2e-compose-core pushes to the CNCF registry with a password and adds the brick by name from it.
+- **Stage 3, as built (2026-12-08).** `upgrade <brick>` for a brick added from a registry reads the tags of the
+  repository its `source` names, and takes the highest version above the installed one that is not a pre-release; none:
+  "the latest version", nothing changed. `upgrade <brick> <version>` takes that tag of the same repository, a
+  pre-release included (`CATALOGUE_BRICK_NOT_FOUND` when it is not there). The pulled brick then goes through D60's
+  checks (breaking schema changes, a capability or a volume dropped), `--dry-run` and `--allow-breaking` included. A
+  brick added from a folder is upgraded from `bricks/<brick>` as before.
+- **Stage 4, as built (2026-12-08).** No new policy: the rules of `images.trust` (D61) name a brick's repository as they
+  name an image (`harbor.example.com/bricks/*`), by its name without tag. The artifact is checked by the digest pulled
+  (`cosign verify … <registry>/<path>@<digest>`), so the signature is of the bytes installed: when `add` or `upgrade`
+  pulls it, before anything is installed, and by `plugbricks verify`, which lists the bricks of registries after the
+  images, by the digest the lock records. The policy is D61's: a rule that names it and fails is a warning, and with
+  `required` a brick that does not verify, or that no rule names, is refused (`TRUST_BRICK_REFUSED`). A brick of a folder
+  has no artifact, and nothing is asked of it. Signing is the publisher's: `cosign sign` of the digest `brick push`
+  prints. Checked by hand with cosign 3.1.6 and the CNCF registry 3.1.3: cosign signs the artifact and pushes its
+  signature next to it, and `cosign verify` of the digest gives back that digest. A signature made with a key and no
+  transparency log is accepted by cosign only with `--insecure-ignore-tlog`, which plugbricks does not pass (D61 as it is):
+  a key's signature must be in a transparency log. The tests fake cosign; no end-to-end test signs a brick, since the one
+  of D61 has no identity to sign with and a key would write to Sigstore's public log at every run.
 
 ## D63. Company networks: a proxy and the company's certification authorities
 
