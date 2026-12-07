@@ -53,6 +53,8 @@ export interface Healthcheck {
 export interface BrickManifest {
   name: string;
   version: string;
+  /** What `add` tells the person once the brick is installed (D58). */
+  notice?: string;
   services: {
     name: string;
     image: string;
@@ -517,6 +519,10 @@ function resolveValue(
     "web.origin"?: string;
   },
   secret: (name: string) => string,
+  /** A service of the same brick (D58): its runtime name for `host`, its port for `port`. */
+  sibling: (name: string, field: "host" | "port") => string = () => {
+    throw new Error("unexpected service template");
+  },
 ): Value {
   const r = parseTemplate(value, context);
   // validateManifest already refused unknown templates; this only guards against a bypass.
@@ -530,6 +536,7 @@ function resolveValue(
   for (const s of r.segments as Segment[]) {
     if ("text" in s) push(s.text);
     else if ("var" in s) push(vars[s.var]!);
+    else if ("sibling" in s) push(sibling(s.sibling, s.field));
     else push({ secret: secret(s.secret) });
   }
   return out;
@@ -797,7 +804,9 @@ export function buildPlan(
         if (context === "webServiceEnv" && webOrigin === undefined && v.includes("${web.origin}")) {
           throw new PlugbricksError([webPortMissing(brick, m, `its service "${s.name}" uses \${web.origin} (${k})`)]);
         }
-        env[k] = resolveValue(v, context, { "web.origin": webOrigin }, own);
+        env[k] = resolveValue(v, context, { "web.origin": webOrigin }, own, (service, field) =>
+          field === "host" ? P + serviceName(brick, service) : String(m.services.find((x) => x.name === service)!.port),
+        );
       }
       const vols = (s.volumes ?? []).map((v) => {
         const ref = { brick, service: s.name, name: v.name };

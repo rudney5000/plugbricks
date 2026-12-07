@@ -92,6 +92,8 @@ export const MESSAGES = {
     'the credentials of the registry {registry} ("secret": "{secret}") are not in {file}: write a username= line and a password= line there (a robot account or a token that can pull)',
   READY_NOT_TARGETING_PROVIDER:
     'ready command of capability "{capability}" must target ${provider.host}, otherwise it probes the waiting container itself',
+  TEMPLATE_SERVICE_UNKNOWN:
+    'the template names the service "{service}", which is not a service of this brick: use the name of one of "services"',
   TEMPLATE_UNKNOWN: '"{template}" is not a template this field accepts; allowed here: {allowed}',
   PORT_CONFLICT: 'the ports of service "{service}" conflict: {detail}',
   SELF_DEPENDENCY: 'plugin "{name}" lists itself in "dependencies"',

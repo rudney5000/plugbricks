@@ -360,8 +360,20 @@ run, which forwards to OpenSearch or to whatever you use ([D58](../decisions.md)
 - The address is one your containers reach: a service name on the platform's network, a host name, or `host.docker.internal`. Not
   `localhost`, which is the container itself. If you also set a proxy ([above](#behind-a-company-proxy)), add the collector to
   `network.proxy.noProxy` when it is inside your network.
-- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. Left for later: a brick
-  that runs the collector and OpenSearch on a laptop, and the logs, which stay the runtime's (`plugbricks logs`).
+- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. The logs stay the
+  runtime's (`plugbricks logs`).
+
+**On a laptop**, the brick `observability` runs the collector and OpenSearch with its dashboards, so that there is something to send to:
+
+```bash
+npx plugbricks add observability      # prints the line to add to platform.json
+npx plugbricks up
+```
+
+Add `"observability": { "otlp": { "endpoint": "http://observability-collector:4318" } }` and run `up` again: the traces and the metrics
+of the router are then in OpenSearch, and its dashboards are on `127.0.0.1:<webPort>` (`plugbricks status` says which). It needs about
+1.5 GB of memory and runs OpenSearch with **its security plugin off**, one node, reached from the platform's network only: it is for
+development and demonstrations. In production, give the address of your own collector.
 
 ## A database that your company runs
 

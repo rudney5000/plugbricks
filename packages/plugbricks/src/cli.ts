@@ -442,6 +442,7 @@ export function main(argv: string[], io: Io): number {
               `  ${r.name} serves GraphQL and requires oidc but has no "authorization" block: with an oidc provider, any valid token can call it`,
             );
           }
+          if (r.notice) io.stdout(`  ${r.notice}`);
           return 0;
         }
         case "create": {

@@ -3185,7 +3185,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 ## D58. Observability: metrics, traces and logs, by a brick
 
 - **Status:** accepted and implemented (2026-12-07), stage 1: the settings that send what the router and the services produce to
-  an OpenTelemetry collector that the company runs. Left: the brick that runs a collector and OpenSearch (stage 2), and the logs.
+  an OpenTelemetry collector that the company runs; stage 2 (2026-12-07): the brick `observability`, a collector and OpenSearch
+  with its dashboards for a laptop. Left: the logs, and headers or credentials for a collector that asks for them.
   Proposed on 2026-11-28. Phase E3. Item 1 of section 6 of the roadmap.
 - **Context:** the router starts with its metrics and tracing off and its usage tracking disabled (D9, after a capture
   showed it reaching a third-party host). There is no metric, no trace and no log collection; `logs` reads one
@@ -3216,9 +3217,26 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     the company's and often reached only from inside the platform.
   - **Metrics are not scraped.** The router exports them over OTLP, so the collector brings them to OpenSearch; the
     `ServiceMonitor` and the annotations of the proposal are not needed (the owner's answer: no Prometheus for now).
+- **Stage 2: the brick `observability`** (owner's answers: the address is written by the person; no security, a laptop only; shipped in
+  new projects, in `bricks/`). One brick, three services, no capability: **OpenSearch** 3.10.1 (one node, its security plugin
+  off, `-Ediscovery.type=single-node` and a 512 MB heap, which bypasses the production bootstrap checks, so no
+  `vm.max_map_count` to set; its data in a volume marked for deletion on removal), the **OpenTelemetry collector** (contrib
+  0.166.0; OTLP/HTTP on 4318, its whole configuration in one environment variable, `--config=env:OTEL_CONFIG`, and its
+  `opensearch` exporter in the `ss4o` mapping for traces, metrics and logs) and **OpenSearch Dashboards** 3.10.0 (the brick's `web`
+  service, published on 127.0.0.1 at its `webPort`). Only Dashboards is published; OpenSearch and the collector are reached from
+  the platform's network. About 1.5 GB of memory (measured: 1 GB, 43 MB, 430 MB), and 20 to 60 s to be healthy.
+  - **Wiring.** Nothing is injected: the person writes `observability.otlp.endpoint` as `http://observability-collector:4318`
+    (`<platform>-observability-collector` in a namespace that is given, D52). `add` prints that line: a manifest may now carry a
+    `notice`, printed once when the brick is added.
+  - **It needed a template.** The collector and Dashboards must reach OpenSearch by a name that changes with the platform's prefix
+    (D52), which a manifest cannot write: `${service.<name>.host}` and `${service.<name>.port}` (a service of the same brick, in
+    the environment of a service) are now resolved by the plan and refused when the service is not the brick's
+    (`TEMPLATE_SERVICE_UNKNOWN`).
+  - **What the exporter is.** The OpenSearch exporter of the collector is `alpha` for traces and logs and `development` for metrics
+    (one document per data point): usable, and young. A real router sends its traces and metrics through it into OpenSearch (checked).
+  - **Not for production.** Security off, one node, no retention policy: a company points `observability.otlp.endpoint` at its own
+    collector.
 - **Left.**
-  - **The brick** (stage 2): an OpenTelemetry collector and OpenSearch (with its dashboards) for a laptop, which the settings
-    then point at.
   - **Logs**: they stay the runtime's, read with `logs` (D32); a collector can take them from the cluster's own agent.
   - Headers and credentials for a collector that asks for them, and the `grpc` protocol: the address of a service without a
     secret is what is supported.
@@ -3232,6 +3250,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     trace at `/v1/traces` and metrics at `/v1/metrics` that name the router and the platform; a service is given the variables.
     The exporters send their body in gzip and by chunks: a receiver must read both.
   - The same on a real k3d cluster, in `test/e2e-k8s-secrets.test.ts`, with the router's ConfigMap.
+  - Stage 2: `test/observability-brick.test.ts` (the templates, the manifest, `add`'s notice, both runtimes, the prefix of a
+    namespace that is given) and, with the real images, `test/e2e-compose-observability.test.ts`: the router's trace and metrics are
+    found in OpenSearch, Dashboards answers on the port the platform gave, and only Dashboards is published; and the same on k3d.
 
 ## D59. Backup and restore of what the bricks store
 

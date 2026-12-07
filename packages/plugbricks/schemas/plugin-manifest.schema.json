@@ -23,6 +23,12 @@
     "description": {
       "type": "string"
     },
+    "notice": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "A message that `plugbricks add` prints once the brick is installed: what the person has to do next, such as a line to add to platform.json (D58). Text only, one paragraph."
+    },
     "tags": {
       "type": "array",
       "uniqueItems": true,

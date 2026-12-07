@@ -57,6 +57,7 @@ An npm workspaces monorepo. The root `package.json` runs `build`, `test` and `ty
   - `examples/nats/` — a second `queue` provider: a NATS server (core publish/subscribe), `NATS_URL` and `SUBJECT` per consumer, no accounts or JetStream (D13).
   - `examples/redis/` — a base brick that provides the `cache` capability: one Redis server, a user per consumer limited to the keys that start with its name (D41).
   - `examples/seaweedfs/` — a base brick that provides the `object-storage` capability: SeaweedFS behind the S3 protocol, a bucket and a key per consumer, only the S3 port open in the platform (D41).
+  - `examples/observability/` — a base brick for a laptop: an OpenTelemetry collector, OpenSearch and its dashboards, which the router and the services send their traces to once `observability` is set in `platform.json` (D58).
   - `examples/queue-consumer/` — an API that requires `queue`: it declares its queue, publishes one message, consumes it, and exposes the round-trip on `/health` (`apis/queue-consumer`).
   - `src/manifest.ts` — `validateManifest()`: schema validation plus cross-field rules (unique service names, pinned images, referenced services exist). Every issue has a stable `code`, a JSON Pointer `path`, a `message` and its `params`.
   - `src/messages.ts` — the error code catalog. Tools match on `code`, never on the message text.
