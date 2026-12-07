@@ -5,6 +5,13 @@ name: Example images
 # (packages/plugbricks/scripts/example-images.mjs): an image is published under the name and version its manifest
 # gives, and a version already published is never replaced; a fix ships as a new version, written in the manifest.
 # A pull request builds them only.
+#
+# What is published is signed (D61, stage 2): each image gets a keyless signature by cosign, with the identity of this
+# workflow on main (no key to keep: GitHub's OIDC token says who signs, Sigstore's Fulcio certifies it, and Rekor logs it),
+# and every new image carries, in the registry, its SBOM (SPDX) and its build provenance (SLSA), made by BuildKit. The
+# signature is of the digest of the image index, which holds the attestations: it covers them. A person checks it with
+# `images.trust` in platform.json, or with `cosign verify`. The signing step runs on every publication and signs the images
+# that are not signed yet, those published before this existed included: it never signs twice, and never replaces an image.
 
 on:
   push:
@@ -38,8 +45,13 @@ jobs:
       contents: read
       # Used only on main, to push; a pull request never logs in.
       packages: write
+      # Used only on main, to ask GitHub for the token that says who signs (the identity of this workflow).
+      id-token: write
     env:
       PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      # The identity that signs, and the one a person verifies: this workflow, on main, as GitHub's OIDC provider vouches for it.
+      SIGNER: https://github.com/${{ github.repository }}/.github/workflows/images.yml@refs/heads/main
+      ISSUER: https://token.actions.githubusercontent.com
     steps:
       # Actions pinned by commit SHA; the comment gives the release it was resolved from.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,6 +62,14 @@ jobs:
         with:
           node-version-file: .node-version
 
+      # BuildKit makes the SBOM and the provenance, which Docker's own builder does not: the builder of this action does.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: env.PUBLISH == 'true'
+        with:
+          cosign-release: v3.1.6
+
       - name: Log in to GitHub Container Registry
         if: env.PUBLISH == 'true'
         env:
@@ -57,10 +77,13 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
 
+      # A pull request builds the same way, with the SBOM and the provenance, and keeps the result in a file instead of pushing it.
       - name: Build, and publish the versions not published yet
         env:
           SOURCE: https://github.com/${{ github.repository }}
           REVISION: ${{ github.sha }}
+          # The scanner BuildKit runs for the SBOM, pinned by digest (docker/buildkit-syft-scanner:stable-1 when it was chosen).
+          SCANNER: docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
         run: |
           set -euo pipefail
           mapfile -t lines < <(node packages/plugbricks/scripts/example-images.mjs)
@@ -73,18 +96,43 @@ jobs:
               echo "| \`$image\` | already published |" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
-            docker build \
+            if [ "$PUBLISH" = true ]; then output=(--push); else output=(--output "type=oci,dest=$RUNNER_TEMP/image.tar"); fi
+            docker buildx build \
+              --sbom="generator=$SCANNER" \
+              --provenance=mode=max \
               --label "org.opencontainers.image.source=$SOURCE" \
               --label "org.opencontainers.image.revision=$REVISION" \
               --label "org.opencontainers.image.licenses=Apache-2.0" \
+              "${output[@]}" \
               --tag "$image" "$context"
             if [ "$PUBLISH" = true ]; then
-              docker push "$image"
-              digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
+              digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
               echo "| \`$image\` | published: \`$digest\` |" >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "| \`$image\` | built (not published from a pull request) |" >> "$GITHUB_STEP_SUMMARY"
+              echo "| \`$image\` | built, with its SBOM and provenance (not published from a pull request) |" >> "$GITHUB_STEP_SUMMARY"
             fi
+          done
+
+      # Every image of the examples, on every publication: the new ones, and those an earlier publication left unsigned. An image
+      # already signed by this workflow is left as it is. Each signature is checked at once, against the identity a person will use.
+      - name: Sign the images, with no key
+        if: env.PUBLISH == 'true'
+        run: |
+          set -euo pipefail
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Image | Signature |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          for image in $(node packages/plugbricks/scripts/example-images.mjs | cut -d' ' -f2); do
+            digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+            verify() { cosign verify --certificate-identity "$SIGNER" --certificate-oidc-issuer "$ISSUER" "$image@$digest" > /dev/null; }
+            if verify 2> /dev/null; then
+              echo "$image@$digest is already signed"
+              echo "| \`$image\` | already signed |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            cosign sign --yes "$image@$digest"
+            verify
+            echo "| \`$image\` | signed: \`$digest\` |" >> "$GITHUB_STEP_SUMMARY"
           done
 
       # A package is private when GitHub creates it: the owner makes it public once, in its settings. Until then a new
