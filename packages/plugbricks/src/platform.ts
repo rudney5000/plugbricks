@@ -19,7 +19,7 @@ import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./reg
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
 import type { BrickKubernetesSettings, EgressSettings, Resources, Toleration } from "./kubernetes-settings.js";
 import { dependencyScopes } from "./authorization.js";
-import { composeSubgraphs, composerVersion, type FederationLock, type SubgraphInput } from "./federation.js";
+import { clientSchemaOf, composeSubgraphs, composerVersion, type FederationLock, type SubgraphInput } from "./federation.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { issue, type Issue } from "./issues.js";
 import { externalInClear, validateManifest } from "./manifest.js";
@@ -606,6 +606,18 @@ function installedSubgraphs(
   }
   if (joining) inputs.push(joining);
   return { inputs, manifests, unreadable };
+}
+
+/**
+ * The schema that the clients of the router see (D60), composed from the installed copies of the bricks of the project at
+ * `root`: what `plugbricks schema diff` compares. Undefined when no enabled brick serves a subgraph. Throws the refusals of
+ * reading the project; returns those of an unreadable copy or of the composition.
+ */
+export function composedClientSchema(root: string): { ok: true; sdl?: string } | { ok: false; issues: Issue[] } {
+  const project = readProject(root);
+  const { inputs, unreadable } = installedSubgraphs(project);
+  if (unreadable.length) return { ok: false, issues: unreadable };
+  return clientSchemaOf(inputs);
 }
 
 /**
