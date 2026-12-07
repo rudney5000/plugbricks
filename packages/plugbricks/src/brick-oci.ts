@@ -463,3 +463,41 @@ export function findInCatalogues(root: string, name: string, version: string | u
     ]);
   return found[0];
 }
+
+// ---------- upgrade (stage 3) ----------
+
+/**
+ * Where `upgrade <brick>` finds the next version of a brick of a registry (D62, stage 3): the same repository, at
+ * `version` when one is asked for, or at its highest version above `installed` that is not a pre-release. Undefined
+ * when there is none: the brick has the latest version.
+ */
+export function nextInRepository(
+  root: string,
+  source: string,
+  installed: string,
+  version: string | undefined,
+  deps: OciDeps = {},
+): BrickReference | undefined {
+  const at = parseBrickReference(source);
+  const ref: BrickReference = { registry: at.registry, repository: at.repository };
+  const t = oci<OciTags>(projectAt(root), ref, "list the versions of", { op: "tags" }, deps);
+  const versions = t.tags.filter((v) => VERSION.test(v));
+  if (version !== undefined) {
+    if (!versions.includes(version))
+      throw new PlugbricksError([
+        issue("CATALOGUE_BRICK_NOT_FOUND", "", {
+          name: `${at.repository.split("/").pop()}@${version}`,
+          detail: `looked in ${formatReference(ref)} (${versions.length ? versions.sort(compareVersions).join(", ") : "no version"})`,
+        }),
+      ]);
+    return { ...ref, tag: version };
+  }
+  const next = versions
+    .filter((v) => !v.includes("-") && compareVersions(v, installed) > 0)
+    .sort(compareVersions)
+    .pop();
+  return next === undefined ? undefined : { ...ref, tag: next };
+}
+
+/** Whether an argument of upgrade is a version (1.3.0), for a brick of a registry. */
+export const isVersion = (arg: string) => VERSION.test(arg);

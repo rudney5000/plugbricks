@@ -61,7 +61,10 @@ npx plugbricks add postgres@1.2.0
 - **The credentials.** Those of `registries` for the registry's host (D51, `.secrets/registries/<secret>.env`), or the
   machine's `docker login`: its `config.json`, or the credential helper it names. The registry's token is asked for as
   Harbor, GitLab and Docker Hub expect it. `https` everywhere, `http` on this machine only (a registry for tests).
-- **`upgrade`** takes a reference too: `plugbricks upgrade postgres oci://harbor.example.com/bricks/postgres:1.3.0`.
+- **`upgrade`.** For a brick added from a registry, `plugbricks upgrade postgres` takes the highest version of its
+  repository above the installed one (never a pre-release unasked), and `plugbricks upgrade postgres 1.3.0` that
+  version; a reference works too (`upgrade postgres oci://harbor.example.com/bricks/postgres:1.3.0`). The checks of
+  `upgrade` apply as for a folder: breaking schema changes, a capability or a volume dropped, `--dry-run`.
 
 Not verified: that GitLab's registry takes the artifact (it refuses media types it does not know, and takes this form
 for attestations since 18.6, according to a third party), and how Harbor shows it. CI pushes to and pulls from the CNCF

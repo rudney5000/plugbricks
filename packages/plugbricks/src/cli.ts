@@ -30,7 +30,16 @@ import { exportRover } from "./router-none.js";
 import { schemaDiff } from "./schema-diff.js";
 import { rotateSecret } from "./rotate.js";
 import { backup, restore, writeBackupKey } from "./backup.js";
-import { findInCatalogues, isOciReference, pullBrick, pushBrick, type PulledBrick } from "./brick-oci.js";
+import {
+  findInCatalogues,
+  isOciReference,
+  isVersion,
+  nextInRepository,
+  pullBrick,
+  pushBrick,
+  type BrickReference,
+  type PulledBrick,
+} from "./brick-oci.js";
 import { liveStatusText } from "./live.js";
 import { startAdmin } from "./admin/server.js";
 import { platformOidcIssuer } from "./plan.js";
@@ -77,8 +86,9 @@ Commands:
                          Install a brick of a registry, and record the digest pulled (D62); a <name> that bricks/ does not
                          hold, or <name>@<version>, is looked for in the catalogues of platform.json
                          Either way, what it needs from bricks/ is proposed first (--yes: add it without asking)
-  upgrade <brick> [<name, path or oci:// reference>] [--allow-breaking] [--dry-run]
-                         Replace the installed <brick> by a newer version (bricks/<brick> by default), keeping its volumes and
+  upgrade <brick> [<name, path, oci:// reference or version>] [--allow-breaking] [--dry-run]
+                         Replace the installed <brick> by a newer version (bricks/<brick> by default; for a brick added from a
+                         registry, the highest version of its repository, or the one given), keeping its volumes and
                          secrets: refused if it breaks the clients of the router, drops a capability or a volume (D60)
   import <supergraph.yaml>
                          Bring the subgraphs of an Apollo federation, without moving them: one brick per subgraph in bricks/, with
@@ -573,8 +583,23 @@ export function main(argv: string[], io: Io): number {
           // Where the new version is: a folder name of bricks/ or here, or a path relative to where the command was typed. By
           // default the brick's own folder in bricks/, which is what a new version is written over.
           const arg = args[1] ?? brick;
-          // Or a brick of a registry, by its reference (D62).
-          const pulled = isOciReference(arg) ? pullBrick(root, arg, { exec: io.runtime?.exec }) : undefined;
+          // Or a brick of a registry (D62): by its reference; and for a brick added from one, its repository's next
+          // version by default, or the version given (stage 3).
+          const ociDeps = { exec: io.runtime?.exec };
+          const installed = readProject(root).lock.bricks[brick];
+          const fromRepository =
+            installed !== undefined && isOciReference(installed.source) && (args[1] === undefined || isVersion(args[1]));
+          let target: string | BrickReference | undefined = isOciReference(arg) ? arg : undefined;
+          if (fromRepository) {
+            target = nextInRepository(root, installed.source, installed.version, args[1], ociDeps);
+            if (target === undefined) {
+              io.stdout(
+                `${brick} ${installed.version} is the latest version of ${installed.source.replace(/:[^:/@]*(@sha256:.*)?$/, "")}; nothing changed`,
+              );
+              return 0;
+            }
+          }
+          const pulled = target !== undefined ? pullBrick(root, target, ociDeps) : undefined;
           let r: ReturnType<typeof upgradeBrick>;
           try {
             const byName = pulled ? undefined : isBrickName(arg) ? brickByName(root, arg, io.cwd) : undefined;

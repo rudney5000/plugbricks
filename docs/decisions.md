@@ -3508,7 +3508,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D62. Bricks in an OCI registry: a company's catalogue
 
-- **Status:** accepted on 2026-12-08, stages 1 and 2 implemented (below). Accepted with the recommendation put to the
+- **Status:** accepted on 2026-12-08, stages 1 to 3 implemented (below). Accepted with the recommendation put to the
   owner: OCI artifacts only, no Git repository as a catalogue (a team clones one and adds the folder, as today).
   Proposed on 2026-11-28. Phase E4.
 - **Context:** a brick comes from a folder: the project's `bricks/` (D25) or a path, copied into `.platform/bricks/`.
@@ -3532,7 +3532,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   found. Both stay **not verified**; the CNCF registry (Distribution 3.1.3) is tested in CI. No library: the Distribution
   API is small enough to speak with Node alone, as `s3.ts` speaks S3 (D59) and `age.ts` age.
 - **Stages.** 1: `brick push` and `add oci://…`, with the digest recorded. 2: `catalogues` in `platform.json`, for
-  `add <name>`. 3 (not done): `upgrade <brick>` takes the next tag of its repository (D60). 4 (not done): the bricks are
+  `add <name>`. 3: `upgrade <brick>` takes the next tag of its repository (D60). 4 (not done): the bricks are
   signed and checked like the images (D61).
 - **Stages 1 and 2, as built (2026-12-08).**
   - **The artifact.** An OCI 1.1 image manifest with `artifactType: application/vnd.plugbricks.brick.v1`, the empty
@@ -3571,6 +3571,12 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - **Tested.** A registry of the tests (`test/helpers/fake-registry.ts`) asks for a Bearer token with a scope per
     request, sends blobs through a redirect, pages its tags and can send a manifest that is not the one its digest names;
     e2e-compose-core pushes to the CNCF registry with a password and adds the brick by name from it.
+- **Stage 3, as built (2026-12-08).** `upgrade <brick>` for a brick added from a registry reads the tags of the
+  repository its `source` names, and takes the highest version above the installed one that is not a pre-release; none:
+  "the latest version", nothing changed. `upgrade <brick> <version>` takes that tag of the same repository, a
+  pre-release included (`CATALOGUE_BRICK_NOT_FOUND` when it is not there). The pulled brick then goes through D60's
+  checks (breaking schema changes, a capability or a volume dropped), `--dry-run` and `--allow-breaking` included. A
+  brick added from a folder is upgraded from `bricks/<brick>` as before.
 
 ## D63. Company networks: a proxy and the company's certification authorities
 

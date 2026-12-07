@@ -292,6 +292,27 @@ describe("brick push and add oci://", () => {
   });
 });
 
+describe("upgrade of a brick of a registry (stage 3)", () => {
+  it("takes the highest version of its repository, or the one given, and says when it has the latest", () => {
+    for (const v of ["1.0.0", "1.1.0", "1.2.0-rc.1"])
+      expect(cli(["brick", "push", brick(v), `oci://${open.host}/bricks/postgres`]).code).toBe(0);
+    expect(cli(["add", `oci://${open.host}/bricks/postgres:1.0.0`]).code).toBe(0);
+    const dry = cli(["upgrade", "postgres", "--dry-run"]);
+    expect(dry.out).toContain("Would upgrade postgres from 1.0.0 to 1.1.0");
+    expect(json("platform.lock").bricks.postgres.version).toBe("1.0.0");
+    const up = cli(["upgrade", "postgres"]);
+    expect(up.code, up.err).toBe(0);
+    expect(up.out).toContain("Upgraded postgres from 1.0.0 to 1.1.0");
+    expect(json("platform.lock").bricks.postgres.source).toMatch(new RegExp(`^oci://${open.host}/bricks/postgres:1\\.1\\.0@sha256:`));
+    // A pre-release only when it is asked for.
+    expect(cli(["upgrade", "postgres"]).out).toContain(
+      `postgres 1.1.0 is the latest version of oci://${open.host}/bricks/postgres; nothing changed`,
+    );
+    expect(cli(["upgrade", "postgres", "1.2.0-rc.1"]).out).toContain("Upgraded postgres from 1.1.0 to 1.2.0-rc.1");
+    expect(codes(cli(["upgrade", "postgres", "9.9.9"]).err)).toEqual(["CATALOGUE_BRICK_NOT_FOUND"]);
+  });
+});
+
 describe("credentials", () => {
   it("takes the machine's docker login, or the platform's registries, and says a refusal", () => {
     const target = `oci://${locked.host}/bricks/postgres`;
