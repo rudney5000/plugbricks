@@ -12,6 +12,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { packBrick, parseBrickReference, registryCredentials, unpackBrick } from "../src/brick-oci.js";
 import { main } from "../src/cli.js";
+import { defaultExec, type Exec } from "../src/runtime.js";
 import { BRICK_ARTIFACT_TYPE, OCI_MANIFEST } from "../src/oci.js";
 import { brickIntegrity, contractRefresh, PlugbricksError } from "../src/platform.js";
 
@@ -310,6 +311,93 @@ describe("upgrade of a brick of a registry (stage 3)", () => {
     );
     expect(cli(["upgrade", "postgres", "1.2.0-rc.1"]).out).toContain("Upgraded postgres from 1.1.0 to 1.2.0-rc.1");
     expect(codes(cli(["upgrade", "postgres", "9.9.9"]).err)).toEqual(["CATALOGUE_BRICK_NOT_FOUND"]);
+  });
+});
+
+describe("signed bricks (stage 4)", () => {
+  /** cosign as the platform's machine runs it, faked: it answers `verify` as `ok` says; the registry's child runs for real. */
+  const cosign =
+    (ok: (args: string[]) => boolean, calls: string[][] = []): Exec =>
+    (cmd, args, o) => {
+      if (cmd !== "cosign") return defaultExec(cmd, args, o);
+      calls.push(args);
+      const digest = args[args.length - 1].split("@")[1];
+      return ok(args)
+        ? { status: 0, stdout: JSON.stringify([{ critical: { image: { "docker-manifest-digest": digest } } }]), stderr: "" }
+        : { status: 1, stdout: "", stderr: "Error: no signatures found" };
+    };
+  const run = (args: string[], exec: Exec) => {
+    let out = "";
+    let err = "";
+    const code = main(args, { cwd: root, stdout: (l) => (out += l + "\n"), stderr: (l) => (err += l + "\n"), runtime: { exec } });
+    return { code, out, err };
+  };
+  const trust = (extra: Record<string, unknown> = {}) =>
+    editPlatform((p) => (p.images = { trust: { rules: [{ images: `${open.host}/bricks/*`, key: "keys/bricks.pub" }], ...extra } }));
+
+  it("checks the artifact pulled, by its digest, with the rule that names its repository", () => {
+    const pushed = JSON.parse(cli(["brick", "push", brick(), `oci://${open.host}/bricks/postgres`, "--json"]).out);
+    trust();
+    const calls: string[][] = [];
+    const added = run(
+      ["add", `oci://${open.host}/bricks/postgres:1.0.0`],
+      cosign(() => true, calls),
+    );
+    expect(added.code, added.err).toBe(0);
+    expect(added.out).toContain("signature verified: signed by the key keys/bricks.pub");
+    expect(calls).toEqual([["verify", "--key", join(root, "keys/bricks.pub"), `${open.host}/bricks/postgres@${pushed.digest}`]]);
+    // verify names it among the images, by the digest recorded.
+    const v = run(
+      ["verify"],
+      cosign(() => true),
+    );
+    expect(v.out).toMatch(new RegExp(`verified\\s+brick postgres ${open.host}/bricks/postgres@${pushed.digest}: signed by the key`));
+  });
+
+  it("says a signature that does not verify, and with required refuses the brick before it is installed", () => {
+    for (const v of ["1.0.0", "1.1.0"]) expect(cli(["brick", "push", brick(v), `oci://${open.host}/bricks/postgres`]).code).toBe(0);
+    trust();
+    const warned = run(
+      ["add", `oci://${open.host}/bricks/postgres:1.0.0`],
+      cosign(() => false),
+    );
+    expect(warned.code, warned.err).toBe(0);
+    expect(warned.out).toContain("warning: the signature of");
+    expect(warned.out).toContain("not verified (failed): no signatures found");
+    expect(
+      run(
+        ["verify"],
+        cosign(() => false),
+      ).code,
+    ).toBe(1);
+
+    trust({ required: true });
+    const refused = run(
+      ["upgrade", "postgres"],
+      cosign(() => false),
+    );
+    expect(codes(refused.err)).toEqual(["TRUST_BRICK_REFUSED"]);
+    expect(json("platform.lock").bricks.postgres.version).toBe("1.0.0");
+    expect(cli(["remove", "postgres"]).code).toBe(0);
+    // A brick no rule names is refused too, when every one must be verified.
+    editPlatform((p) => (p.images = { trust: { required: true, rules: [{ images: "ghcr.io/acme/*", key: "keys/acme.pub" }] } }));
+    expect(
+      codes(
+        run(
+          ["add", `oci://${open.host}/bricks/postgres:1.0.0`],
+          cosign(() => true),
+        ).err,
+      ),
+    ).toEqual(["TRUST_BRICK_REFUSED"]);
+    expect(json("platform.lock").bricks.postgres).toBeUndefined();
+    // A brick of a folder has no artifact to check.
+    cpSync(POSTGRES, join(root, "bricks/postgres"), { recursive: true });
+    expect(
+      run(
+        ["add", "postgres"],
+        cosign(() => false),
+      ).code,
+    ).toBe(0);
   });
 });
 

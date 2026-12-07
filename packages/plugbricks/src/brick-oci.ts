@@ -37,6 +37,7 @@ import {
 } from "./platform.js";
 import { readRegistryCredentials } from "./registries.js";
 import { defaultExec, type Exec } from "./runtime.js";
+import { judge, verifyImages, type TrustResult } from "./trust.js";
 
 export const OCI_SCHEME = "oci://";
 
@@ -501,3 +502,41 @@ export function nextInRepository(
 
 /** Whether an argument of upgrade is a version (1.3.0), for a brick of a registry. */
 export const isVersion = (arg: string) => VERSION.test(arg);
+
+// ---------- signatures (stage 4) ----------
+
+/** The artifact of a brick's source as cosign names it: `<registry>/<repository>@<digest>`, the bytes that were pulled. */
+export function signedReference(source: string): string | undefined {
+  const r = parseBrickReference(source);
+  return r.digest === undefined ? undefined : `${r.registry}/${r.repository}@${r.digest}`;
+}
+
+/** The signatures of the bricks of registries a platform has installed, against `images.trust` (D61), for `verify`. */
+export function verifyInstalledBricks(project: Project, exec: Exec = defaultExec): TrustResult[] {
+  const trust = project.platform.images?.trust;
+  if (!trust) return [];
+  return Object.entries(project.lock.bricks)
+    .filter(([, b]) => isOciReference(b.source))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([name, b]) => {
+      const ref = signedReference(b.source);
+      return ref ? verifyImages(project.root, trust, [ref], exec).map((r) => ({ ...r, brick: name })) : [];
+    });
+}
+
+/**
+ * A brick just pulled, checked as an image is (D62, stage 4): the rule of `images.trust` that names its repository says who
+ * must have signed it. With `required`, a brick that does not verify is refused (TRUST_BRICK_REFUSED) before it is installed;
+ * without, a rule that names it and fails is a warning. Nothing to check: no `images.trust`, or none of its rules names it
+ * and `required` is off.
+ */
+export function checkBrickSignature(root: string, source: string, deps: OciDeps = {}): TrustResult | undefined {
+  const trust = readProject(root).platform.images?.trust;
+  const ref = signedReference(source);
+  if (!trust || !ref) return undefined;
+  const [result] = verifyImages(root, trust, [ref], deps.exec ?? defaultExec);
+  const { refused } = judge(trust, [result]);
+  if (refused.length)
+    throw new PlugbricksError([issue("TRUST_BRICK_REFUSED", "", { reference: source, status: result.status, detail: result.detail })]);
+  return result.status === "unlisted" ? undefined : result;
+}

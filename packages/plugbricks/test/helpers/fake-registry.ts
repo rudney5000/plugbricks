@@ -2,7 +2,7 @@
 // synchronously, so the registry cannot share the test's event loop). It asks for a Bearer token as Harbor, GitLab and
 // Docker Hub do, with the scope of each request, and gives a token only for the user and password of its environment; it
 // sends blobs through a redirect, as a registry backed by object storage does; it pages its tags two by two. Its port is
-// printed on its first line. /_tamper/<digest> makes it answer other bytes for that manifest.
+// printed on its first line. /_tamper/<digest> makes it answer other bytes for that manifest, once.
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
@@ -102,7 +102,9 @@ const server = createServer(async (req, res) => {
     const entry = manifests.get(ref.startsWith("sha256:") ? `${repo}@${ref}` : `${repo}:${ref}`);
     if (!entry) return error(res, 404, "MANIFEST_UNKNOWN");
     // Other bytes for the same JSON: a space after it, so a digest computed by the client differs.
-    const sent = tampered.has(digestOf(entry.body)) ? Buffer.concat([entry.body, Buffer.from(" ")]) : entry.body;
+    // Once: the registry is shared by the tests, and the same brick has the same digest in each.
+    const tamper = tampered.delete(digestOf(entry.body));
+    const sent = tamper ? Buffer.concat([entry.body, Buffer.from(" ")]) : entry.body;
     res.writeHead(200, { "content-type": entry.type, "docker-content-digest": digestOf(entry.body) });
     return res.end(method === "HEAD" ? undefined : sent);
   }

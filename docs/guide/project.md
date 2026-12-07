@@ -61,6 +61,10 @@ npx plugbricks add postgres@1.2.0
 - **The credentials.** Those of `registries` for the registry's host (D51, `.secrets/registries/<secret>.env`), or the
   machine's `docker login`: its `config.json`, or the credential helper it names. The registry's token is asked for as
   Harbor, GitLab and Docker Hub expect it. `https` everywhere, `http` on this machine only (a registry for tests).
+- **Signatures.** The rules of `images.trust` ([running](./running.md#checking-the-images-before-they-run)) apply
+  to the bricks of registries: the one that names the repository says who must have signed the artifact, which `add`
+  and `upgrade` check by the digest they pulled, before installing it, and `verify` again. Sign it after `brick push`
+  with `cosign sign <registry>/<path>/<name>@<digest>`.
 - **`upgrade`.** For a brick added from a registry, `plugbricks upgrade postgres` takes the highest version of its
   repository above the installed one (never a pre-release unasked), and `plugbricks upgrade postgres 1.3.0` that
   version; a reference works too (`upgrade postgres oci://harbor.example.com/bricks/postgres:1.3.0`). The checks of

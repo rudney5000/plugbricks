@@ -31,6 +31,7 @@ import { schemaDiff } from "./schema-diff.js";
 import { rotateSecret } from "./rotate.js";
 import { backup, restore, writeBackupKey } from "./backup.js";
 import {
+  checkBrickSignature,
   findInCatalogues,
   isOciReference,
   isVersion,
@@ -512,6 +513,18 @@ export function main(argv: string[], io: Io): number {
      * The brick an argument names in a registry (D62), pulled: an oci:// reference, a name@version of a catalogue, or a
      * name that neither bricks/ nor this folder holds and a catalogue does. Undefined for a folder: bricks/ first, offline.
      */
+    /** The signature of a brick just pulled, against images.trust (D62, stage 4): refused with required, said otherwise. */
+    function signed(brick: PulledBrick): void {
+      try {
+        const r = checkBrickSignature(root, brick.source, { exec: io.runtime?.exec });
+        if (r?.status === "verified") io.stdout(`  signature verified: ${r.detail}`);
+        else if (r) io.stdout(`  warning: the signature of ${brick.source} is not verified (${r.status}): ${r.detail}`);
+      } catch (e) {
+        brick.remove();
+        throw e;
+      }
+    }
+
     function fromRegistry(arg: string): { brick: PulledBrick; name?: string } | undefined {
       const ociDeps = { exec: io.runtime?.exec };
       if (isOciReference(arg)) return { brick: pullBrick(root, arg, ociDeps) };
@@ -547,6 +560,7 @@ export function main(argv: string[], io: Io): number {
           // platform.json does, or a name@version (D62): pulled into a folder of this user's, then added like a folder.
           const arg = args[0];
           const pulled = fromRegistry(arg);
+          if (pulled) signed(pulled.brick);
           try {
             const byName = pulled ? undefined : isBrickName(arg) ? brickByName(root, arg, io.cwd) : undefined;
             const dir = pulled ? pulled.brick.dir : byName ? byName.dir : resolve(io.cwd, arg);
@@ -600,6 +614,7 @@ export function main(argv: string[], io: Io): number {
             }
           }
           const pulled = target !== undefined ? pullBrick(root, target, ociDeps) : undefined;
+          if (pulled) signed(pulled);
           let r: ReturnType<typeof upgradeBrick>;
           try {
             const byName = pulled ? undefined : isBrickName(arg) ? brickByName(root, arg, io.cwd) : undefined;
@@ -895,7 +910,8 @@ export function main(argv: string[], io: Io): number {
           io.stdout(`plugbricks verify (${runtime === "k8s" ? "Kubernetes" : "Docker Compose"})`);
           const word = { verified: "verified", failed: "FAILED", unlisted: "unlisted", error: "ERROR" } as const;
           for (const r of report.results) {
-            io.stdout(`  ${word[r.status].padEnd(9)} ${r.image}${r.digest ? ` (${r.digest})` : ""}: ${r.detail}`);
+            const what = r.brick ? `brick ${r.brick} ${r.image}` : `${r.image}${r.digest ? ` (${r.digest})` : ""}`;
+            io.stdout(`  ${word[r.status].padEnd(9)} ${what}: ${r.detail}`);
           }
           const count = (s: string) => report.results.filter((r) => r.status === s).length;
           io.stdout(

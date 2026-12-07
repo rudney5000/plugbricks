@@ -549,6 +549,9 @@ npx plugbricks doctor            # the same check, among the others
   keyless signature is then checked without reaching Sigstore: only the registry must answer. Renew the file when Sigstore rotates its root.
 - The check is of the tag as the registry gives it now. For more, put a digest in the manifest (`image@sha256:...`). With a mirror ([D51](../decisions.md)) the images are the mirrored ones: the mirror must
   serve the signatures.
+- **Bricks of a registry** ([D62](./project.md#bricks-from-a-registry-a-company-s-catalogue)) are checked by the same rules: a rule names the repository (`harbor.example.com/bricks/*`), and the artifact is
+  checked by the digest pulled, when `add` or `upgrade` pulls it (refused before it is installed with `required`, a warning otherwise) and by `verify`. The platform team signs what it pushed:
+  `cosign sign harbor.example.com/bricks/postgres@sha256:…`, the digest `brick push` prints. A brick of a folder has no artifact, and nothing is asked of it.
 
 ### The images of the examples
 

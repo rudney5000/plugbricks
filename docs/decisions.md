@@ -3508,7 +3508,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D62. Bricks in an OCI registry: a company's catalogue
 
-- **Status:** accepted on 2026-12-08, stages 1 to 3 implemented (below). Accepted with the recommendation put to the
+- **Status:** accepted on 2026-12-08, stages 1 to 4 implemented (below). Accepted with the recommendation put to the
   owner: OCI artifacts only, no Git repository as a catalogue (a team clones one and adds the folder, as today).
   Proposed on 2026-11-28. Phase E4.
 - **Context:** a brick comes from a folder: the project's `bricks/` (D25) or a path, copied into `.platform/bricks/`.
@@ -3532,7 +3532,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   found. Both stay **not verified**; the CNCF registry (Distribution 3.1.3) is tested in CI. No library: the Distribution
   API is small enough to speak with Node alone, as `s3.ts` speaks S3 (D59) and `age.ts` age.
 - **Stages.** 1: `brick push` and `add oci://…`, with the digest recorded. 2: `catalogues` in `platform.json`, for
-  `add <name>`. 3: `upgrade <brick>` takes the next tag of its repository (D60). 4 (not done): the bricks are
+  `add <name>`. 3: `upgrade <brick>` takes the next tag of its repository (D60). 4: the bricks are
   signed and checked like the images (D61).
 - **Stages 1 and 2, as built (2026-12-08).**
   - **The artifact.** An OCI 1.1 image manifest with `artifactType: application/vnd.plugbricks.brick.v1`, the empty
@@ -3577,6 +3577,18 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   pre-release included (`CATALOGUE_BRICK_NOT_FOUND` when it is not there). The pulled brick then goes through D60's
   checks (breaking schema changes, a capability or a volume dropped), `--dry-run` and `--allow-breaking` included. A
   brick added from a folder is upgraded from `bricks/<brick>` as before.
+- **Stage 4, as built (2026-12-08).** No new policy: the rules of `images.trust` (D61) name a brick's repository as they
+  name an image (`harbor.example.com/bricks/*`), by its name without tag. The artifact is checked by the digest pulled
+  (`cosign verify … <registry>/<path>@<digest>`), so the signature is of the bytes installed: when `add` or `upgrade`
+  pulls it, before anything is installed, and by `plugbricks verify`, which lists the bricks of registries after the
+  images, by the digest the lock records. The policy is D61's: a rule that names it and fails is a warning, and with
+  `required` a brick that does not verify, or that no rule names, is refused (`TRUST_BRICK_REFUSED`). A brick of a folder
+  has no artifact, and nothing is asked of it. Signing is the publisher's: `cosign sign` of the digest `brick push`
+  prints. Checked by hand with cosign 3.1.6 and the CNCF registry 3.1.3: cosign signs the artifact and pushes its
+  signature next to it, and `cosign verify` of the digest gives back that digest. A signature made with a key and no
+  transparency log is accepted by cosign only with `--insecure-ignore-tlog`, which plugbricks does not pass (D61 as it is):
+  a key's signature must be in a transparency log. The tests fake cosign; no end-to-end test signs a brick, since the one
+  of D61 has no identity to sign with and a key would write to Sigstore's public log at every run.
 
 ## D63. Company networks: a proxy and the company's certification authorities
 
