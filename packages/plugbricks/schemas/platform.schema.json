@@ -382,6 +382,39 @@
         }
       }
     },
+    "observability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["otlp"],
+      "description": "Where the router and the services send their traces, and the router its metrics, over OTLP/HTTP (D58): an OpenTelemetry collector that you run. Without it nothing is sent (the router starts with its telemetry off). The collector, and where it forwards what it gets (OpenSearch, for example), are yours.",
+      "properties": {
+        "otlp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["endpoint"],
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The address of the collector's OTLP/HTTP receiver, such as http://otel-collector:4318 (the paths /v1/traces and /v1/metrics are added). No user name or password in it. Not localhost: inside a container that is the container itself."
+            }
+          }
+        },
+        "traces": { "type": "boolean", "default": true, "description": "The router's traces and the services' (default true)." },
+        "metrics": {
+          "type": "boolean",
+          "default": true,
+          "description": "The router's metrics, over OTLP (default true). Prometheus stays off."
+        },
+        "samplingRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1,
+          "description": "The share of requests whose trace is kept, from 0 to 1 (default 1: all of them)."
+        }
+      }
+    },
     "bricks": {
       "type": "object",
       "description": "Installed bricks, keyed by the name in their plugin.json.",

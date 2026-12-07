@@ -1,3 +1,4 @@
+import { observabilityEnvValues } from "../observability.js";
 import { COMPOSE_NETWORK_CA, NETWORK_CA_DIR, NETWORK_CA_LABEL, NETWORK_CA_MOUNT, networkEnv, networkEnvValues } from "../network.js";
 import type { Plan, PlanRequirement, PlanRouter, PlanService, Value } from "../plan.js";
 import { toYaml, type Yaml } from "../yaml.js";
@@ -81,7 +82,13 @@ function service(s: PlanService, plan: Plan, o: RenderOptions): Yaml {
     image: s.image,
     // Compose "command": what the image's entrypoint receives (D41). "$$" is a literal "$".
     command: s.args?.map(escapeDollars),
-    environment: envMap(withNetwork(serviceEnv(s, plan, `http://${ROUTER_NAME}:${ROUTER_CONTAINER_PORT}/graphql`), plan), o),
+    environment: envMap(
+      withNetwork(
+        { ...observabilityEnvValues(plan, s.name), ...serviceEnv(s, plan, `http://${ROUTER_NAME}:${ROUTER_CONTAINER_PORT}/graphql`) },
+        plan,
+      ),
+      o,
+    ),
     labels: caLabels(plan),
     healthcheck: s.healthcheck && {
       test: ["CMD", ...s.healthcheck.exec.map(escapeDollars)],
@@ -179,18 +186,20 @@ function routerService(r: PlanRouter, plan: Plan): Yaml {
     user: r.tls?.user ?? `${ROUTER_UID}:${ROUTER_UID}`,
     read_only: true,
     cap_drop: ["ALL"],
-    environment: { ...networkEnv(plan, "compose"), ...routerEnv(r.allowedOrigins, r.auth !== undefined, r.tls !== undefined) },
+    environment: { ...networkEnv(plan, "compose"), ...routerEnv(r.allowedOrigins, r.file !== undefined, r.tls !== undefined) },
     // The router reads its configuration once, at start; a changed hash makes Compose recreate the container.
     labels: {
       "plugbricks.router-config-sha256": r.configSha256,
       ...(r.auth ? { "plugbricks.router-auth-sha256": r.auth.yamlSha256 } : {}),
+      // Where the router sends its traces and metrics (D58): the file changes with it, and the container is recreated.
+      ...(plan.observability ? { "plugbricks.observability-sha256": plan.observability.sha256 } : {}),
       ...(r.tls ? { "plugbricks.router-tls-sha256": r.tls.sha256 } : {}),
       ...caLabels(plan),
     },
     // Relative to this file's folder (.generated/compose/), like the provision scripts.
     volumes: [
       { type: "bind", source: `./${ROUTER_CONFIG_FILE}`, target: ROUTER_CONFIG_PATH, read_only: true },
-      ...(r.auth ? [{ type: "bind", source: `./${ROUTER_AUTH_FILE}`, target: ROUTER_AUTH_PATH, read_only: true }] : []),
+      ...(r.file ? [{ type: "bind", source: `./${ROUTER_AUTH_FILE}`, target: ROUTER_AUTH_PATH, read_only: true }] : []),
       // The project's own files, read in place: the key is never copied into .generated/.
       ...(r.tls
         ? [
@@ -241,6 +250,6 @@ export function renderCompose(plan: Plan, o: RenderOptions = {}): Record<string,
     ...(plan.router ? { [COMPOSE_ROUTER_CONFIG]: plan.router.config } : {}),
     // The bundle of certification authorities (D63), in a folder of its own that every container mounts.
     ...(plan.network?.ca ? { [COMPOSE_NETWORK_CA]: plan.network.ca.data } : {}),
-    ...(plan.router?.auth ? { [`.generated/compose/${ROUTER_AUTH_FILE}`]: plan.router.auth.yaml } : {}),
+    ...(plan.router?.file ? { [`.generated/compose/${ROUTER_AUTH_FILE}`]: plan.router.file.yaml } : {}),
   };
 }

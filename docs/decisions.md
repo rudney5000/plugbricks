@@ -3184,19 +3184,54 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D58. Observability: metrics, traces and logs, by a brick
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E3. Item 1 of section 6 of the roadmap.
+- **Status:** accepted and implemented (2026-12-07), stage 1: the settings that send what the router and the services produce to
+  an OpenTelemetry collector that the company runs. Left: the brick that runs a collector and OpenSearch (stage 2), and the logs.
+  Proposed on 2026-11-28. Phase E3. Item 1 of section 6 of the roadmap.
 - **Context:** the router starts with its metrics and tracing off and its usage tracking disabled (D9, after a capture
   showed it reaching a third-party host). There is no metric, no trace and no log collection; `logs` reads one
   container at a time (D32).
-- **Proposal.** Two capabilities, `metrics` and `tracing`, provided by an observability brick (Prometheus and Grafana,
-  and an OpenTelemetry collector with a trace viewer), or by a company's own system through an external provider
-  (D55). When one is provided, and only then, the router gets `PROMETHEUS_ENABLED` and an OTLP endpoint, and every
-  service that requires the capability (optionally, D19) gets `OTEL_EXPORTER_OTLP_ENDPOINT` and its service name. The
-  usage tracking stays off: the decision says that nothing else changes. Logs stay the runtime's (Docker, the cluster's
-  collector); the guide says how to read them.
-- **Questions for the owner.** One brick with all three tools, or one per tool?
-- **Verify before code:** the variables of the pinned router for its OTLP exporter, and that turning metrics on opens no
-  outbound connection.
+- **Decision (owner's answers).** Not the brick first, as proposed: a company nearly always has its own system, and a bundled
+  Prometheus, Grafana, collector and trace viewer is a lot to ship and keep for a need that many do not have. **Settings
+  first, the brick after**, and the stack is the owner's: **an OpenTelemetry collector, with OpenSearch behind it**; no
+  Prometheus for now.
+  - **`observability`** in `platform.json` (or in an environment overlay, D53): `otlp.endpoint` (an OTLP/HTTP address, such as
+    `http://otel-collector:4318`, with no credentials and not the loopback, which inside a container is the container itself),
+    `traces` and `metrics` (both true by default, not both false), `samplingRate` (0 to 1, default 1). Without it nothing is
+    sent and nothing changes.
+  - **The router.** Its exporter's address has **no environment variable**, only a section of `router.yaml` (checked against
+    router 0.372.0: `telemetry.tracing` and `telemetry.metrics.otlp`, each with an exporter, an `endpoint` and a `path`). plugbricks
+    already writes that file when the router checks tokens (D19): it now holds both, in one file (`router.yaml` is rendered when
+    it holds something, and its `telemetry` section is appended to what the token check wrote, whose text and label do not
+    move). Traces go to `<endpoint>/v1/traces`, metrics to `<endpoint>/v1/metrics` (a path in the address is kept), the
+    router names itself by its runtime name, and the resource carries `service.namespace` (the platform) and, with an
+    environment, `deployment.environment.name`. A change of settings recreates the router (a label on Compose, an annotation
+    on Kubernetes). Prometheus stays off, and so does the usage tracking of D9.
+  - **Every service** gets the variables of the OpenTelemetry SDKs: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`
+    (`http/protobuf`), `OTEL_SERVICE_NAME` (its runtime name, `orders-api-app`) and `OTEL_RESOURCE_ATTRIBUTES`; the sampler
+    when the rate is below 1, `OTEL_TRACES_EXPORTER=none` or `OTEL_METRICS_EXPORTER=none` when a signal is off. Nothing to declare
+    in a brick, as for the proxy of D63 (the owner's answer: every service). A service whose code has no SDK ignores them. A
+    brick's own environment wins.
+  - **What leaves the platform.** Only to the address given. The router exports no GraphQL variables and no operation content
+    (their options keep their defaults, off). `doctor` says where the telemetry goes; it does not call the collector, which is
+    the company's and often reached only from inside the platform.
+  - **Metrics are not scraped.** The router exports them over OTLP, so the collector brings them to OpenSearch; the
+    `ServiceMonitor` and the annotations of the proposal are not needed (the owner's answer: no Prometheus for now).
+- **Left.**
+  - **The brick** (stage 2): an OpenTelemetry collector and OpenSearch (with its dashboards) for a laptop, which the settings
+    then point at.
+  - **Logs**: they stay the runtime's, read with `logs` (D32); a collector can take them from the cluster's own agent.
+  - Headers and credentials for a collector that asks for them, and the `grpc` protocol: the address of a service without a
+    secret is what is supported.
+- **Options considered.** The brick first, with Prometheus, Grafana and a trace viewer (heavy, and useless to those who have
+  their own); both at once (a much larger first stage); Prometheus scraping, by annotations or a `ServiceMonitor` (not asked).
+- **Checked.**
+  - `test/observability.test.ts`: the address, the router's file on both runtimes (with and without the token check), the
+    variables of the services, each signal off, a rate, an environment, `doctor`; a mutation of the services' variables fails it.
+  - `test/e2e-compose-observability.test.ts` **with the router that plugbricks pins**: a receiver of OTLP/HTTP stands for the
+    collector; the router accepts the `telemetry` section, and after a request through it the receiver gets, over protobuf, a
+    trace at `/v1/traces` and metrics at `/v1/metrics` that name the router and the platform; a service is given the variables.
+    The exporters send their body in gzip and by chunks: a receiver must read both.
+  - The same on a real k3d cluster, in `test/e2e-k8s-secrets.test.ts`, with the router's ConfigMap.
 
 ## D59. Backup and restore of what the bricks store
 

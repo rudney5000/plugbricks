@@ -24,6 +24,7 @@ import {
   networkEnv,
   networkEnvValues,
 } from "../network.js";
+import { observabilityEnvValues } from "../observability.js";
 import { pullSecretName, pullSecretsFor } from "../registries.js";
 import {
   escapeDollars,
@@ -422,7 +423,13 @@ function deployment(s: PlanService, plan: Plan): Yaml {
               args: s.args?.map(escapeDollars),
               ports: [{ containerPort: s.port }, ...s.extraPorts.map((p) => ({ containerPort: p.port }))],
               env: envList(
-                withNetwork(serviceEnv(s, plan, `http://${plan.router?.name}:${plan.router?.port}/graphql`), plan),
+                withNetwork(
+                  {
+                    ...observabilityEnvValues(plan, s.name),
+                    ...serviceEnv(s, plan, `http://${plan.router?.name}:${plan.router?.port}/graphql`),
+                  },
+                  plan,
+                ),
                 secretName(plan),
               ),
               resources: resourcesOf(s.resources),
@@ -457,7 +464,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
       kind: "ConfigMap",
       metadata: routerMeta(plan, routerConfigMap(plan)),
       // Mounted as /config: router.yaml is there too when the router checks tokens (D19).
-      data: { [ROUTER_CONFIG_FILE]: r.config, ...(r.auth ? { [ROUTER_AUTH_FILE]: r.auth.yaml } : {}) },
+      data: { [ROUTER_CONFIG_FILE]: r.config, ...(r.file ? { [ROUTER_AUTH_FILE]: r.file.yaml } : {}) },
     },
     {
       apiVersion: "v1",
@@ -483,6 +490,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
             annotations: {
               "plugbricks/router-config-sha256": r.configSha256,
               ...(r.auth ? { "plugbricks/router-auth-sha256": r.auth.yamlSha256 } : {}),
+              ...(plan.observability ? { "plugbricks/observability-sha256": plan.observability.sha256 } : {}),
               ...caAnnotations(plan),
             },
           },
@@ -520,7 +528,7 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
                 image: r.image,
                 ports: [{ name: "graphql", containerPort: ROUTER_CONTAINER_PORT }],
                 resources: resourcesOf(r.resources),
-                env: Object.entries({ ...networkEnv(plan, "k8s"), ...routerEnv(r.allowedOrigins, r.auth !== undefined) }).map(
+                env: Object.entries({ ...networkEnv(plan, "k8s"), ...routerEnv(r.allowedOrigins, r.file !== undefined) }).map(
                   ([name, value]) => ({
                     name,
                     value,
