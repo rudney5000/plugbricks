@@ -323,7 +323,8 @@ describe("encrypted backups (stage 2)", () => {
     expect(readdirSync(dir).sort()).toEqual(["backup.json", "orders-api.database.backup.age"]);
     const sealed = join(dir, "orders-api.database.backup.age");
     expect(readFileSync(sealed, "utf8")).not.toContain("PGDMP");
-    expect(statSync(sealed).mode & 0o777).toBe(0o600);
+    // Windows has no Unix modes: its files read 0o666, and the folder's ACL is what restricts them.
+    if (process.platform !== "win32") expect(statSync(sealed).mode & 0o777).toBe(0o600);
     // Each recipient opens it.
     expect(opened(sealed)).toBe("PGDMP orders");
     expect(opened(sealed, someoneElse.identity)).toBe("PGDMP orders");
@@ -338,7 +339,7 @@ describe("encrypted backups (stage 2)", () => {
     expect(r.code, r.err).toBe(0);
     const recipient = /^Public key: (age1[0-9a-z]+)$/m.exec(r.out)![1];
     const file = join(work, "backup.key");
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     const text = readFileSync(file, "utf8");
     expect(text).toMatch(new RegExp(`^# created: .+\\n# public key: ${recipient}\\nAGE-SECRET-KEY-1[0-9A-Z]+\\n$`));
     // That key opens a backup made for its public key.
