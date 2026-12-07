@@ -1,5 +1,6 @@
 // "plugbricks doctor" (D31): checks what `up` needs and says what to fix, before `up` fails with a Docker or kubectl
 // error. Read-only: it writes nothing, starts nothing, and takes no platform lock; every external call is a query.
+import { withoutTrailingSlashes } from "./observability.js";
 import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -700,7 +701,7 @@ function observabilityCheck(project: Project): Check | undefined {
   ].filter(Boolean);
   return ok(
     "observability",
-    `${signals.join(" and ")} go to ${endpoint.replace(/\/+$/, "")} over OTLP/HTTP; nothing else leaves, and what the collector forwards is yours`,
+    `${signals.join(" and ")} go to ${withoutTrailingSlashes(endpoint)} over OTLP/HTTP; nothing else leaves, and what the collector forwards is yours`,
   );
 }
 

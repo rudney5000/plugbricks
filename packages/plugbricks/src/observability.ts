@@ -78,10 +78,17 @@ export function checkObservabilitySettings(settings: { observability?: Observabi
   return out;
 }
 
+/** The text without the slashes at its end: a loop, since a regular expression on an address of any length can be slow. */
+export function withoutTrailingSlashes(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "/") end--;
+  return text.slice(0, end);
+}
+
 /** The collector's address split for the router, which takes an origin and a path: `https://c.example/otel` gives `/otel`. */
 function parts(endpoint: string): { origin: string; base: string } {
   const url = new URL(endpoint);
-  return { origin: url.origin, base: url.pathname.replace(/\/+$/, "") };
+  return { origin: url.origin, base: withoutTrailingSlashes(url.pathname) };
 }
 
 /**
@@ -91,7 +98,8 @@ function parts(endpoint: string): { origin: string; base: string } {
  */
 export function applyObservabilitySettings(plan: Plan, settings: { observability?: ObservabilitySettings }, environment?: string): Plan {
   const o = settings.observability;
-  const endpoint = o?.otlp?.endpoint?.replace(/\/+$/, "");
+  const configured = o?.otlp?.endpoint;
+  const endpoint = configured === undefined ? undefined : withoutTrailingSlashes(configured);
   if (!o || endpoint === undefined) return plan;
   const traces = o.traces !== false;
   const metrics = o.metrics !== false;

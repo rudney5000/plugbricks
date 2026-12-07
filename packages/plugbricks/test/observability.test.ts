@@ -8,7 +8,12 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import { doctor } from "../src/doctor.js";
-import { checkObservabilitySettings, observabilityEnvValues, type ObservabilitySettings } from "../src/observability.js";
+import {
+  checkObservabilitySettings,
+  observabilityEnvValues,
+  withoutTrailingSlashes,
+  type ObservabilitySettings,
+} from "../src/observability.js";
 import type { Plan } from "../src/plan.js";
 
 const pkg = fileURLToPath(new URL("../", import.meta.url));
@@ -82,6 +87,19 @@ describe("checkObservabilitySettings", () => {
 
   it("refuses to send nothing", () => {
     expect(codes(settings({ traces: false, metrics: false }))).toEqual(["OBSERVABILITY_NOTHING"]);
+  });
+});
+
+describe("withoutTrailingSlashes", () => {
+  it("drops the slashes at the end only, and is quick on an address that is all slashes", () => {
+    expect(withoutTrailingSlashes("http://c.example:4318")).toBe("http://c.example:4318");
+    expect(withoutTrailingSlashes("http://c.example/otel///")).toBe("http://c.example/otel");
+    expect(withoutTrailingSlashes("a//b/")).toBe("a//b");
+    expect(withoutTrailingSlashes("///")).toBe("");
+    const started = Date.now();
+    expect(withoutTrailingSlashes("/".repeat(200_000) + "x")).toBe("/".repeat(200_000) + "x");
+    expect(withoutTrailingSlashes("x" + "/".repeat(200_000))).toBe("x");
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 
