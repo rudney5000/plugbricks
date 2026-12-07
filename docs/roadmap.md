@@ -246,7 +246,7 @@ services, the router, tokens and roles, and checks between them. What a company 
 | Images it can trust | npm provenance; images neither signed nor described | D61 |
 | A catalogue of validated bricks for every team | folders copied into each project | D62 |
 | A contract, a compatibility matrix, support, no Node prerequisite | 0.x, one maintainer, Node 22 | D64 |
-| Come from Apollo, or keep Apollo Router | `import` of a `supergraph.yaml` and a migration guide (D66, accepted and implemented on 2026-12-07); keeping one's Apollo Router with `router.kind: "none"` and `export rover` (D67, accepted and implemented on 2026-12-07); the router is Cosmo's (D65 is left) | D65, D66, D67 |
+| Come from Apollo, or keep Apollo Router | `import` of a `supergraph.yaml` and a migration guide (D66, accepted and implemented on 2026-12-07); keeping one's Apollo Router with `router.kind: "none"` and `export rover` (D67, accepted and implemented on 2026-12-07); the router is Cosmo's (D65 was studied on 2026-12-07 and is not recommended for now: without a licence Apollo's router cannot check the token or the rules per field, and D67 already keeps one's own) | D65, D66, D67 |
 
 ### Order of work
 
