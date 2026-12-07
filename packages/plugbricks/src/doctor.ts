@@ -336,10 +336,16 @@ function composeChecks(
   // The ports this platform publishes: free, or held by this platform when it is already up.
   const ours = run(["ps", "--filter", `label=com.docker.compose.project=${project.platform.name}`, "--format", "{{.Ports}}"]).stdout;
   const ports: { port: number; field: string }[] = [];
-  if (project.lock.federation) ports.push({ port: project.platform.router?.port ?? PLATFORM_DEFAULTS.routerPort, field: "router.port" });
+  // With a router of one's own (D67) there is none to publish: the subgraphs are, each at its subgraphPort.
+  if (project.lock.federation && project.platform.router?.kind !== "none") {
+    ports.push({ port: project.platform.router?.port ?? PLATFORM_DEFAULTS.routerPort, field: "router.port" });
+  }
   for (const [brick, b] of Object.entries(project.platform.bricks)) {
-    if (b.webPort !== undefined && isBrickEnabled(project.platform, brick))
-      ports.push({ port: b.webPort, field: `bricks.${brick}.webPort` });
+    if (!isBrickEnabled(project.platform, brick)) continue;
+    if (b.webPort !== undefined) ports.push({ port: b.webPort, field: `bricks.${brick}.webPort` });
+    if (b.subgraphPort !== undefined && project.platform.router?.kind === "none") {
+      ports.push({ port: b.subgraphPort, field: `bricks.${brick}.subgraphPort` });
+    }
   }
   const busy = ports.filter(({ port }) => !portFree(port) && !(others.length === 0 && ours.includes(`127.0.0.1:${port}->`)));
   checks.push(

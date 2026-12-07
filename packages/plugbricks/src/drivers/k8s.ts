@@ -321,10 +321,27 @@ export function networkPolicies(plan: Plan): Yaml[] {
       .sort();
     // A scheduled backup's pod dumps a provider's data over the network (D59, stage 5).
     const byBackup = plan.backupSchedule?.dumps.some((d) => d.service === s.name) ?? false;
+    // The router of one's own (D67) calls the subgraphs published for it: its namespace and pods, as platform.json says.
+    const callers = plan.published?.some((p) => p.service === s.name)
+      ? (plan.routerCallers ?? []).map((c) => ({
+          ...(c.namespace !== undefined ? { namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": c.namespace } } } : {}),
+          ...(c.podLabels !== undefined ? { podSelector: { matchLabels: { ...c.podLabels } } } : {}),
+        }))
+      : [];
     return policy(
       s.name,
       meta(plan, s.name, s.brick),
-      [{ from: [brickPods(s.brick), ...consumers.map(brickPods), ...(byRouter ? [routerPods] : []), ...(byBackup ? [backupPods] : [])] }],
+      [
+        {
+          from: [
+            brickPods(s.brick),
+            ...consumers.map(brickPods),
+            ...(byRouter ? [routerPods] : []),
+            ...(byBackup ? [backupPods] : []),
+            ...callers,
+          ],
+        },
+      ],
       egress ? ways([brickPods(s.brick), ...providers.map(servicePods)], s.brick) : undefined,
     );
   });

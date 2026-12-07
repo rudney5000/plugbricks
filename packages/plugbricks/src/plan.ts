@@ -22,6 +22,7 @@ import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./
 import { toYaml } from "./yaml.js";
 import { applyNetworkSettings } from "./network.js";
 import { applyObservabilitySettings, type PlanObservability } from "./observability.js";
+import { applyPublishedSubgraphs } from "./router-none.js";
 import { applyKubernetesSettings, type PlanEgress, type PlanScheduling, type Resources, type Security } from "./kubernetes-settings.js";
 import {
   applyRouterAccess,
@@ -375,6 +376,13 @@ export interface Plan {
    * router its metrics) to. Absent without `observability`: nothing is sent.
    */
   observability?: PlanObservability;
+  /**
+   * With a router of one's own (D67, `router.kind: "none"`): the subgraphs that plugbricks publishes for it, each by the service that serves
+   * it, its container port, and the port it is published on at 127.0.0.1 on Docker Compose. Absent otherwise: only plugbricks' router is.
+   */
+  published?: { brick: string; service: string; port: number; hostPort: number; path: string }[];
+  /** Kubernetes with NetworkPolicies, and a router of one's own (D67): the pods that may call the published subgraphs. */
+  routerCallers?: { namespace?: string; podLabels?: Record<string, string> }[];
   /** Kubernetes (D57): the nodes every pod runs on, and the taints it tolerates. */
   scheduling?: PlanScheduling;
   /** Kubernetes (D57, stage 2): one NetworkPolicy per pod, which takes in only what the plan connects to it. */
@@ -1081,10 +1089,13 @@ export function planProject(project: Project, placement: { namespace?: string; p
       const base = join(project.root, BRICKS_DIR, brick, dir);
       return listBrickFiles(base, brick).map((path) => ({ path, data: readFileSync(join(base, path)) }));
     },
-    {
-      port: project.platform.router?.port ?? PLATFORM_DEFAULTS.routerPort,
-      readSchema: (brick, file) => readFileSync(join(project.root, BRICKS_DIR, brick, file), "utf8"),
-    },
+    // A router of one's own (D67) is none that plugbricks renders: the subgraphs are published instead, below.
+    project.platform.router?.kind === "none"
+      ? undefined
+      : {
+          port: project.platform.router?.port ?? PLATFORM_DEFAULTS.routerPort,
+          readSchema: (brick, file) => readFileSync(join(project.root, BRICKS_DIR, brick, file), "utf8"),
+        },
     reservedVolumes,
     Object.fromEntries(
       Object.entries(project.platform.bricks).flatMap(([brick, b]) => (b.webPort !== undefined ? [[brick, b.webPort]] : [])),
@@ -1108,7 +1119,7 @@ export function planProject(project: Project, placement: { namespace?: string; p
     project.platform,
     installed,
   );
-  const scheduled = withBackupSchedule(settled, project);
+  const scheduled = applyPublishedSubgraphs(withBackupSchedule(settled, project), project.platform, installed);
   if (placement.secret === undefined) return scheduled;
   // The ExternalSecret fills the company's Secret (D54, stage 2): the schema requires kubernetes.secret with it.
   const es = project.platform.kubernetes?.externalSecret;

@@ -3683,21 +3683,41 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D67. Keeping one's Apollo Router: plugbricks without its router
 
-- **Status:** proposed (2026-11-28), not accepted. Phase EA.
+- **Status:** accepted and implemented (2026-12-07), stage 1: `router.kind: "none"`, the subgraphs published for it, and `export rover`. Proposed on
+  2026-11-28. Phase EA.
 - **Context:** a team may keep its Apollo Router and GraphOS in front, and want plugbricks for everything behind them:
-  services with their databases, queues and secrets, Keycloak, `create`, `dev`, `doctor`. Today plugbricks always
-  renders its router when a brick serves a subgraph, and publishes nothing else (D9): the team's router could not reach
+  services with their databases, queues and secrets, Keycloak, `create`, `dev`, `doctor`. Until now plugbricks always
+  rendered its router when a brick served a subgraph, and published nothing else (D9): the team's router could not reach
   the subgraphs.
-- **Proposal.**
-  - `router.kind: "none"`: no router rendered. plugbricks still composes with Cosmo, as a check (D8).
-  - **The subgraphs published** for the team's router, on an address an environment names (D53): loopback on Compose
-    for a router on the same machine; on Kubernetes a Service the router reaches in its own namespace (with D57's
-    NetworkPolicies allowing it). Every published subgraph checks the token itself (D20), so it is not left open; a
-    subgraph whose brick checks no token is refused in this mode, since nothing would stand in front of it.
-  - `plugbricks export rover <file>`: the `supergraph.yaml` that Rover and GraphOS read, with the subgraphs' published
-    URLs and schemas; Apollo composes, with its own tools. plugbricks never runs or ships Apollo's composition here.
-- **Questions for the owner.** Publish subgraphs at all (it is the rule D9 kept), and only in this mode? Which kinds of
-  address on Kubernetes: a Service only, or also an Ingress (D56)?
+- **Decision (owner's answers: the recommendations).** Subgraphs are published **only** with `router.kind: "none"`; with plugbricks' own router the rule
+  of D9 stands: nothing but the router is published.
+  - **`router.kind: "none"`** (in `platform.json`, or in an environment overlay: plugbricks' router in development, one's own in production,
+    D53). No router, no router configuration, no router image; the settings of the router's way in (`tls`, `gateway`, `ingress`) are refused
+    with it (`ROUTER_NONE_SETTING`) since they would promise a way in that does not exist. plugbricks still composes the subgraphs with Cosmo, as a
+    check (D8): `add`, `status`, `check` and `schema diff` do it as ever. Web bricks get no `GRAPHQL_URL`: the router is not theirs to name; a brick
+    sets it in its own `environment`.
+  - **Compose: a port per subgraph.** `bricks.<name>.subgraphPort`, **written by `add`** (and kept or written by `upgrade`) like a webPort (D17): the first
+    free port from 4001, for a brick whose own service serves a subgraph. Stable: adding a brick moves no other port, so the team's router can
+    be configured with it. The subgraph is published on **127.0.0.1** only, like the router and the web pages. A port that is missing (the mode was
+    switched on later) is refused with the next free one (`SUBGRAPH_PORT_MISSING`); one taken by another published port is `WEB_PORT_CONFLICT`. The
+    port of the router, which there is none of, is no one's. `doctor` checks them, and `status` says which.
+  - **Kubernetes: the Service only** (the owner's answer: no Ingress). The Service of the subgraph, which exists already, is what the router of the team
+    calls in the cluster (`<service>.<namespace>.svc`). With NetworkPolicies (D57) `router.allowFrom` says which pods may call the published subgraphs: a
+    list of a namespace, pod labels, or both (both must match); a platform with NetworkPolicies and no `allowFrom` is refused
+    (`ROUTER_NONE_NO_CALLER`), since no pod could. Nothing leaves the cluster.
+  - **Every published subgraph checks the token itself** (D20): its brick requires `oidc` and the platform has a provider that wires it. One that would
+    answer anyone is refused (`ROUTER_NONE_OPEN_SUBGRAPH`): nothing would stand in front of it. A gRPC subgraph is refused (`ROUTER_NONE_GRPC`): Apollo's router
+    does not call one. A subgraph that runs elsewhere (D33) is not published: it is where it was.
+  - **`plugbricks export rover <file>`** writes the `supergraph.yaml` that Rover and GraphOS read (`federation_version: 2`, which Rover reads as the latest
+    Federation 2), with the address of each subgraph (127.0.0.1 and its port on Compose; its Service in the namespace on Kubernetes; the own
+    address of one that runs elsewhere) and a copy of each schema beside it. It never overwrites. **Apollo composes, with its own tools**: plugbricks never
+    runs or ships Apollo's composition. What it writes is read back by `import` (D66): the round trip is a test.
+- **Left.** An Ingress for the subgraphs; `GRAPHQL_URL` for web bricks from a `router.url`; the address of the team's router for CORS (D17); and D65, the Apollo
+  Router as plugbricks' own router.
+- **Checked.** `test/router-none.test.ts`: no router rendered and the port published on the loopback, the same project unchanged without the mode, the refusals
+  (a subgraph that answers anyone, gRPC, a port missing or taken, the settings of a router that is not there), a subgraph that runs elsewhere, the port written
+  by `upgrade`, the NetworkPolicy of a published subgraph with its callers and none for the others, an environment that switches the mode, `export rover` on both runtimes
+  and read back by `import`; a mutation of the token rule fails the test. Not tried: an Apollo Router actually calling a published subgraph.
 
 ## D68. The CI jobs run side by side
 
