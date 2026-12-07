@@ -108,6 +108,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - `plugbricks import <supergraph.yaml>` brings the subgraphs of an Apollo federation without moving them: one brick per subgraph, with its
   address and its schema, added with the check that they compose; what cannot be imported is named and the others go on. A guide says what the
   Apollo Router's configuration becomes and what has no equivalent (D66).
+- `router.kind: "none"` keeps your own router, Apollo Router for example, in front of what plugbricks runs: no router is rendered, each subgraph whose brick
+  checks the token itself is published (on 127.0.0.1 at its `subgraphPort` on Docker Compose; its Service in the cluster, with `router.allowFrom` for the
+  NetworkPolicies), and `plugbricks export rover <file>` writes the `supergraph.yaml` for Rover and GraphOS (D67).
 - A database, a cache or a bucket that the company runs: `bricks.<name>.external` in `platform.json` (or in an environment) makes
   the brick run nothing here and create nothing on that system; each brick that requires it is given every variable it would
   receive (a `DATABASE_URL`, for example) as a secret that the company provides, from `.secrets/secrets.env` or its own Secret

@@ -114,6 +114,26 @@
             }
           }
         },
+        "kind": {
+          "type": "string",
+          "enum": ["cosmo", "none"],
+          "default": "cosmo",
+          "description": "`none`: plugbricks renders no router (D67): you keep your own, such as Apollo Router. The subgraphs are then published for it (on 127.0.0.1 at their subgraphPort on Docker Compose; their Service in the cluster on Kubernetes), each only if its brick checks the token itself. `plugbricks export rover <file>` writes the supergraph.yaml for Rover and GraphOS. `cosmo` (the default): plugbricks' own router."
+        },
+        "allowFrom": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Kubernetes with NetworkPolicies and router.kind none (D67): the pods of your router that may call the published subgraphs. Each entry is a namespace, pod labels, or both (both must match).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "namespace": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" },
+              "podLabels": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } }
+            }
+          }
+        },
         "allowedOrigins": {
           "type": "array",
           "items": {
@@ -441,6 +461,12 @@
             "minimum": 1024,
             "maximum": 65535,
             "description": "Only for a brick whose manifest has web: the port its pages are published on. Docker Compose: 127.0.0.1:<webPort> only; Kubernetes: reached with kubectl port-forward on the same local port. Written by add (the first free port from 8080), and the router accepts browser calls from http://127.0.0.1:<webPort> and http://localhost:<webPort> (D17). Must differ from router.port and from every other webPort."
+          },
+          "subgraphPort": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 65535,
+            "description": "Only with router.kind none (D67), for a brick whose service serves a subgraph: the port it is published on, at 127.0.0.1 on Docker Compose, for your own router. Written by add (the first free port from 4001). Must differ from every other published port."
           },
           "external": {
             "type": "boolean",

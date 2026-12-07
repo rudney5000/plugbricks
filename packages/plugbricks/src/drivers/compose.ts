@@ -71,6 +71,18 @@ const withNetwork = (values: Record<string, Value>, plan: Plan): Record<string, 
   ...networkEnvValues(plan, "compose"),
   ...values,
 });
+/**
+ * What a service publishes on this machine, on the loopback only: the pages of a web brick (D17), and, with a router of one's own
+ * (D67), the subgraph it serves, at its subgraphPort.
+ */
+function ports(s: PlanService, plan: Plan): Yaml[] | undefined {
+  const published = plan.published?.find((p) => p.service === s.name);
+  const all: Yaml[] = [
+    ...(s.web ? [{ target: s.port, published: String(s.web.port), host_ip: "127.0.0.1", protocol: "tcp" }] : []),
+    ...(published ? [{ target: s.port, published: String(published.hostPort), host_ip: "127.0.0.1", protocol: "tcp" }] : []),
+  ];
+  return all.length ? all : undefined;
+}
 const caVolumes = (plan: Plan): Yaml[] =>
   plan.network?.ca ? [{ type: "bind", source: `./${NETWORK_CA_DIR}`, target: NETWORK_CA_MOUNT, read_only: true }] : [];
 const caLabels = (plan: Plan): Record<string, string> | undefined =>
@@ -105,7 +117,7 @@ function service(s: PlanService, plan: Plan, o: RenderOptions): Yaml {
       ? Object.fromEntries(reqs.map((r) => [r.provision.name, { condition: "service_completed_successfully" }]))
       : undefined,
     // A web brick's pages (D17): published like the router, on the loopback address only.
-    ports: s.web ? [{ target: s.port, published: String(s.web.port), host_ip: "127.0.0.1", protocol: "tcp" }] : undefined,
+    ports: ports(s, plan),
     // A system of the company's (D55) on this machine: Docker Desktop knows host.docker.internal, a Linux engine needs it given.
     extra_hosts: s.hostGateway ? ["host.docker.internal:host-gateway"] : undefined,
     restart: "unless-stopped",

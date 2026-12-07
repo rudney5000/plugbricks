@@ -24,6 +24,8 @@ import { isEnvironmentName, withEnvironment } from "./environment.js";
 import { listSecrets, secretsListText } from "./secrets-list.js";
 import { check } from "./check.js";
 import { importSupergraph } from "./import.js";
+import { planProject } from "./plan.js";
+import { exportRover } from "./router-none.js";
 import { schemaDiff } from "./schema-diff.js";
 import { rotateSecret } from "./rotate.js";
 import { backup, restore, writeBackupKey } from "./backup.js";
@@ -39,6 +41,7 @@ import { schemaCheck } from "./schemacheck.js";
 import {
   down,
   generate,
+  k8sPlacement,
   RuntimeUnavailableError,
   RUNTIMES,
   STATUS_DEGRADED_EXIT,
@@ -108,6 +111,8 @@ Commands:
   restore <brick> <backup> [--identity <file>]
                          Put a brick's data back from a backup folder, or a backup of the bucket by its name;
                          its services are stopped meanwhile
+  export rover <file>    With router.kind "none" (D67): the supergraph.yaml that Rover and GraphOS read, with the published
+                         addresses of the subgraphs and their schemas beside it; Apollo composes, plugbricks does not
   export <dir> [--with-secrets]
                          Write the Compose file or the Kubernetes manifests into <dir>, to run without plugbricks;
                          no secret value unless --with-secrets; <dir> must not exist yet
@@ -169,6 +174,7 @@ function printDeclared(io: Io, s: StatusResult): void {
       ...(b.enabled ? [] : ["disabled"]),
       ...(b.servedElsewhere ? ["served by a system of your own, nothing runs here"] : []),
       ...(b.webPort !== undefined ? [`pages on 127.0.0.1:${b.webPort}`] : []),
+      ...(b.subgraphPort !== undefined ? [`subgraph published on 127.0.0.1:${b.subgraphPort}, for your own router`] : []),
       ...(b.external !== undefined ? [`external subgraph at ${b.external}, not supervised`] : []),
       ...(b.provides.length ? [`provides ${b.provides.join(", ")}`] : []),
       ...Object.entries(b.requires).map(([cap, r]) => {
@@ -647,6 +653,18 @@ export function main(argv: string[], io: Io): number {
           return logs(root, "compose", brick, { service: values.service, follow, tail: 20 }, attachDeps);
         }
         case "export": {
+          // `export rover <file>` (D67): the supergraph.yaml for Rover and GraphOS, when the router is the team's own. One argument
+          // named "rover" is still a folder, exported to as before.
+          if (args[0] === "rover" && args.length === 2) {
+            const project = readProject(root);
+            const plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, { namespace: values.namespace }) : {});
+            const r = exportRover(root, runtime, resolve(io.cwd, args[1]), plan);
+            io.stdout(`Wrote ${r.files.length} file(s) for Rover and GraphOS:`);
+            for (const f of r.files) io.stdout(`  ${f}`);
+            for (const g of r.subgraphs) io.stdout(`  ${g.name}: ${g.url}${g.where === "elsewhere" ? " (runs elsewhere)" : ""}`);
+            io.stdout("Apollo composes with its own tools: rover supergraph compose --config <the file>.");
+            return 0;
+          }
           only(1, "a folder");
           // Changes nothing of the platform (D34): no lock, no secret created. The folder is relative to where the
           // command was typed, like a brick path.

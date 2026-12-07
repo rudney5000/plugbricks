@@ -76,7 +76,7 @@ export const MESSAGES = {
   ENVIRONMENT_NOT_FOUND: 'no environment "{name}": there is no environments/{name}.json (environments: {available})',
   ENVIRONMENT_FILE_INVALID: "environments/{name}.json cannot be used: {reason}",
   ENVIRONMENT_FIELD_NOT_ALLOWED:
-    'environments/{name}.json: "{field}" cannot differ between environments: an environment changes where and how the platform runs (router, registries, images, kubernetes, network, and the enabled, external and webPort of a brick), not what it is made of',
+    'environments/{name}.json: "{field}" cannot differ between environments: an environment changes where and how the platform runs (router, registries, images, kubernetes, network, and the enabled, external, webPort and subgraphPort of a brick), not what it is made of',
   ENVIRONMENT_UNKNOWN_BRICK:
     'environments/{name}.json: "{brick}" is not an installed brick: an environment can switch an installed brick off or move its port, never add one (add it to the platform for every environment)',
   ENVIRONMENT_READ_ONLY:
@@ -97,6 +97,23 @@ export const MESSAGES = {
   UPGRADE_BREAKING:
     'upgrading "{brick}" breaks {count} thing(s) for the clients of the router: {changes}; keep them, or pass --allow-breaking when the break is meant',
   IMPORT_FILE_UNREADABLE: "{file} cannot be imported: {detail}",
+  ROUTER_NONE_ONLY:
+    'router.{field} is for router.kind "none" (D67): without it plugbricks has its own router and nothing calls from outside',
+  ROUTER_NONE_SETTING:
+    'router.{field} describes the way in to plugbricks\' own router, and router.kind is "none": there is none to reach; remove it (an environment may keep it for the others)',
+  ROUTER_NONE_CALLER_EMPTY: "router.allowFrom entry {index} names neither a namespace nor labels: it would let every pod in",
+  ROUTER_NONE_GRPC:
+    'the subgraph of "{brick}" is gRPC, which the router of Apollo does not call: with router.kind "none" it cannot be published (D67)',
+  ROUTER_NONE_OPEN_SUBGRAPH:
+    'the subgraph of "{brick}" checks no token: with router.kind "none" it is published and nothing would stand in front of it; make its brick require oidc (D20), and add a provider such as keycloak',
+  SUBGRAPH_PORT_MISSING:
+    'the subgraph of "{brick}" has no port to be published on (router.kind is "none"): set bricks.{brick}.subgraphPort in platform.json, {port} is free',
+  ROUTER_NONE_NO_CALLER:
+    "kubernetes.networkPolicies is on and the subgraphs are published for a router of your own: say which pods may call them, router.allowFrom (a namespace and labels), or no pod can",
+  EXPORT_ROVER_NEEDS_NONE:
+    'export rover lists the subgraphs published for a router of your own: set router.kind to "none" (D67); with plugbricks\' own router the subgraphs are not published',
+  EXPORT_ROVER_NOTHING: "no subgraph is published or federated here: there is nothing to put in a supergraph.yaml",
+  EXPORT_FILE_EXISTS: "{files} exist already: an export never overwrites; name a file that does not exist yet",
   SCHEMA_DIFF_FAILED: "the comparison of the two schemas failed: {detail}",
   SCHEMA_DIFF_PROJECT_UNUSABLE: "{which} ({dir}) cannot give its schema: {detail}",
   REGISTRY_CREDENTIALS_MISSING:

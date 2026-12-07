@@ -17,6 +17,7 @@ import { checkNetworkSettings, type NetworkSettings } from "./network.js";
 import { checkObservabilitySettings, type ObservabilitySettings } from "./observability.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
+import { checkRouterNone, FIRST_SUBGRAPH_PORT, type RouterNoneSettings } from "./router-none.js";
 import type { BrickKubernetesSettings, EgressSettings, Resources, Toleration } from "./kubernetes-settings.js";
 import { dependencyScopes } from "./authorization.js";
 import { diffClientSchemas, type SchemaChange } from "./schema-diff.js";
@@ -54,7 +55,7 @@ export interface Platform {
   $schema?: string;
   name: string;
   /** Absent in files written before the router existed: the default port applies. image: the router's own (D51). */
-  router?: { port?: number; image?: string } & RouterAccessSettings;
+  router?: { port?: number; image?: string } & RouterAccessSettings & RouterNoneSettings;
   /** The registries pulled from with credentials, and the name of each one's credentials in .secrets/registries/ (D51). */
   registries?: Record<string, { secret?: string }>;
   /** Kubernetes: an existing namespace to use as it is, and the prefix "<name>-" on every runtime name (D52). */
@@ -89,7 +90,10 @@ export interface Platform {
   };
   /** webPort: the loopback port of a web brick's pages (D17), written by add. */
   /** kubernetes: the replicas, resources and volumes of its services on Kubernetes (D57). */
-  bricks: Record<string, { source: string; enabled?: boolean; webPort?: number; external?: boolean; kubernetes?: BrickKubernetesSettings }>;
+  bricks: Record<
+    string,
+    { source: string; enabled?: boolean; webPort?: number; subgraphPort?: number; external?: boolean; kubernetes?: BrickKubernetesSettings }
+  >;
 }
 
 /**
@@ -436,7 +440,13 @@ export function readProject(root: string, environment: string | undefined = acti
   }
   checkVolumeLists(l);
   checkWebPorts(p);
-  const imageIssues = [...checkImageSettings(p), ...checkNetworkSettings(p), ...checkObservabilitySettings(p), ...checkRouterAccess(p)];
+  const imageIssues = [
+    ...checkImageSettings(p),
+    ...checkNetworkSettings(p),
+    ...checkObservabilitySettings(p),
+    ...checkRouterAccess(p),
+    ...checkRouterNone(p),
+  ];
   if (imageIssues.length) throw new PlugbricksError(imageIssues);
   return { root: dir, platform: p, lock: l, ...(environment !== undefined ? { environment } : {}) };
 }
@@ -449,15 +459,23 @@ export const FIRST_WEB_PORT = 8080;
  * brick-name order. A port already taken is reported with WEB_PORT_CONFLICT (D17), naming its first user.
  */
 function hostPorts(platform: Platform): { used: Map<number, string>; conflicts: Issue[] } {
-  const used = new Map<number, string>([[platform.router?.port ?? PLATFORM_DEFAULTS.routerPort, "router.port"]]);
+  // With a router of one's own (D67) plugbricks publishes none: the port of the router is no one's.
+  const used = new Map<number, string>(
+    platform.router?.kind === "none" ? [] : [[platform.router?.port ?? PLATFORM_DEFAULTS.routerPort, "router.port"]],
+  );
   const conflicts: Issue[] = [];
   for (const [brick, b] of Object.entries(platform.bricks).sort(([a], [c]) => a.localeCompare(c))) {
-    if (b.webPort === undefined) continue;
-    const other = used.get(b.webPort);
-    if (other) {
-      conflicts.push(issue("WEB_PORT_CONFLICT", `${PLATFORM_FILE}#/bricks/${brick}/webPort`, { port: String(b.webPort), brick, other }));
-    } else {
-      used.set(b.webPort, `the webPort of "${brick}"`);
+    for (const [field, port, who] of [
+      ["webPort", b.webPort, `the webPort of "${brick}"`],
+      ["subgraphPort", b.subgraphPort, `the subgraphPort of "${brick}"`],
+    ] as const) {
+      if (port === undefined) continue;
+      const other = used.get(port);
+      if (other) {
+        conflicts.push(issue("WEB_PORT_CONFLICT", `${PLATFORM_FILE}#/bricks/${brick}/${field}`, { port: String(port), brick, other }));
+      } else {
+        used.set(port, who);
+      }
     }
   }
   return { used, conflicts };
@@ -470,6 +488,14 @@ function checkWebPorts(platform: Platform): void {
 }
 
 /** The first port from FIRST_WEB_PORT that the platform does not publish yet. */
+/** The first port from FIRST_SUBGRAPH_PORT (D67) that the platform does not publish yet. */
+export function nextSubgraphPort(platform: Platform): number {
+  const { used } = hostPorts(platform);
+  let port = FIRST_SUBGRAPH_PORT;
+  while (used.has(port)) port++;
+  return port;
+}
+
 function nextWebPort(platform: Platform): number {
   const { used } = hostPorts(platform);
   let port = FIRST_WEB_PORT;
@@ -1002,6 +1028,10 @@ export function addBrick(root: string, brickPath: string, options: { byName?: st
   const cancelledDeletions = lock.pendingDeletion.filter((r) => r.brick === m.name);
   lock.pendingDeletion = lock.pendingDeletion.filter((r) => r.brick !== m.name);
   platform.bricks[m.name] = { source, ...(m.web ? { webPort: nextWebPort(platform) } : {}) };
+  // With a router of one's own (D67) the subgraph its service serves is published: its port is written, like a webPort.
+  if (platform.router?.kind === "none" && m.subgraph?.service !== undefined && m.subgraph.url === undefined && !m.subgraph.grpc) {
+    platform.bricks[m.name].subgraphPort = nextSubgraphPort(platform);
+  }
   setFederation(lock, federation);
   save(project);
   return {
@@ -1197,6 +1227,10 @@ export function upgradeBrick(
   const next = { ...was, source: entry.source };
   if (m.web) next.webPort = was.webPort ?? nextWebPort(platform);
   else delete next.webPort;
+  // With a router of one's own (D67) the subgraph its service serves is published: a port, kept if it had one.
+  if (platform.router?.kind === "none" && m.subgraph?.service !== undefined && m.subgraph.url === undefined && !m.subgraph.grpc) {
+    next.subgraphPort = was.subgraphPort ?? nextSubgraphPort(platform);
+  } else delete next.subgraphPort;
   platform.bricks[name] = next;
   setFederation(lock, federation);
   save(project);
@@ -1283,7 +1317,14 @@ export interface StatusResult {
   environment?: string;
   /** webPort: where a web brick's pages are published (D17), from platform.json. */
   /** external: the address of a subgraph that runs elsewhere (D33), read from the brick's copy. */
-  bricks: (LockedBrick & { name: string; enabled: boolean; webPort?: number; external?: string; servedElsewhere?: true })[];
+  bricks: (LockedBrick & {
+    name: string;
+    enabled: boolean;
+    webPort?: number;
+    subgraphPort?: number;
+    external?: string;
+    servedElsewhere?: true;
+  })[];
   capabilities: Record<string, string>;
   retainedVolumes: VolumeRef[];
   pendingDeletion: VolumeRef[];
@@ -1391,12 +1432,14 @@ export function platformStatus(root: string): StatusResult {
         else problems.push(issue("BRICK_UNREADABLE", "", { brick: name, detail: (e as Error).message }));
       }
       const webPort = Object.hasOwn(platform.bricks, name) ? platform.bricks[name].webPort : undefined;
+      const subgraphPort = Object.hasOwn(platform.bricks, name) ? platform.bricks[name].subgraphPort : undefined;
       const external = externalUrlOf(join(dir, BRICKS_DIR, name));
       return {
         name,
         enabled: isBrickEnabled(platform, name),
         ...lock.bricks[name],
         ...(webPort !== undefined ? { webPort } : {}),
+        ...(subgraphPort !== undefined && platform.router?.kind === "none" ? { subgraphPort } : {}),
         ...(external !== undefined ? { external } : {}),
         // D55: its capabilities are served by a system of the company's.
         ...(isBrickExternal(platform, name) ? { servedElsewhere: true as const } : {}),

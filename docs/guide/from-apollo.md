@@ -73,6 +73,33 @@ your clients ([Running a platform](./running.md#checking-a-pull-request)).
 here the router reads a configuration `generate` wrote), contracts, schema checks in Studio (`plugbricks check` and `schema diff` do the
 comparison, without Studio), and persisted queries.
 
+## Keeping your Apollo Router
+
+You may keep your router, and GraphOS in front of it, and use plugbricks for what is behind: the services with their databases, queues and secrets, Keycloak,
+`create`, `dev`, `doctor` ([D67](../decisions.md)). Say that the router is yours:
+
+```json
+{ "router": { "kind": "none" } }
+```
+
+plugbricks then renders no router, and **publishes the subgraphs** for yours: on Docker Compose each on `127.0.0.1` at its `subgraphPort` (written by `add`, from 4001);
+on Kubernetes its Service in the cluster, which your router calls (`<service>.<namespace>.svc`). With `kubernetes.networkPolicies`, name the pods that may call them:
+
+```json
+{ "router": { "kind": "none", "allowFrom": [{ "namespace": "apollo", "podLabels": { "app": "router" } }] } }
+```
+
+```bash
+npx plugbricks export rover supergraph.yaml     # the file Rover and GraphOS read, with each schema beside it
+rover supergraph compose --config supergraph.yaml
+```
+
+- **Every published subgraph checks the token itself** ([D20](../decisions.md)): its brick requires `oidc`, with a provider such as `keycloak`. One that would answer anyone is
+  refused, since nothing stands in front of it; a gRPC subgraph is refused too, which Apollo's router does not call.
+- Only here: with plugbricks' own router nothing but the router is published. A subgraph that runs elsewhere is not published: `export rover` lists it at its own address.
+- Apollo composes, with its own tools: plugbricks composes with Cosmo's only as a check, and never runs or ships Apollo's composition. Web bricks get no `GRAPHQL_URL`: set it in the
+  brick's `environment`. `router.kind` may differ by environment: plugbricks' router in development, yours in production.
+
 ## One service at a time
 
 An imported brick is a subgraph that runs elsewhere. To bring one under plugbricks, write a brick with its container (a database, a token check, its
