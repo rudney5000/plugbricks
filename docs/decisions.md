@@ -3301,11 +3301,19 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     endpoint is also taken for a name of the cluster (no dot, or ending in `.svc` or `.svc.cluster.local`).
   - `up` applies it with the rest and deletes `cronjob,configmap` of `plugbricks/component=backup` once the schedule is
     gone; deleting a CronJob deletes its Jobs. `doctor` asks for the rights on `cronjobs.batch`. A backup it made is
-    restored from a machine by its name, with the age program, unchanged.
+    restored from a machine by its name.
   - **Checked** by unit tests (the plan, the rendering, the policies, the refusals, `up`'s deletion, the runner with a
     fake bucket: order, cleanup after a failure, pruning, a file the real age format opens) and in `e2e-k8s-core` in CI: a
     SeaweedFS bucket in the namespace, the CronJob's Job started with `kubectl create job --from`, the data changed, then
     restored from the bucket by the name the Job printed.
+- **Stage 5, last step: age with Node on the machine too (chosen by the owner on 2026-12-07).** Once CI had shown that
+  `src/age.ts` and the age program read each other both ways, `backup` and `restore` use it instead of running age: the
+  "age program, not a library" of stage 2 is reversed, and `BACKUP_AGE_MISSING` is gone. Nothing is installed for an
+  encrypted backup. `restore --identity` reads the `AGE-SECRET-KEY-1…` lines of the file, as age-keygen writes it (a
+  key behind a passphrase, an SSH key or a plugin's are not read: `RESTORE_DECRYPT_FAILED` says the file holds none).
+  `plugbricks backup-key <file>` writes a new key in age-keygen's format, readable by its owner only and never over a
+  file that exists (`BACKUP_KEY_EXISTS`), and prints the public key. CI still installs age, in `e2e-compose-core` only,
+  to check the format against it; unit tests use real keys.
 - **Stage 4, as built: an S3 bucket (owner's answer: S3 spoken natively, with no tool).**
   - **`backup.objectStorage {endpoint, bucket, prefix?, region?}`**, usually in an environment. The schema requires
     `recipients` with it: an archive sent to an object storage without a key is refused (the owner's rule of stage 1). The

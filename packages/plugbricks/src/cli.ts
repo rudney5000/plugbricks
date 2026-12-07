@@ -22,7 +22,7 @@ import {
 import { isEnvironmentName, withEnvironment } from "./environment.js";
 import { listSecrets, secretsListText } from "./secrets-list.js";
 import { rotateSecret } from "./rotate.js";
-import { backup, restore } from "./backup.js";
+import { backup, restore, writeBackupKey } from "./backup.js";
 import { liveStatusText } from "./live.js";
 import { startAdmin } from "./admin/server.js";
 import { platformOidcIssuer } from "./plan.js";
@@ -87,6 +87,8 @@ Commands:
                          Save what the bricks store, as their providers say, into a dated folder of .backups/
                          (or backup.folder, or the bucket of backup.objectStorage): every consumer's data, or that
                          of the bricks named
+  backup-key <file>      Write a new age key for encrypted backups into <file> (readable by you only) and print its
+                         public key, the one backup.recipients names; the age program is not needed
   restore <brick> <backup> [--identity <file>]
                          Put a brick's data back from a backup folder, or a backup of the bucket by its name;
                          its services are stopped meanwhile
@@ -124,7 +126,7 @@ Options:
                          (in the Secret your company creates), without generating one
   --to <folder>          With backup: the folder to write the backup into, instead of backup.folder or .backups/
   --keep <n>             With backup: then delete the older backups of the same bricks, keeping the n newest
-  --identity <file>      With restore: the age key that decrypts an encrypted backup (made by age-keygen)
+  --identity <file>      With restore: the age key that decrypts an encrypted backup (made by backup-key or age-keygen)
   --with-secrets         With export: also write the secret values (.env or secret.yaml), ignored by a .gitignore
   --kind api|web         With create: a GraphQL subgraph or a web brick
   --lang node|python|go  With create --kind api: the language of its service (default node)
@@ -566,6 +568,14 @@ export function main(argv: string[], io: Io): number {
             io.stdout(`Backup in ${r.folder}`);
             if (r.removed.length) io.stdout(`Older backups deleted: ${r.removed.join(", ")}`);
           }
+          return 0;
+        }
+        case "backup-key": {
+          // A key pair as age-keygen writes it (D59): the secret in a file of yours, the public key on standard output.
+          only(1, "a file for the key");
+          const r = writeBackupKey(resolve(io.cwd, args[0]));
+          io.stdout(`Public key: ${r.recipient}`);
+          io.stdout(`The key is in ${r.file}: keep it apart from the backups, and name the public key in backup.recipients.`);
           return 0;
         }
         case "restore": {

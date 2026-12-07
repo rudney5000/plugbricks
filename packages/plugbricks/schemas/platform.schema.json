@@ -302,7 +302,7 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "description": "D59: encrypt every backup file with age for these public keys (age-keygen prints one as \"Public key: age1...\"). Restoring needs one of their private keys (restore --identity <file>). A public key may be written here: it only encrypts.",
+          "description": "D59: encrypt every backup file with age for these public keys (plugbricks backup-key and age-keygen print one as \"Public key: age1...\"). Restoring needs one of their private keys (restore --identity <file>). A public key may be written here: it only encrypts.",
           "items": {
             "type": "string",
             "pattern": "^age1[02-9ac-hj-np-z]{58}$"

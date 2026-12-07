@@ -153,13 +153,14 @@ export const MESSAGES = {
   BACKUP_FAILED: "the backup of {consumer}'s {capability} failed in {provider}{detail}; no backup was kept",
   BACKUP_EMPTY:
     "the backup command of {provider} wrote nothing for {consumer}'s {capability}, though it exited 0; no backup was kept: check the command of provides.{capability}.backup",
-  BACKUP_AGE_MISSING:
-    "backup.recipients asks for encrypted backups, and age is not installed: install it (https://age-encryption.org, a single program), then run the command again",
-  BACKUP_ENCRYPT_FAILED: "age could not encrypt the backup of {consumer}'s {capability}{detail}; no backup was kept",
+  BACKUP_ENCRYPT_FAILED: "could not encrypt the backup of {consumer}'s {capability} with age{detail}; no backup was kept",
   RESTORE_IDENTITY_REQUIRED:
-    "this backup is encrypted: give the file of one of its recipients' keys with --identity <file> (made by age-keygen)",
+    "this backup is encrypted: give the file of one of its recipients' keys with --identity <file> (made by plugbricks backup-key or age-keygen)",
+  BACKUP_KEY_EXISTS:
+    "{file} exists already: a key is never written over (it may be the only one that opens older backups); name another file",
+  BACKUP_KEY_WRITE_FAILED: "could not write the key to {file} ({detail})",
   RESTORE_IDENTITY_MISSING: "the key file {file} does not exist",
-  RESTORE_DECRYPT_FAILED: "age could not decrypt {file} with {identity}{detail}; nothing was stopped or changed",
+  RESTORE_DECRYPT_FAILED: "could not decrypt {file} with the keys of {identity}{detail}; nothing was stopped or changed",
   BACKUP_OBJECT_STORAGE_ENDPOINT_INVALID: 'backup.objectStorage.endpoint "{endpoint}" cannot be used: {reason} (D59)',
   BACKUP_OBJECT_STORAGE_KEYS_MISSING:
     "backup.objectStorage needs its keys, the secrets {keys}: write them in .secrets/secrets.env as PB_NAME=value{where} (D59)",

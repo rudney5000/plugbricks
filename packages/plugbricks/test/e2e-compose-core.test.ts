@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { get, through, until } from "./helpers/graphql.js";
 import { exampleImage } from "./helpers/images.js";
 import { amzDate, signature } from "../src/s3.js";
-import { decryptFile, encryptFile, identitiesOf } from "../src/age.js";
+import { decryptFile, encryptFile, generateIdentity, identitiesOf } from "../src/age.js";
 import {
   buildExampleApis,
   cli,
@@ -695,33 +695,38 @@ describe("backup and restore (D59)", () => {
       expect(await totals()).toEqual(kept);
       console.log(`backup: ${description.entries[0].bytes} bytes saved, restored to ${kept.length} orders`);
 
-      // Encrypted (stage 2), with a real age key: in CI age is installed (ci.yml), here it may not be.
-      const hasAge = spawnSync("age", ["--version"], { encoding: "utf8" }).status === 0;
-      if (!hasAge) {
-        expect(process.env.CI, "CI installs age for this test").toBeUndefined();
-        console.log("backup: age is not installed here, the encrypted round trip is skipped");
-        return;
-      }
+      // Encrypted (stage 2): plugbricks writes and reads age's format itself, so nothing is installed for it. The age
+      // program checks that format here when it is there: in CI it is (ci.yml).
       const key = join(work, "backup.key");
-      const made = spawnSync("age-keygen", ["--output", key], { encoding: "utf8" });
-      expect(made.status, made.stderr).toBe(0);
-      const recipient = /age1[0-9a-z]+/.exec(made.stderr + made.stdout)![0];
-      // The age of Node (stage 5) and the real one read each other, with this key, across chunk boundaries.
-      const plain = join(work, "age-plain.bin");
-      writeFileSync(plain, randomBytes(200_000));
-      encryptFile(plain, join(work, "by-node.age"), [recipient]);
-      const read = spawnSync("age", ["--decrypt", "--identity", key, "--output", join(work, "by-node.out"), join(work, "by-node.age")], {
-        encoding: "utf8",
-      });
-      expect(read.status, read.stderr).toBe(0);
-      expect(readFileSync(join(work, "by-node.out")).equals(readFileSync(plain))).toBe(true);
-      const sealedByAge = spawnSync("age", ["--encrypt", "--recipient", recipient, "--output", join(work, "by-age.age"), plain], {
-        encoding: "utf8",
-      });
-      expect(sealedByAge.status, sealedByAge.stderr).toBe(0);
-      decryptFile(join(work, "by-age.age"), join(work, "by-age.out"), identitiesOf(readFileSync(key, "utf8")));
-      expect(readFileSync(join(work, "by-age.out")).equals(readFileSync(plain))).toBe(true);
-      console.log("age: a file sealed by Node opened by age, and one sealed by age opened by Node");
+      let recipient: string;
+      const hasAge = spawnSync("age", ["--version"], { encoding: "utf8" }).status === 0;
+      if (hasAge) {
+        const made = spawnSync("age-keygen", ["--output", key], { encoding: "utf8" });
+        expect(made.status, made.stderr).toBe(0);
+        recipient = /age1[0-9a-z]+/.exec(made.stderr + made.stdout)![0];
+        // The age of Node (stage 5) and the real one read each other, with this key, across chunk boundaries.
+        const plain = join(work, "age-plain.bin");
+        writeFileSync(plain, randomBytes(200_000));
+        encryptFile(plain, join(work, "by-node.age"), [recipient]);
+        const read = spawnSync("age", ["--decrypt", "--identity", key, "--output", join(work, "by-node.out"), join(work, "by-node.age")], {
+          encoding: "utf8",
+        });
+        expect(read.status, read.stderr).toBe(0);
+        expect(readFileSync(join(work, "by-node.out")).equals(readFileSync(plain))).toBe(true);
+        const sealedByAge = spawnSync("age", ["--encrypt", "--recipient", recipient, "--output", join(work, "by-age.age"), plain], {
+          encoding: "utf8",
+        });
+        expect(sealedByAge.status, sealedByAge.stderr).toBe(0);
+        decryptFile(join(work, "by-age.age"), join(work, "by-age.out"), identitiesOf(readFileSync(key, "utf8")));
+        expect(readFileSync(join(work, "by-age.out")).equals(readFileSync(plain))).toBe(true);
+        console.log("age: a file sealed by Node opened by age, and one sealed by age opened by Node");
+      } else {
+        expect(process.env.CI, "CI installs age to check plugbricks' format against it").toBeUndefined();
+        const made = generateIdentity();
+        writeFileSync(key, `${made.identity}\n`, { mode: 0o600 });
+        recipient = made.recipient;
+        console.log("age: not installed here, the check against the age program is skipped");
+      }
       const file = join(work, "platform.json");
       const platform = JSON.parse(readFileSync(file, "utf8"));
       platform.backup = { recipients: [recipient] };
