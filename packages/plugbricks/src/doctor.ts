@@ -42,6 +42,7 @@ export interface Check {
     | "registries"
     | "router-image"
     | "network"
+    | "observability"
     | "rights"
     | "existing-secret"
     | "external-secret"
@@ -686,6 +687,24 @@ function networkCheck(project: Project, now: Date): Check | undefined {
 }
 
 /**
+ * Where the telemetry goes (D58), as far as the project says: the collector's address and which signals leave. The check
+ * does not call the collector: it is the company's, often reached only from inside the platform's network.
+ */
+function observabilityCheck(project: Project): Check | undefined {
+  const o = project.platform.observability;
+  const endpoint = o?.otlp?.endpoint;
+  if (!o || endpoint === undefined) return undefined;
+  const signals = [
+    o.traces !== false ? "traces (the router and every service)" : "",
+    o.metrics !== false ? "metrics (the router)" : "",
+  ].filter(Boolean);
+  return ok(
+    "observability",
+    `${signals.join(" and ")} go to ${endpoint.replace(/\/+$/, "")} over OTLP/HTTP; nothing else leaves, and what the collector forwards is yours`,
+  );
+}
+
+/**
  * How clients reach the router (D56), as far as the project says, before anything runs: on Compose the certificate and key
  * of router.tls (readable, matching, not expired, the key private to its owner); on either runtime, a field the other
  * runtime only knows. Nothing when platform.json gives no router access.
@@ -947,6 +966,8 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
 
   const network = project && networkCheck(project, (deps.now ?? (() => new Date()))());
   if (network) checks.push(network);
+  const telemetry = project && observabilityCheck(project);
+  if (telemetry) checks.push(telemetry);
   if (project) checks.push(...externalServerCheck(project, runtime, exec, root, deps.reach ?? defaultReach, deps.k8s));
   const access = project && routerAccessCheck(project, runtime, (deps.now ?? (() => new Date()))());
   if (access) checks.push(access);

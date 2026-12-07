@@ -92,6 +92,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   (`rotation`: `restart` when every start applies it, or a command run in the brick's service with both values on standard
   input), then `up`, and on Kubernetes a restart of what reads it. The example bricks declare it for every consumer's
   password, the administrators of `redis` and `seaweedfs` and the superuser of `postgres` (D54).
+- Observability: `observability` in `platform.json` (or in an environment) sends the router's traces and metrics and the traces of
+  every service to an OpenTelemetry collector that the company runs, over OTLP/HTTP; the router takes a `telemetry` section of
+  its `router.yaml`, the services the variables of the OpenTelemetry SDKs. Nothing is sent without it (D58).
 - A database, a cache or a bucket that the company runs: `bricks.<name>.external` in `platform.json` (or in an environment) makes
   the brick run nothing here and create nothing on that system; each brick that requires it is given every variable it would
   receive (a `DATABASE_URL`, for example) as a secret that the company provides, from `.secrets/secrets.env` or its own Secret

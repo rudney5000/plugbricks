@@ -81,6 +81,13 @@ export const MESSAGES = {
     'environments/{name}.json: "{brick}" is not an installed brick: an environment can switch an installed brick off or move its port, never add one (add it to the platform for every environment)',
   ENVIRONMENT_READ_ONLY:
     'this command changes platform.json or platform.lock, and "{name}" is selected: platform.json is the same for every environment, so run it without --env (and without PLUGBRICKS_ENV)',
+  OBSERVABILITY_ENDPOINT_INVALID: "observability.otlp.endpoint is not usable: {reason}",
+  OBSERVABILITY_ENDPOINT_CREDENTIALS:
+    "observability.otlp.endpoint carries a user name or a password: platform.json is read by everyone who reads the project, so it must not; a collector that asks for credentials is not supported yet",
+  OBSERVABILITY_ENDPOINT_LOOPBACK:
+    "observability.otlp.endpoint names {host}, which inside a container is the container itself and no collector: name the address your collector has on the platform's network (a service name, a host name), or host.docker.internal for one on this machine",
+  OBSERVABILITY_NOTHING:
+    "observability: traces and metrics are both false, so nothing would be sent; remove the field, or leave one of them on",
   REGISTRY_CREDENTIALS_MISSING:
     'the credentials of the registry {registry} ("secret": "{secret}") are not in {file}: write a username= line and a password= line there (a robot account or a token that can pull)',
   READY_NOT_TARGETING_PROVIDER:

@@ -2,13 +2,16 @@
 // kubernetes.secret): `up` refuses to start while the Secret is missing or lacks a key, the pods read the company's values once
 // it is complete, plugbricks creates no Secret of its own, and `down` leaves the company's Secret where it is. And a database
 // that the company runs (D55, bricks.<name>.external): the brick runs nothing, nothing is created on that server, and the API
-// that requires the capability reads and writes in it. And the same Secret filled from a vault by the External Secrets
+// that requires the capability reads and writes in it. And a collector that the company runs (D58, observability): the router
+// sends its traces and its metrics to it, over OTLP/HTTP, from the ConfigMap it reads its router.yaml in. And the same Secret filled from a vault by the External Secrets
 // Operator (D54, stage 2, kubernetes.externalSecret), when CI installed the operator (PLUGBRICKS_E2E_EXTERNAL_SECRETS=1): the
 // vault is the operator's fake provider, a store of static values, so no vault runs here.
+import { spawnSync } from "node:child_process";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { through, until } from "./helpers/graphql.js";
+import { sinkScript } from "./helpers/otlp-sink.js";
 import {
   cleanUpAfterAll,
   cli,
@@ -294,6 +297,94 @@ describe("a Secret of the company's on Kubernetes (D54)", () => {
       expect(connects("shop", next)).toBe(true);
       expect(cli(work, ["down"]).code).toBe(0);
       console.log("k8s rotate: consumer and superuser passwords changed; the old ones refused; the platform runs with the new ones");
+    },
+    900_000,
+  );
+
+  it.skipIf(!ready)(
+    `sends the router's traces and metrics to a collector that the company runs, and gives the services the OpenTelemetry variables${why}`,
+    async () => {
+      loadImage("orders-api");
+      const ns = "pbtest-k8s-observability";
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+      ])
+        expect(cli(work, args).code).toBe(0);
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      platform.observability = { otlp: { endpoint: "http://otlp-sink:4318" } };
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+
+      // The company's collector, a receiver of its own in the namespace, reached by its Service name.
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const manifest = [
+        {
+          apiVersion: "apps/v1",
+          kind: "Deployment",
+          metadata: { name: "otlp-sink", namespace: ns },
+          spec: {
+            selector: { matchLabels: { app: "otlp-sink" } },
+            template: {
+              metadata: { labels: { app: "otlp-sink" } },
+              spec: {
+                containers: [
+                  {
+                    name: "sink",
+                    image: "python:3.13-alpine",
+                    args: ["python", "-c", sinkScript(ns)],
+                    ports: [{ containerPort: 4318 }],
+                    readinessProbe: { httpGet: { path: "/", port: 4318 }, periodSeconds: 2 },
+                  },
+                ],
+              },
+            },
+          },
+        },
+        {
+          apiVersion: "v1",
+          kind: "Service",
+          metadata: { name: "otlp-sink", namespace: ns },
+          spec: { selector: { app: "otlp-sink" }, ports: [{ port: 4318, targetPort: 4318 }] },
+        },
+      ];
+      const applied = spawnSync("kubectl", ["--kubeconfig", kubeconfig, "--context", context, "apply", "--filename", "-"], {
+        encoding: "utf8",
+        input: manifest.map((d) => JSON.stringify(d)).join("\n---\n"),
+      });
+      expect(applied.status, applied.stderr).toBe(0);
+      expect(kc(["--namespace", ns, "rollout", "status", "deployment/otlp-sink", "--timeout=300s"]).status).toBe(0);
+
+      // What a service is given.
+      const env = kc([
+        "--namespace",
+        ns,
+        "exec",
+        "deployment/orders-api-app",
+        "--",
+        "printenv",
+        "OTEL_SERVICE_NAME",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+      ]);
+      expect(env.stdout.trim().split("\n"), env.stderr).toEqual(["orders-api-app", "http://otlp-sink:4318"]);
+
+      // A request through the router makes a trace, and the router sends traces and metrics after its own delay.
+      await viaRouter(ns, (port) => through(port, "an order, to be traced", "mutation { createOrder(total: 9) { id } }"));
+      const sunk = () => kc(["--namespace", ns, "logs", "deployment/otlp-sink"]).stdout;
+      const named = (path: string) =>
+        sunk()
+          .split("\n")
+          .filter((l) => l.startsWith(`EXPORT path=${path} `) && l.includes("router=True") && l.includes("namespace=True"));
+      await until("the router to export a trace that names it", async () => named("/v1/traces").length > 0, 120_000).catch((e) => {
+        throw new Error(`${(e as Error).message}\nwhat the collector got:\n${sunk()}`);
+      });
+      await until("the router to export metrics that name it", async () => named("/v1/metrics").length > 0, 180_000);
+      console.log("k8s observability: the router sent traces and metrics to the collector; the services were given the SDK variables");
+      expect(cli(work, ["down"]).code).toBe(0);
     },
     900_000,
   );

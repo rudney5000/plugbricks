@@ -14,6 +14,7 @@ import {
 import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { applyEnvironment, activeEnvironment } from "./environment.js";
 import { checkNetworkSettings, type NetworkSettings } from "./network.js";
+import { checkObservabilitySettings, type ObservabilitySettings } from "./observability.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
 import type { BrickKubernetesSettings, EgressSettings, Resources, Toleration } from "./kubernetes-settings.js";
@@ -73,6 +74,8 @@ export interface Platform {
   images?: { mirror?: Record<string, string>; onlyListedRegistries?: boolean };
   /** The way out of a company network (D63): a proxy and a bundle of certification authorities, given to every container. */
   network?: NetworkSettings;
+  /** Where the router and the services send their traces and the router its metrics (D58): a collector of the company's. */
+  observability?: ObservabilitySettings;
   /** Where `plugbricks backup` writes (D59): a folder of this machine, relative to the project or absolute. */
   backup?: {
     folder?: string;
@@ -431,7 +434,7 @@ export function readProject(root: string, environment: string | undefined = acti
   }
   checkVolumeLists(l);
   checkWebPorts(p);
-  const imageIssues = [...checkImageSettings(p), ...checkNetworkSettings(p), ...checkRouterAccess(p)];
+  const imageIssues = [...checkImageSettings(p), ...checkNetworkSettings(p), ...checkObservabilitySettings(p), ...checkRouterAccess(p)];
   if (imageIssues.length) throw new PlugbricksError(imageIssues);
   return { root: dir, platform: p, lock: l, ...(environment !== undefined ? { environment } : {}) };
 }

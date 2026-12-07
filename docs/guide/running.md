@@ -343,6 +343,26 @@ npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
 - A command that saves nothing it was told to is refused (an empty backup), but only putting a backup back proves it: try
   one now and then on a copy of the platform.
 
+## Traces and metrics to your collector
+
+The router starts with its telemetry off. To see what it and the services do, give the address of an OpenTelemetry collector that you
+run, which forwards to OpenSearch or to whatever you use ([D58](../decisions.md)):
+
+```json
+{ "observability": { "otlp": { "endpoint": "http://otel-collector:4318" }, "samplingRate": 0.25 } }
+```
+
+- **The router** sends its traces and its metrics over OTLP/HTTP, to `/v1/traces` and `/v1/metrics` of that address; **every service**
+  is given the variables of the OpenTelemetry SDKs (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, ...). A service whose code has
+  no SDK ignores them; the example APIs have none.
+- Each signal carries the platform's name (`service.namespace`) and, with `--env`, the environment (`deployment.environment.name`).
+  `traces` and `metrics` can each be turned off, and `samplingRate` keeps a share of the traces.
+- The address is one your containers reach: a service name on the platform's network, a host name, or `host.docker.internal`. Not
+  `localhost`, which is the container itself. If you also set a proxy ([above](#behind-a-company-proxy)), add the collector to
+  `network.proxy.noProxy` when it is inside your network.
+- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. Left for later: a brick
+  that runs the collector and OpenSearch on a laptop, and the logs, which stay the runtime's (`plugbricks logs`).
+
 ## A database that your company runs
 
 The bricks `postgres`, `redis` or `seaweedfs` run a container, which suits a laptop. In production a company has its own managed

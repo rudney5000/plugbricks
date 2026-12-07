@@ -21,6 +21,7 @@ import { MANIFEST_DEFAULTS, PLATFORM_DEFAULTS } from "./schemas.js";
 import { parseTemplate, secretsIn, type Segment, type TemplateContext } from "./templates.js";
 import { toYaml } from "./yaml.js";
 import { applyNetworkSettings } from "./network.js";
+import { applyObservabilitySettings, type PlanObservability } from "./observability.js";
 import { applyKubernetesSettings, type PlanEgress, type PlanScheduling, type Resources, type Security } from "./kubernetes-settings.js";
 import {
   applyRouterAccess,
@@ -269,6 +270,11 @@ export interface PlanRouter {
    * audience, checked with the provider's keys, and starts only once the provider is ready.
    */
   auth?: PlanRouterAuth;
+  /**
+   * The router.yaml the router is started with (CONFIG_PATH), present when it holds something: the token check (D19) and the
+   * telemetry (D58). Its text and sha256, which recreate the router when they change.
+   */
+  file?: { yaml: string; sha256: string };
 }
 
 /**
@@ -362,6 +368,11 @@ export interface Plan {
    * authorities that every container mounts. Absent without `network`: nothing is added to any container.
    */
   network?: PlanNetwork;
+  /**
+   * The observability settings of platform.json (D58): the collector that the router and the services send their traces (and the
+   * router its metrics) to. Absent without `observability`: nothing is sent.
+   */
+  observability?: PlanObservability;
   /** Kubernetes (D57): the nodes every pod runs on, and the taints it tolerates. */
   scheduling?: PlanScheduling;
   /** Kubernetes (D57, stage 2): one NetworkPolicy per pod, which takes in only what the plan connects to it. */
@@ -949,7 +960,7 @@ function buildRouter(
     external: external.sort((a, b) => a.brick.localeCompare(b.brick)),
     hostGateway: external.some((e) => new URL(e.url).hostname === "host.docker.internal"),
     allowedOrigins: allowedOrigins(router.port, services),
-    ...(auth ? { auth } : {}),
+    ...(auth ? { auth, file: { yaml: auth.yaml, sha256: auth.yamlSha256 } } : {}),
   };
 }
 
@@ -1076,7 +1087,12 @@ export function planProject(project: Project, placement: { namespace?: string; p
   // Then how clients reach the router (D56), and what Kubernetes gives each pod (D57).
   const settled = applyKubernetesSettings(
     applyRouterAccess(
-      applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root),
+      // Then where the router and the services send their traces (D58).
+      applyObservabilitySettings(
+        applyNetworkSettings(applyImageSettings(plan, project.platform), project.platform, project.root),
+        project.platform,
+        project.environment,
+      ),
       project.platform,
       project.root,
     ),
