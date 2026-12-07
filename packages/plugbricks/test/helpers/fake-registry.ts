@@ -101,7 +101,8 @@ const server = createServer(async (req, res) => {
   if (kind === "manifests") {
     const entry = manifests.get(ref.startsWith("sha256:") ? `${repo}@${ref}` : `${repo}:${ref}`);
     if (!entry) return error(res, 404, "MANIFEST_UNKNOWN");
-    const sent = tampered.has(digestOf(entry.body)) ? Buffer.from(entry.body.toString("utf8").replace("}", " }")) : entry.body;
+    // Other bytes for the same JSON: a space after it, so a digest computed by the client differs.
+    const sent = tampered.has(digestOf(entry.body)) ? Buffer.concat([entry.body, Buffer.from(" ")]) : entry.body;
     res.writeHead(200, { "content-type": entry.type, "docker-content-digest": digestOf(entry.body) });
     return res.end(method === "HEAD" ? undefined : sent);
   }
