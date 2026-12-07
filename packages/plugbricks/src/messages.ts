@@ -114,6 +114,10 @@ export const MESSAGES = {
     'export rover lists the subgraphs published for a router of your own: set router.kind to "none" (D67); with plugbricks\' own router the subgraphs are not published',
   EXPORT_ROVER_NOTHING: "no subgraph is published or federated here: there is nothing to put in a supergraph.yaml",
   EXPORT_FILE_EXISTS: "{files} exist already: an export never overwrites; name a file that does not exist yet",
+  TRUST_PATH_INVALID: 'images.trust.{field} "{path}" must be a path inside the project, written with "/" and with no ".."',
+  TRUST_REQUIRED_WITHOUT_RULES: "images.trust.required is on and no rule says who must have signed what: every image would be refused",
+  TRUST_RULE_INVALID: "images.trust rule {index}: {reason}",
+  TRUST_IMAGE_REFUSED: "the image {image} is not verified ({status}): {detail}; images.trust.required is on, so nothing was started",
   SCHEMA_DIFF_FAILED: "the comparison of the two schemas failed: {detail}",
   SCHEMA_DIFF_PROJECT_UNUSABLE: "{which} ({dir}) cannot give its schema: {detail}",
   REGISTRY_CREDENTIALS_MISSING:

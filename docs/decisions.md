@@ -3459,15 +3459,36 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D61. Supply chain: signed images, SBOMs, and checking them before running
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E4. Item 2 of section 8 of the roadmap.
+- **Status:** accepted and implemented (2026-12-07), stage 1: checking the images before they run. Left: the publication of signed images with an SBOM and a
+  provenance (stage 2). Proposed on 2026-11-28. Phase E4. Item 2 of section 8 of the roadmap.
 - **Context:** the npm packages are published with provenance (D24); the images of the examples are published by the
   CI with labels (D29) but neither signed nor described by an SBOM, and nothing checks an image before it runs.
-- **Proposal.** The images workflow signs each image without a key (Sigstore cosign, with the CI's OIDC identity) and
-  attaches an SBOM (SPDX or CycloneDX) and a provenance attestation. `plugbricks verify` checks, for every image of a
-  platform, the signature against an identity the platform lists (`images.trust` in an environment), and `up` can be
-  set to refuse an unsigned or unknown image. The CLI's own release keeps npm provenance.
-- **Questions for the owner.** Refuse unsigned images by default in a production environment, or only warn?
-- **Verify before code:** cosign verification without network access to the transparency log, for closed networks.
+- **Decision (owner's answers: the recommendations).** The consuming side first: it is testable here, and a platform can use it with any signed image, its own or a vendor's.
+  - **`images.trust`** in `platform.json` (or in an environment overlay, D53): `rules`, each an image name without tag or digest (exact, or a prefix ending with `*`,
+    the first rule that names an image applies) and **who must have signed it**: a keyless `identity` and its `issuer` (a workflow of a repository, GitHub's token
+    service), or a `key` (a public key of the project). `trustedRoot` is the Sigstore trust root of the project. `required: true` refuses.
+  - **Checked with `cosign`, which the person installs**, as they installed Docker or kubectl: `cosign verify` with the identity and issuer (or `--key`), and
+    `--trusted-root` when the project holds one. plugbricks writes no Sigstore client of its own; `doctor` and `verify` say that cosign is missing.
+  - **`plugbricks verify [--runtime k8s] [--json]`** checks every image of the plan, as it would be pulled (a mirror's included, D51: the mirror must serve the
+    signatures): `verified` (with the digest and who signed), `FAILED` (cosign's reason), `ERROR` (cosign missing or the registry out of reach), or `unlisted` (no
+    rule names it: cosign is not asked). Exit 1 when a named image does not verify, or, with `required`, when any image is not verified. Read-only.
+  - **`up` warns, and refuses only if asked** (the owner's answer to the question of the proposal): an image that a rule names and that does not verify is a warning
+    line and the platform starts; with `required: true` every image must verify, or `up` refuses (`TRUST_IMAGE_REFUSED`) **before anything starts**, naming each
+    image and why. Most upstream images (PostgreSQL, Redis, Keycloak) are unsigned: refusing by default would block them. `doctor` has the same check (`trust`): a
+    warning, or a problem with `required`.
+  - **Closed networks** (the thing to verify before code): with cosign 3.1.6, a keyless signature is verified **with TUF, Rekor and Fulcio unreachable** when it is given
+    the trust root as a file (`--trusted-root`; 6.8 KB, written by `cosign initialize`, which a machine with a network runs once and the project keeps). Only the
+    registry must answer: the proof of the transparency log is in the signature. Without the file cosign must reach TUF and fails (a test has both). The root is
+    rotated by Sigstore from time to time: the file is to be renewed.
+  - **A limit, said.** The check is of the tag as the registry gives it when it is made; it is no guard against a registry that serves another image when the image is
+    pulled. A digest in the manifest (`image@sha256:...`) is the guard.
+- **Left.** **Stage 2: publication.** The images workflow signs each image it publishes with no key (cosign, with the CI's OIDC identity), attaches an SBOM and a
+  provenance attestation, and signs the versions already published. It cannot be tried before it runs on `main`, so it is its own step. The CLI's own release keeps its
+  npm provenance (D24). Also left: verifying attestations (the SBOM and the provenance), not only signatures.
+- **Checked.** `test/trust.test.ts` with a cosign that answers what it is told (the exact commands, the reading of its answers, the policy, `up` before and after, `doctor`,
+  an environment) and `test/e2e-trust.test.ts` with the **real cosign 3.1.6** in its official image, on a real signature (the image of cosign itself, signed with no key by
+  Sigstore's own identity): verified by its identity, refused for another identity, refused for an unsigned image of ours, and verified with the services of Sigstore out of reach
+  when the project holds the trust root, and not without it.
 
 ## D62. Bricks in an OCI registry: a company's catalogue
 

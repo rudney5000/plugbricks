@@ -1,5 +1,7 @@
 // "plugbricks doctor" (D31): checks what `up` needs and says what to fix, before `up` fails with a Docker or kubectl
 // error. Read-only: it writes nothing, starts nothing, and takes no platform lock; every external call is a query.
+import { imagesOf as planImages } from "./plan-images.js";
+import { verifyImages } from "./trust.js";
 import { withoutTrailingSlashes } from "./observability.js";
 import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { spawnSync } from "node:child_process";
@@ -50,6 +52,7 @@ export interface Check {
     | "router-image"
     | "network"
     | "observability"
+    | "trust"
     | "rights"
     | "existing-secret"
     | "external-secret"
@@ -700,6 +703,43 @@ function networkCheck(project: Project, now: Date): Check | undefined {
 }
 
 /**
+ * The images against images.trust (D61): each one a rule names is verified with cosign, which asks the registry. A failure is a warning,
+ * and a problem with `required` (`up` would refuse). Nothing is asked without images.trust.
+ */
+function trustCheck(project: Project, runtime: Runtime, exec: Exec, root: string, target?: K8sTarget): Check | undefined {
+  const trust = project.platform.images?.trust;
+  if (!trust) return undefined;
+  let plan: Plan;
+  try {
+    plan = planProject(project, runtime === "k8s" ? k8sPlacement(project, target) : {});
+  } catch {
+    // What is wrong with the plan is said by the checks above, not here.
+    return undefined;
+  }
+  const results = verifyImages(root, trust, planImages(plan), exec);
+  const bad = results.filter((r) => r.status !== "verified" && r.status !== "unlisted");
+  const unlisted = results.filter((r) => r.status === "unlisted");
+  const verified = results.filter((r) => r.status === "verified").length;
+  const summary = `${verified} image(s) verified, ${unlisted.length} not named by a rule`;
+  if (trust.required && (bad.length || unlisted.length)) {
+    const named = [...bad, ...unlisted].map((r) => `${r.image} (${r.status === "unlisted" ? "no rule names it" : r.detail})`);
+    return problem(
+      "trust",
+      `images.trust.required is on and ${named.join("; ")}`,
+      "sign them and list their identity in images.trust, or leave required off: up refuses them",
+    );
+  }
+  if (bad.length) {
+    return warning(
+      "trust",
+      `${bad.map((r) => `${r.image}: ${r.detail}`).join("; ")}`,
+      "up warns and starts; require it with images.trust.required once they verify",
+    );
+  }
+  return ok("trust", summary);
+}
+
+/**
  * Where the telemetry goes (D58), as far as the project says: the collector's address and which signals leave. The check
  * does not call the collector: it is the company's, often reached only from inside the platform's network.
  */
@@ -991,6 +1031,8 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
   if (network) checks.push(network);
   const telemetry = project && observabilityCheck(project);
   if (telemetry) checks.push(telemetry);
+  const trusted = project && trustCheck(project, runtime, exec, root, deps.k8s);
+  if (trusted) checks.push(trusted);
   if (project) checks.push(...externalServerCheck(project, runtime, exec, root, deps.reach ?? defaultReach, deps.k8s));
   const access = project && routerAccessCheck(project, runtime, (deps.now ?? (() => new Date()))());
   if (access) checks.push(access);

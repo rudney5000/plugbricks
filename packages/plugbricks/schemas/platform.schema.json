@@ -167,6 +167,55 @@
       "additionalProperties": false,
       "description": "Where third-party images are pulled from (D51).",
       "properties": {
+        "trust": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rules"],
+          "description": "Who must have signed an image before it runs (D61), checked with cosign, which you install. `plugbricks verify` and `doctor` check, and `up` warns of an image that no rule verifies, or refuses it with required: true. Most upstream images are unsigned: a rule names the images that are. The check is of the tag as the registry gives it now; pin a digest in the manifest for more. With a mirror (D51) the images are the mirrored ones: the mirror must serve their signatures.",
+          "properties": {
+            "required": {
+              "type": "boolean",
+              "default": false,
+              "description": "Refuse, before anything starts, an image that no rule verifies (an unlisted one included)."
+            },
+            "trustedRoot": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The Sigstore trust root of the project (trusted_root.json, from `cosign initialize`), as a path: keyless signatures are then checked with no access to Sigstore's services, for a closed network. The registry must still answer."
+            },
+            "rules": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["images"],
+                "properties": {
+                  "images": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "An image name without tag or digest: exact, or a prefix ending with * (ghcr.io/acme/*). The first rule that names an image applies."
+                  },
+                  "identity": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A keyless signature: the identity of its certificate, such as the workflow https://github.com/acme/app/.github/workflows/images.yml@refs/heads/main."
+                  },
+                  "issuer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A keyless signature: the provider that vouched for the identity, such as https://token.actions.githubusercontent.com."
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A public key of the project, as a path: the image is signed with the matching private key."
+                  }
+                }
+              }
+            }
+          }
+        },
         "mirror": {
           "type": "object",
           "description": "Per source registry (docker.io, ghcr.io, quay.io...), the prefix that replaces it at render time, as a Harbor proxy cache or a GitLab dependency proxy expects: docker.io/library/postgres:16.4-alpine becomes harbor.example.com/dockerhub/library/postgres:16.4-alpine with \"docker.io\": \"harbor.example.com/dockerhub\". An image without a registry is on docker.io, and an official one gets its library/ namespace. The tag and the digest are kept: the mirror must serve the same bytes.",

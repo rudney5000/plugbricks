@@ -24,6 +24,7 @@ import { isEnvironmentName, withEnvironment } from "./environment.js";
 import { listSecrets, secretsListText } from "./secrets-list.js";
 import { check } from "./check.js";
 import { importSupergraph } from "./import.js";
+import { verifyProject } from "./verify.js";
 import { planProject } from "./plan.js";
 import { exportRover } from "./router-none.js";
 import { schemaDiff } from "./schema-diff.js";
@@ -111,6 +112,9 @@ Commands:
   restore <brick> <backup> [--identity <file>]
                          Put a brick's data back from a backup folder, or a backup of the bucket by its name;
                          its services are stopped meanwhile
+  verify [--runtime k8s] [--json]
+                         Check the images of the platform against images.trust (D61): who must have signed which image, checked
+                         with cosign, which you install (exit 1 if one does not verify)
   export rover <file>    With router.kind "none" (D67): the supergraph.yaml that Rover and GraphOS read, with the published
                          addresses of the subgraphs and their schemas beside it; Apollo composes, plugbricks does not
   export <dir> [--with-secrets]
@@ -292,9 +296,24 @@ export function main(argv: string[], io: Io): number {
       }
     };
     if (values.name !== undefined) optionFor("name", "init");
-    if (values.json !== undefined) optionFor("json", "status", "secrets", "backup", "restore", "check", "schema");
+    if (values.json !== undefined) optionFor("json", "status", "secrets", "backup", "restore", "check", "schema", "verify");
     if (values.runtime !== undefined)
-      optionFor("runtime", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export", "secrets", "backup", "restore");
+      optionFor(
+        "runtime",
+        "generate",
+        "up",
+        "down",
+        "status",
+        "admin",
+        "doctor",
+        "logs",
+        "exec",
+        "export",
+        "secrets",
+        "backup",
+        "restore",
+        "verify",
+      );
     for (const opt of ["port", "dev", "issuer", "client-id", "ui-dir"] as const) {
       if (values[opt] !== undefined) optionFor(opt, "admin");
     }
@@ -327,7 +346,20 @@ export function main(argv: string[], io: Io): number {
     }
     // The environment (D53): --env, or PLUGBRICKS_ENV for the commands that read one. The commands that change
     // platform.json ignore the variable (it is set for a whole shell) and refuse the option.
-    const ENVIRONMENT_COMMANDS = ["generate", "up", "down", "status", "doctor", "logs", "exec", "export", "secrets", "backup", "restore"];
+    const ENVIRONMENT_COMMANDS = [
+      "generate",
+      "up",
+      "down",
+      "status",
+      "doctor",
+      "logs",
+      "exec",
+      "export",
+      "secrets",
+      "backup",
+      "restore",
+      "verify",
+    ];
     if (values.env !== undefined) optionFor("env", ...ENVIRONMENT_COMMANDS);
     const fromVariable = process.env.PLUGBRICKS_ENV?.trim();
     const environment = values.env ?? (ENVIRONMENT_COMMANDS.includes(command) && fromVariable ? fromVariable : undefined);
@@ -349,6 +381,7 @@ export function main(argv: string[], io: Io): number {
         "secrets",
         "backup",
         "restore",
+        "verify",
       );
       if (runtime !== "k8s") throw usage("USAGE_INVALID_OPTION", "", { detail: "--namespace only applies with --runtime k8s" });
     }
@@ -750,6 +783,29 @@ export function main(argv: string[], io: Io): number {
           if (values.json) io.stdout(JSON.stringify(list, null, 2));
           else for (const line of secretsListText(list)) io.stdout(line);
           return 0;
+        }
+        case "verify": {
+          only(0, "");
+          // Read-only (D61): cosign asks the registry for each image a rule names; nothing is written or started.
+          const report = verifyProject(root, runtime, { exec: io.runtime?.exec, k8s });
+          if (values.json) {
+            io.stdout(JSON.stringify(report, null, 2));
+            return report.ok ? 0 : 1;
+          }
+          if (!report.trust) {
+            io.stdout("platform.json has no images.trust: nothing says who must have signed which image");
+            return 0;
+          }
+          io.stdout(`plugbricks verify (${runtime === "k8s" ? "Kubernetes" : "Docker Compose"})`);
+          const word = { verified: "verified", failed: "FAILED", unlisted: "unlisted", error: "ERROR" } as const;
+          for (const r of report.results) {
+            io.stdout(`  ${word[r.status].padEnd(9)} ${r.image}${r.digest ? ` (${r.digest})` : ""}: ${r.detail}`);
+          }
+          const count = (s: string) => report.results.filter((r) => r.status === s).length;
+          io.stdout(
+            `${count("verified")} verified, ${count("failed") + count("error")} failed, ${count("unlisted")} unlisted${report.trust.required ? " (required: an unlisted image fails)" : ""}`,
+          );
+          return report.ok ? 0 : 1;
         }
         case "doctor": {
           only(0, "");

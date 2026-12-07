@@ -514,6 +514,42 @@ npx plugbricks status --env staging                                     # says w
 - `.generated/` and `.secrets/` belong to the project, not to an environment: rendering two environments in turn leaves the
   files of the last one.
 
+## Checking the images before they run
+
+Who built this image? `images.trust` says who must have signed which one, and `plugbricks verify` checks it with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), which you install
+([D61](../decisions.md)):
+
+```json
+{
+  "images": {
+    "trust": {
+      "rules": [
+        {
+          "images": "ghcr.io/acme/*",
+          "identity": "https://github.com/acme/app/.github/workflows/images.yml@refs/heads/main",
+          "issuer": "https://token.actions.githubusercontent.com"
+        },
+        { "images": "registry.corp/db", "key": "keys/cosign.pub" }
+      ]
+    }
+  }
+}
+```
+
+```bash
+npx plugbricks verify            # each image: verified, FAILED, or unlisted (no rule names it)
+npx plugbricks doctor            # the same check, among the others
+```
+
+- A rule names an image **without its tag**, exactly or as a prefix ending with `*`; it says who signed it with a keyless identity and its issuer, or a public key of the project. The first rule
+  that names an image applies. An image no rule names is `unlisted`: most upstream images (PostgreSQL, Redis, Keycloak) are not signed, so nothing is asked of them.
+- **`up` warns** of an image that a rule names and that does not verify, and starts. **`"required": true`** makes `up` refuse, before anything starts, any image that is not verified, the unlisted ones
+  included: use it in an environment (`environments/production.json`) where you have signed what you run.
+- **A closed network:** keep the Sigstore trust root in the project (`cosign initialize` writes `trusted_root.json` under `~/.sigstore/root/`; copy it and set `"trustedRoot": "certs/trusted_root.json"`). A
+  keyless signature is then checked without reaching Sigstore: only the registry must answer. Renew the file when Sigstore rotates its root.
+- The check is of the tag as the registry gives it now. For more, put a digest in the manifest (`image@sha256:...`). With a mirror ([D51](../decisions.md)) the images are the mirrored ones: the mirror must
+  serve the signatures. Signing the images that plugbricks publishes is the next step.
+
 ## A new version of a brick
 
 Edit the brick in `bricks/<name>/` (raise its `version`), then:
