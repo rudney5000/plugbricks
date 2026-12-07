@@ -98,6 +98,10 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - The brick `observability`, shipped in new projects: an OpenTelemetry collector and OpenSearch with its dashboards, for a laptop (no
   security, about 1.5 GB). A manifest can name another service of its brick, `${service.<name>.host}` and `.port`, and carry a
   `notice` that `add` prints (D58).
+- `plugbricks schema diff --base <dir>` says what a change does to the clients of the router (breaking, dangerous or safe, by the rules
+  of GraphQL Inspector), from the composed schema of two projects; `plugbricks check` is what a CI runs on a pull request, and nothing
+  of it runs: the project, its bricks, its plan, its environments, what `doctor` knows from the files, and with `--base` the schema
+  changes (D60).
 - A database, a cache or a bucket that the company runs: `bricks.<name>.external` in `platform.json` (or in an environment) makes
   the brick run nothing here and create nothing on that system; each brick that requires it is given every variable it would
   receive (a `DATABASE_URL`, for example) as a secret that the company provides, from `.secrets/secrets.env` or its own Secret

@@ -21,6 +21,8 @@ import {
 } from "./platform.js";
 import { isEnvironmentName, withEnvironment } from "./environment.js";
 import { listSecrets, secretsListText } from "./secrets-list.js";
+import { check } from "./check.js";
+import { schemaDiff } from "./schema-diff.js";
 import { rotateSecret } from "./rotate.js";
 import { backup, restore, writeBackupKey } from "./backup.js";
 import { liveStatusText } from "./live.js";
@@ -75,6 +77,12 @@ Commands:
                          Show the logs of a brick's service (or of the router: logs router)
   exec <brick> [--service <name>] [-- <command>...]
                          Run a command inside a brick's service, a shell (sh) when none is given
+  schema diff --base <dir> [--json]
+                         What this project changes for the clients of the router, compared with the project in <dir> (the
+                         base branch): the changes of the composed schema, breaking, dangerous or safe (exit 1 if one breaks)
+  check [--base <dir>] [--allow-breaking] [--json]
+                         What a CI needs and nothing that runs: the project, its bricks, its plan, its environments, what
+                         doctor knows from the files, and with --base the schema changes (exit 1 on a problem)
   schema check <brick> [--url <address>]
                          Compare the schema file of an external subgraph with what its service serves (exit 1 if not)
   secrets list [--runtime k8s] [--json]
@@ -218,6 +226,8 @@ export function main(argv: string[], io: Io): number {
           "allow-context": { type: "string" },
           namespace: { type: "string" },
           env: { type: "string" },
+          base: { type: "string" },
+          "allow-breaking": { type: "boolean" },
           "prune-volumes": { type: "boolean" },
           yes: { type: "boolean", short: "y" },
           kind: { type: "string" },
@@ -267,12 +277,14 @@ export function main(argv: string[], io: Io): number {
       }
     };
     if (values.name !== undefined) optionFor("name", "init");
-    if (values.json !== undefined) optionFor("json", "status", "secrets", "backup", "restore");
+    if (values.json !== undefined) optionFor("json", "status", "secrets", "backup", "restore", "check", "schema");
     if (values.runtime !== undefined)
       optionFor("runtime", "generate", "up", "down", "status", "admin", "doctor", "logs", "exec", "export", "secrets", "backup", "restore");
     for (const opt of ["port", "dev", "issuer", "client-id", "ui-dir"] as const) {
       if (values[opt] !== undefined) optionFor(opt, "admin");
     }
+    if (values.base !== undefined) optionFor("base", "schema", "check");
+    if (values["allow-breaking"] !== undefined) optionFor("allow-breaking", "check");
     if (values["prune-volumes"] !== undefined) optionFor("prune-volumes", "up");
     if (values.yes !== undefined) optionFor("yes", "add");
     if (values.kind !== undefined) optionFor("kind", "create");
@@ -503,9 +515,28 @@ export function main(argv: string[], io: Io): number {
           );
         }
         case "schema": {
-          // One subcommand today: check (D33, step 2).
+          // Two subcommands: diff (D60) and check (D33, step 2).
+          if (args[0] === "diff") {
+            if (args.length > 1) throw usage("USAGE_UNEXPECTED_ARGUMENT", "", { command: "schema diff", argument: args[1] });
+            if (values.base === undefined) throw usage("USAGE_MISSING_ARGUMENT", "", { command: "schema diff", argument: "--base <dir>" });
+            // The base is relative to where the command was typed, like a brick path.
+            const base = resolve(io.cwd, values.base);
+            const d = schemaDiff(root, base);
+            if (values.json) io.stdout(JSON.stringify({ base, ...d }, null, 2));
+            else {
+              io.stdout(`Changes to the schema the clients of the router see, since ${base}:`);
+              if (d.note) io.stdout(`  ${d.note}`);
+              for (const c of d.changes) io.stdout(`  ${c.criticality.toUpperCase().padEnd(9)} ${c.message}`);
+              io.stdout(`${d.breaking} breaking, ${d.dangerous} dangerous, ${d.safe} safe`);
+            }
+            return d.breaking > 0 ? 1 : 0;
+          }
           if (args[0] !== "check")
-            throw usage("USAGE_INVALID_OPTION", "", { detail: 'the schema command has one subcommand: "plugbricks schema check <brick>"' });
+            throw usage("USAGE_INVALID_OPTION", "", {
+              detail: 'the schema command has two subcommands: "plugbricks schema diff --base <dir>" and "plugbricks schema check <brick>"',
+            });
+          if (values.json !== undefined || values.base !== undefined)
+            throw usage("USAGE_INVALID_OPTION", "", { detail: "--json and --base only apply to schema diff" });
           if (args.length < 2) throw usage("USAGE_MISSING_ARGUMENT", "", { command: "schema check", argument: "a brick name" });
           if (args.length > 2) throw usage("USAGE_UNEXPECTED_ARGUMENT", "", { command: "schema check", argument: args[2] });
           const r = schemaCheck(root, args[1], { url: values.url, exec: io.runtime?.exec });
@@ -519,6 +550,31 @@ export function main(argv: string[], io: Io): number {
             `To follow the service: update bricks/${r.brick}/${r.file.split("/").pop()}, then "plugbricks remove ${r.brick}" and "plugbricks add ${r.brick}".`,
           );
           return 1;
+        }
+        case "check": {
+          only(0, "");
+          // Read-only (D60): nothing runs, nothing is written, nothing is asked of Docker, a cluster or the network.
+          const report = check(root, {
+            base: values.base === undefined ? undefined : resolve(io.cwd, values.base),
+            allowBreaking: values["allow-breaking"],
+          });
+          if (values.json) io.stdout(JSON.stringify(report, null, 2));
+          else {
+            io.stdout("plugbricks check");
+            for (const c of report.checks) {
+              io.stdout(`  ${c.state.padEnd(8)} ${c.detail}`);
+              if (c.fix) io.stdout(`           fix: ${c.fix}`);
+            }
+            const problems = report.checks.filter((c) => c.state === "problem").length;
+            const warnings = report.checks.filter((c) => c.state === "warning").length;
+            const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+            io.stdout(
+              problems
+                ? `${count(problems, "problem")}, ${count(warnings, "warning")}: do not merge as it is`
+                : `no problem${warnings ? `, ${count(warnings, "warning")}` : ""}`,
+            );
+          }
+          return report.ok ? 0 : 1;
         }
         case "dev": {
           only(1, "a brick name");

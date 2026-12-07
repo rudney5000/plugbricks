@@ -211,6 +211,19 @@ export function composeSubgraphs(inputs: SubgraphInput[]): { ok: true; federatio
   };
 }
 
+/**
+ * The schema that the clients of the router see (D60): the composed schema as the router serves it, without what the
+ * subgraphs keep to themselves, printed with its directives. Undefined when no subgraph is installed. The same composition as
+ * `composeSubgraphs`, so a platform that does not compose has none.
+ */
+export function clientSchemaOf(inputs: SubgraphInput[]): { ok: true; sdl?: string } | { ok: false; issues: Issue[] } {
+  if (inputs.length === 0) return { ok: true };
+  const composed = federate(inputs);
+  if (!composed.ok) return composed;
+  const { printSchemaWithDirectives }: typeof import("@graphql-tools/utils") = nodeRequire("@graphql-tools/utils");
+  return { ok: true, sdl: printSchemaWithDirectives(composed.result.federatedGraphClientSchema) };
+}
+
 /** Id of the version of the schema in a static router configuration: the router only needs one. */
 const STATIC_SCHEMA_VERSION_ID = "00000000-0000-0000-0000-000000000000";
 

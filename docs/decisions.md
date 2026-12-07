@@ -3401,22 +3401,45 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E3. Items 3 and 4 of section 6 of the roadmap.
+- **Status:** accepted and implemented (2026-12-07), stage 1: `schema diff` and `check`. Left: `upgrade` (stage 2). Proposed on
+  2026-11-28. Phase E3. Items 3 and 4 of section 6 of the roadmap.
 - **Context:** `add` checks that the subgraphs compose today (D8); nothing says whether a new version of a subgraph
   breaks a client of the old one (a field removed, an argument made required, a type narrowed). A change to an installed
   brick needs `remove` then `add`, and a brick has no upgrade path. Teams want this in their pull requests.
-- **Proposal.**
-  - `plugbricks schema diff <brick> [--from <lock or ref>]`: the breaking and the safe changes between the composed
-    schema of the lock and the one the new brick would give, offline (from the files, like composition; `schema check`
-    of D33 already compares a file with a service).
-  - `plugbricks upgrade <brick> <path or name>`: replace an installed brick by a new version in one step, refused on a
-    breaking change unless `--allow-breaking`, keeping its volumes and secrets; the brick's `version` must grow (semver).
-  - `plugbricks check`: everything a CI needs and nothing that runs (manifests, composition, dependencies, the diff
-    against the base branch's lock, `doctor`'s checks that need no runtime), with an exit code and a JSON report.
-- **Questions for the owner.** What counts as breaking for an optional field added to an input? (Recommended: the rules
-  of GraphQL Inspector, written down in the decision.)
-- **Verify before code:** whether `wgc`'s schema check works without a Cosmo control plane (section 6 of the roadmap
-  says it is not verified).
+- **Decision (owner's answers: the recommendations).**
+  - **`plugbricks schema diff --base <dir> [--json]`** compares the schema that **the clients of the router see**, composed from
+    the installed copies of the bricks (`.platform/bricks/`), of this project and of the project in `<dir>`, which is the base
+    branch checked out by the CI (it holds the lock and the copies, so plugbricks needs no git). It is offline: the same
+    composition as `generate`. A field moved from one subgraph to another is no change; a field removed is one. Exit 1 when one
+    change breaks, 0 otherwise.
+  - **The rules are GraphQL Inspector's** (`@graphql-inspector/core` 8.2.0, MIT, pinned): each change is *breaking* (a field, a
+    type or an enum value removed, an argument or a field changed to a type that fits less, an argument made required, ...),
+    *dangerous* (it may change what a client gets: an enum value added, a default changed, a deprecation) or *safe* (a field or a
+    type added, a description changed). The text of each is the engine's. Its `diff` is asynchronous and the CLI is not, so it
+    runs in a child process of Node, as the reading of a served schema does, and only the changes come back.
+  - **A project with no GraphQL schema has nothing to compare with.** When the base has none, nothing it had can break (a note
+    says so); when the base had one and this project has none, that is one breaking change.
+  - **`plugbricks check [--base <dir>] [--allow-breaking] [--json]`** is what a CI needs and nothing that runs: it asks nothing of
+    Docker, a cluster or the network, writes nothing, and exits 1 on a problem. It reports, in this order: that the project reads
+    (`platform.json` and the lock agree); that every installed brick is as the lock says and the subgraphs compose; that the plan
+    builds on Docker Compose and on Kubernetes (every requirement has its provider, every name is free); that every environment
+    (D53) reads and plans; what `doctor` knows from the files alone (the company network, the telemetry, how clients reach the
+    router); and, with `--base`, the schema changes: a breaking one is a problem (a warning with `--allow-breaking`, for a break
+    that is meant), a dangerous one a warning, a safe one nothing. Without `--base` it warns that the schema was not compared.
+  - Not what the proposal said: the basis is the composed schema, not each subgraph (a field moved to another subgraph would be
+    reported as removed); the base is a folder, not a lock or a git reference; and `schema diff <brick>`, which previews what a
+    new version of one brick would change, comes with `upgrade`.
+- **Left.** `plugbricks upgrade <brick> <path or name>`: replace an installed brick by a new version in one step, refused on a
+  breaking change unless `--allow-breaking`, keeping its volumes and secrets, with a `version` that grows. It writes the lock and
+  touches bricks in use, so it is its own stage. And the check of `wgc` (section 6 of the roadmap): its schema check goes through a
+  Cosmo control plane, so nothing here depends on it.
+- **Options considered.** Each subgraph compared apart (simpler, wrong for a field that moves); our own rules on graphql-js (no
+  dependency, but every rule written, tested and kept); a git reference for the base (shorter to type, needs git and a clone deeper
+  than the CI's default).
+- **Checked.** `test/schema-diff.test.ts`: the sorting of the changes, a field removed, an argument made required, a field added, no
+  change, a schema that appears and one that goes, a comment that is no change, the refusals, and `check` on a project in order, on a
+  breaking change with and without `--allow-breaking`, on an edited brick, an environment that cannot be used, and its JSON report;
+  nothing is written by `check`.
 
 ## D61. Supply chain: signed images, SBOMs, and checking them before running
 

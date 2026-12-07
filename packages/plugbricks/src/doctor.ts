@@ -34,6 +34,12 @@ export interface Check {
   id:
     | "node"
     | "platform"
+    // What `plugbricks check` reports (D60), which runs nothing: the project, its bricks, its plan, its environments, its schema.
+    | "project"
+    | "bricks"
+    | "plan"
+    | "environments"
+    | "schema"
     | "secrets"
     | "docker"
     | "compose"
@@ -905,6 +911,16 @@ function ingressCheck(plan: Plan, exec: Exec, root: string, flags: string[]): Ch
 }
 
 /** Every check, in order; a check that depends on a failed one is left out rather than reported twice. */
+/**
+ * What `doctor` knows from the project alone (D60): the company network, the telemetry and how clients reach the router. Nothing
+ * here asks Docker, a cluster or the network, so a CI can run it; `plugbricks check` does.
+ */
+export function staticChecks(project: Project, now: Date = new Date()): Check[] {
+  return [networkCheck(project, now), observabilityCheck(project), routerAccessCheck(project, "compose", now)].filter(
+    (c): c is Check => c !== undefined,
+  );
+}
+
 export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): Check[] {
   const exec = deps.exec ?? defaultExec;
   const checks: Check[] = [nodeCheck(deps.nodeVersion ?? process.versions.node)];

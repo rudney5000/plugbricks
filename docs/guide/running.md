@@ -514,6 +514,34 @@ npx plugbricks status --env staging                                     # says w
 - `.generated/` and `.secrets/` belong to the project, not to an environment: rendering two environments in turn leaves the
   files of the last one.
 
+## Checking a pull request
+
+What does this change do to the clients of your router? `plugbricks check` answers without starting anything ([D60](../decisions.md)), and
+a CI can fail the pull request on it:
+
+```bash
+git worktree add ../base origin/main                  # the base branch, in a folder of its own
+npx plugbricks check --base ../base
+```
+
+```yaml
+# .github/workflows/check.yml, in your project
+- uses: actions/checkout@v7
+  with: { path: head }
+- uses: actions/checkout@v7
+  with: { ref: "${{ github.base_ref }}", path: base }
+- run: npx plugbricks check --base ../base
+  working-directory: head
+```
+
+- It reads the project (`platform.json` and the lock agree), checks that every installed brick is as the lock says and that the subgraphs
+  compose, that the plan builds on Docker Compose and on Kubernetes, that each environment (`environments/<name>.json`) can be used,
+  and what `doctor` can tell from the files alone. Nothing is started, written or asked of Docker, a cluster or the network.
+- With `--base` it also compares **the schema your clients see**, composed from the installed bricks of both folders: a field removed or
+  an argument made required is a **problem**, an enum value added a warning, a field added nothing. Pass `--allow-breaking` when the break is
+  meant. `plugbricks schema diff --base ../base` prints the changes one by one (`--json` for a program).
+- `check --json` gives a report a program can read, one entry per check.
+
 ## Leaving: `export`
 
 ```bash
