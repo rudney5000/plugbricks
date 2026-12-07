@@ -316,6 +316,7 @@ export function brickIntegrity(dir: string, brick: string): string {
 interface Manifest {
   name: string;
   version: string;
+  notice?: string;
   tags?: string[];
   services: { name: string; port: number; volumes?: { name: string; retention?: "retain" | "delete" }[] }[];
   provides?: Record<string, { provision: { command: string[]; scripts?: string } }>;
@@ -798,6 +799,8 @@ export interface AddResult {
   openApi: boolean;
   /** An external subgraph called over http outside this machine and its private network (D33): "add" warns. */
   inClear?: string;
+  /** What the brick's manifest tells the person to do next (D58): printed once, when the brick is added. */
+  notice?: string;
 }
 
 /** Declared dependencies of `m` that no installed brick provides, sorted (the "add" warning, D21). */
@@ -980,6 +983,7 @@ export function addBrick(root: string, brickPath: string, options: { byName?: st
     missingDependencies,
     openApi,
     ...(inClear ? { inClear } : {}),
+    ...(m.notice ? { notice: m.notice } : {}),
   };
 }
 

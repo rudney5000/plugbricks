@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { through, until } from "./helpers/graphql.js";
+import { get, through, until } from "./helpers/graphql.js";
 import { cli, project, ready, removeProjectsAfterAll, routerPort, routerReady, why, pkg } from "./helpers/compose-e2e.js";
 import { exampleImage } from "./helpers/images.js";
 import { IMAGE } from "./helpers/network-lab.js";
@@ -99,5 +99,95 @@ describe("traces and metrics to a collector, on Docker Compose (D58)", () => {
       expect(cli(work, ["down"]).code).toBe(0);
     },
     900_000,
+  );
+
+  it.skipIf(!ready)(
+    `the observability brick stores what the router sends in OpenSearch, and its dashboards answer${why}`,
+    async () => {
+      const repo = join(pkg, "../..");
+      const build = spawnSync("docker", ["build", "--quiet", "--tag", exampleImage("orders-api"), join(repo, "apis/orders-api")], {
+        encoding: "utf8",
+      });
+      expect(build.status, build.stderr).toBe(0);
+
+      const brickName = "pbtest-obs-brick";
+      const at = 14141;
+      const dashboardsAt = 14142;
+      const work = project(brickName, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      cpSync(join(pkg, "examples/observability"), join(work, "observability"), { recursive: true });
+      for (const args of [
+        ["init", "--name", brickName],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+        ["add", "observability"],
+      ]) {
+        expect(cli(work, args).code, args.join(" ")).toBe(0);
+      }
+      routerPort(work, at);
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      platform.bricks.observability.webPort = dashboardsAt;
+      platform.observability = { otlp: { endpoint: "http://observability-collector:4318" } };
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+
+      // up waits for the health checks of OpenSearch and of Dashboards, which are slow to start.
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      await routerReady(at);
+      const created = await through(at, "an order, to be traced", "mutation { createOrder(total: 21) { id } }");
+      expect(created.body.errors).toBeUndefined();
+
+      const search = (index: string, query = "router") => {
+        const r = spawnSync(
+          "docker",
+          [
+            "compose",
+            "--project-name",
+            brickName,
+            "exec",
+            "-T",
+            "observability-opensearch",
+            "curl",
+            "-s",
+            `http://localhost:9200/${index}/_search?q=${query}&size=1`,
+          ],
+          { encoding: "utf8" },
+        );
+        try {
+          return JSON.parse(r.stdout).hits?.total?.value ?? 0;
+        } catch {
+          return 0;
+        }
+      };
+      await until("OpenSearch to hold a trace of the router", async () => search("ss4o_traces-*") > 0, 120_000);
+      await until("OpenSearch to hold metrics of the router", async () => search("ss4o_metrics-*") > 0, 150_000);
+      // The dashboards, published on the loopback of this machine, and their address of OpenSearch.
+      await until(
+        "Dashboards to answer on the port the platform gave",
+        async () => (await get(dashboardsAt, "/api/status")) === 200,
+        120_000,
+      );
+      // Only Dashboards (and the router) are published: OpenSearch and the collector are reached from the platform's network only.
+      const rows = spawnSync("docker", ["compose", "--project-name", brickName, "ps", "--format", "json"], { encoding: "utf8" })
+        .stdout.split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { Service: string; Publishers?: { PublishedPort: number }[] });
+      const published = (service: string) => (rows.find((r) => r.Service === service)?.Publishers ?? []).filter((p) => p.PublishedPort > 0);
+      expect(rows.map((r) => r.Service).sort()).toEqual([
+        "observability-collector",
+        "observability-dashboards",
+        "observability-opensearch",
+        "orders-api-app",
+        "postgres-db",
+        "router",
+      ]);
+      expect(published("observability-opensearch")).toEqual([]);
+      expect(published("observability-collector")).toEqual([]);
+      expect(published("observability-dashboards").map((p) => p.PublishedPort)).toEqual([dashboardsAt]);
+      console.log("observability brick: a trace and metrics of the router in OpenSearch; Dashboards answers; nothing else published");
+      expect(cli(work, ["down"]).code).toBe(0);
+    },
+    1_200_000,
   );
 });

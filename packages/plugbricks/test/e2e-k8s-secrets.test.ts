@@ -388,4 +388,68 @@ describe("a Secret of the company's on Kubernetes (D54)", () => {
     },
     900_000,
   );
+
+  it.skipIf(!ready)(
+    `the observability brick stores what the router sends in OpenSearch, with its volume written by a user that is not root${why}`,
+    async () => {
+      loadImage("orders-api");
+      const ns = "pbtest-k8s-obsbrick";
+      const work = project(ns, []);
+      cpSync(join(pkg, "examples/orders-api"), join(work, "orders-api"), { recursive: true });
+      cpSync(join(pkg, "examples/observability"), join(work, "observability"), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "postgres"],
+        ["add", "orders-api"],
+        ["add", "observability"],
+      ])
+        expect(cli(work, args).code, args.join(" ")).toBe(0);
+      const file = join(work, "platform.json");
+      const platform = JSON.parse(readFileSync(file, "utf8"));
+      platform.observability = { otlp: { endpoint: "http://observability-collector:4318" } };
+      writeFileSync(file, JSON.stringify(platform, null, 2) + "\n");
+
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      await viaRouter(ns, (port) => through(port, "an order, to be traced", "mutation { createOrder(total: 5) { id } }"));
+      const count = (index: string) => {
+        const r = kc([
+          "--namespace",
+          ns,
+          "exec",
+          "deployment/observability-opensearch",
+          "--",
+          "curl",
+          "-s",
+          `http://localhost:9200/${index}/_search?q=router&size=1`,
+        ]);
+        try {
+          return JSON.parse(r.stdout).hits?.total?.value ?? 0;
+        } catch {
+          return 0;
+        }
+      };
+      await until("OpenSearch to hold a trace of the router", async () => count("ss4o_traces-*") > 0, 180_000);
+      await until("OpenSearch to hold metrics of the router", async () => count("ss4o_metrics-*") > 0, 180_000);
+      // Dashboards answers inside the cluster, reached by its Service name from the OpenSearch pod.
+      const status = kc([
+        "--namespace",
+        ns,
+        "exec",
+        "deployment/observability-opensearch",
+        "--",
+        "curl",
+        "-s",
+        "-o",
+        "/dev/null",
+        "-w",
+        "%{http_code}",
+        "http://observability-dashboards:5601/api/status",
+      ]);
+      expect(status.stdout.trim(), status.stderr).toBe("200");
+      console.log("k8s observability brick: a trace and metrics of the router in OpenSearch; Dashboards answers");
+      expect(cli(work, ["down"]).code).toBe(0);
+    },
+    1_200_000,
+  );
 });

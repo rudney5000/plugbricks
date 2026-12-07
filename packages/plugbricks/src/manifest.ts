@@ -2,7 +2,7 @@ import { checkImagePin } from "./image.js";
 import { issue, type Issue } from "./issues.js";
 import { checkManifestKubernetes } from "./kubernetes-settings.js";
 import { MANIFEST_SCHEMA_ID, manifestSchema, schemaIssues } from "./schemas.js";
-import { allowedList, parseTemplate, secretsIn, type TemplateContext } from "./templates.js";
+import { allowedList, parseTemplate, secretsIn, siblingsIn, type TemplateContext } from "./templates.js";
 
 /** Variables plugbricks sets on the service of a web brick when the platform has a router (D17). */
 export const WEB_ENV = ["GRAPHQL_URL", "PUBLIC_GRAPHQL_URL"] as const;
@@ -161,7 +161,16 @@ export function validateManifest(manifest: unknown): ValidationResult {
     checkImage(s.image, `/services/${i}/image`, issues);
     checkTemplates(s.args, `/services/${i}/args`, "serviceArgs", issues);
     // ${web.origin} only in the env of the service that serves the brick's pages (D18).
-    checkTemplates(s.env, `/services/${i}/env`, m.web?.service === s.name ? "webServiceEnv" : "serviceEnv", issues);
+    const envContext = m.web?.service === s.name ? "webServiceEnv" : "serviceEnv";
+    checkTemplates(s.env, `/services/${i}/env`, envContext, issues);
+    // ${service.<name>.host} and .port name a service of this brick (D58).
+    for (const [k, v] of Object.entries(s.env ?? {})) {
+      for (const sibling of new Set(siblingsIn(v, envContext))) {
+        if (!m.services.some((x) => x.name === sibling)) {
+          issues.push(issue("TEMPLATE_SERVICE_UNKNOWN", `/services/${i}/env/${k}`, { service: sibling }));
+        }
+      }
+    }
     // Extra ports: a Kubernetes Service cannot have two ports with the same name or number, and
     // "main" is the name of the primary port.
     const portNames = new Set(["main"]);

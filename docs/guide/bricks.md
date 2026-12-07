@@ -42,6 +42,7 @@ An API that stores data in PostgreSQL:
 | `name`          | The brick's identity: lower case letters, digits and dashes. Its services are `<name>-<service>` at run time. |
 | `version`       | The brick's version (semver).                                                                                |
 | `description`   | What the brick is for.                                                                                       |
+| `notice`        | A message `plugbricks add` prints once the brick is installed: what to do next (one paragraph, text only).  |
 | `tags`          | Free labels (`api`, `graphql`, `database`, …), shown by the admin and the JSON reports.                      |
 | `services`      | The containers of the brick (see below). Empty only for a [subgraph that runs elsewhere](./existing-services.md). |
 | `subgraph`      | The GraphQL API the brick adds to the router: `service` and `schema`, with `path`, `grpc`, or a `url`.       |
@@ -65,8 +66,10 @@ Each service needs a `name`, an `image` and a `port`.
 - **`args`** are the arguments given to the image's entrypoint, in place of its default command: `["server", "-s3"]`.
   No shell runs them unless they name one, and nothing is substituted: a value goes in `env`, which a shell script reads
   as `$NAME` (`${...}` is refused).
-- **`env`** holds fixed variables. The only templates are `${secrets.<name>}`, a secret plugbricks generates for this
-  brick, and, on a web brick's own web service, `${web.origin}`. Never write a secret in clear.
+- **`env`** holds fixed variables. The templates are `${secrets.<name>}`, a secret plugbricks generates for this
+  brick; `${service.<name>.host}` and `${service.<name>.port}`, another service of the same brick (its runtime name, which
+  starts with the platform's name in a namespace that is given, and its port: a collector that must reach its database);
+  and, on a web brick's own web service, `${web.origin}`. Never write a secret in clear.
 - **`volumes`** are kept by default when the brick is removed (`retention: "retain"`); `"delete"` marks them for
   `up --prune-volumes`.
 - **`extraPorts`** names additional ports, reachable inside the platform only.
