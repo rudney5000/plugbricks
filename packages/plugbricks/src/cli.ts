@@ -30,6 +30,7 @@ import { exportRover } from "./router-none.js";
 import { schemaDiff } from "./schema-diff.js";
 import { rotateSecret } from "./rotate.js";
 import { backup, restore, writeBackupKey } from "./backup.js";
+import { projectDeprecations } from "./deprecations.js";
 import {
   checkBrickSignature,
   findInCatalogues,
@@ -184,8 +185,8 @@ status --runtime also: 3 an enabled service is starting, unhealthy, stopped or n
 
 const vol = (v: VolumeRef) => `${v.brick}/${v.service}/${v.name}`;
 
-function printIssues(io: Io, issues: Issue[]): void {
-  for (const i of issues) io.stderr(`error ${i.code}${i.path ? ` at ${i.path}` : ""}: ${i.message}`);
+function printIssues(io: Io, issues: Issue[], level = "error"): void {
+  for (const i of issues) io.stderr(`${level} ${i.code}${i.path ? ` at ${i.path}` : ""}: ${i.message}`);
 }
 
 /** The declared state, as `plugbricks status` prints it. */
@@ -415,6 +416,8 @@ export function main(argv: string[], io: Io): number {
     };
     // With --json, standard output holds the JSON alone: the commands run are said on standard error.
     const deps: RuntimeDeps = { ...io.runtime, k8s, log: (l) => (values.json ? io.stderr(l) : io.stdout(l)) };
+    // What the contract will drop (D64): said on standard error by every command of a project, before it runs.
+    printIssues(io, projectDeprecations(root), "warning");
 
     // Commands that change the platform run one at a time, from a terminal or from the admin (D16).
     const inEnvironment = <T>(fn: () => T): T => withEnvironment(environment, fn);

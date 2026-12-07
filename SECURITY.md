@@ -30,7 +30,8 @@ credit to the reporter, unless they ask otherwise.
 ## Supported versions
 
 plugbricks is in 0.x: only the latest published version gets fixes. The packages are published under the
-`next` dist-tag first (`npm install plugbricks@next`).
+`next` dist-tag first (`npm install plugbricks@next`). From 1.0 the latest minor version gets the fixes, and the previous
+one the security fixes for 6 months after the next is published ([`SUPPORT.md`](SUPPORT.md)).
 
 ## What is in scope
 

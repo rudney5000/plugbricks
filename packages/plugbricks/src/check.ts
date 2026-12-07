@@ -2,6 +2,7 @@
 // starts, writes or asks anything: whether the project reads, whether the installed bricks are those of the lock and compose,
 // whether the plan can be built (on Compose and on Kubernetes, and for each environment), what `doctor` knows from the files
 // alone, and, with a base, what the change does to the clients of the router.
+import { projectDeprecations } from "./deprecations.js";
 import { staticChecks, type Check } from "./doctor.js";
 import { environmentNames } from "./environment.js";
 import { planProject } from "./plan.js";
@@ -98,6 +99,16 @@ export function check(root: string, opts: { base?: string; allowBreaking?: boole
   }
 
   checks.push(...staticChecks(project, opts.now));
+
+  // What the contract will drop (D64): a warning, so that a CI sees it a minor version before the major removes it.
+  const deprecated = projectDeprecations(root);
+  if (deprecated.length)
+    checks.push({
+      id: "deprecations",
+      state: "warning",
+      detail: deprecated.map((i) => `${i.path}: ${i.message}`).join("; "),
+      fix: "write what each one says instead: the next major version no longer reads it",
+    });
 
   if (opts.base === undefined) {
     checks.push({

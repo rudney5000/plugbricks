@@ -265,6 +265,7 @@ export const MESSAGES = {
   // add
   BRICK_NOT_FOUND: "no plugin.json found at {path}",
   BRICK_NOT_IN_FOLDER: 'no brick named "{name}" in {folder}: {detail}',
+  DEPRECATED_FIELD: "deprecated since {since}, and removed in {removedIn}: {instead}",
   OCI_REFERENCE_INVALID: '"{reference}" is not a brick reference: {detail}; write oci://<registry>/<path>[:<version>][@sha256:<digest>]',
   OCI_FAILED: "could not {action} {reference}: {detail}",
   OCI_BRICK_INVALID: "{reference} holds no brick plugbricks can install: {detail}",

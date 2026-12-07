@@ -35,3 +35,6 @@ Dockerfile
 
 # The templates of "plugbricks create" (D28): written into a project as they are, placeholders included.
 packages/plugbricks/templates/**
+
+# The surface of the contract (D64), written by test/contract.test.ts as JSON.stringify writes it.
+packages/plugbricks/contract.json
