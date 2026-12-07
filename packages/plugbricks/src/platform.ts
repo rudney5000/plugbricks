@@ -19,6 +19,7 @@ import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./reg
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
 import type { BrickKubernetesSettings, EgressSettings, Resources, Toleration } from "./kubernetes-settings.js";
 import { dependencyScopes } from "./authorization.js";
+import { diffClientSchemas, type SchemaChange } from "./schema-diff.js";
 import { clientSchemaOf, composeSubgraphs, composerVersion, type FederationLock, type SubgraphInput } from "./federation.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { issue, type Issue } from "./issues.js";
@@ -868,13 +869,14 @@ export function brickByName(root: string, name: string, cwd: string = root): Bri
 }
 
 /**
- * Validates a brick, checks it against the installed ones, copies it to .platform/bricks/<name>
- * and records it. Adding the same brick again changes nothing.
- * `brickPath` is a brick directory or its plugin.json, absolute or relative to `root`. With `byName` (D25), the brick
- * was asked for by that name, and its manifest must carry it (BRICK_NAME_MISMATCH).
+ * Reads the brick folder (or plugin.json) at `brickPath` for `add` and `upgrade`: it must be there, its manifest must be valid, the
+ * files it refers to must exist, and when it was asked for by name the folder must hold the brick of that name.
  */
-export function addBrick(root: string, brickPath: string, options: { byName?: string } = {}): AddResult {
-  const project = readProject(root);
+function loadBrick(
+  project: Project,
+  brickPath: string,
+  byName?: string,
+): { raw: unknown; m: Manifest; brickDir: string; shown: string; integrity: string } {
   const target = resolve(project.root, brickPath);
   const manifestFile = target.endsWith(".json") ? target : join(target, "plugin.json");
   const brickDir = dirname(manifestFile);
@@ -892,11 +894,46 @@ export function addBrick(root: string, brickPath: string, options: { byName?: st
   const m = raw as Manifest;
   // Asked for by name, the folder must hold the brick of that name: otherwise "add postgres" would install another
   // name, and "remove postgres" would then fail.
-  if (options.byName !== undefined && m.name !== options.byName) {
-    fail("BRICK_NAME_MISMATCH", { name: options.byName, path: shown, actual: m.name });
+  if (byName !== undefined && m.name !== byName) {
+    fail("BRICK_NAME_MISMATCH", { name: byName, path: shown, actual: m.name });
   }
   checkReferencedFiles(brickDir, m);
-  const integrity = brickIntegrity(brickDir, m.name);
+  return { raw, m, brickDir, shown, integrity: brickIntegrity(brickDir, m.name) };
+}
+
+/** The lock entry of a brick: what it provides and requires (wired to the providers `capabilities` names), its volumes. */
+function lockedEntry(m: Manifest, source: string, integrity: string, capabilities: Record<string, string>): LockedBrick {
+  return {
+    version: m.version,
+    source,
+    ...(m.tags?.length ? { tags: [...m.tags].sort() } : {}),
+    integrity,
+    provides: Object.keys(m.provides ?? {}).sort(),
+    requires: Object.fromEntries(
+      Object.entries(m.requires ?? {}).map(([cap, r]): [string, LockedRequirement] => [
+        cap,
+        {
+          ...(r.optional ? { optional: true as const } : { provider: capabilities[cap] }),
+          wait: r.wait ?? MANIFEST_DEFAULTS.wait,
+          timeoutSeconds: r.timeoutSeconds ?? MANIFEST_DEFAULTS.timeoutSeconds,
+        },
+      ]),
+    ),
+    volumes: m.services.flatMap((s) =>
+      (s.volumes ?? []).map((vol) => ({ service: s.name, name: vol.name, retention: vol.retention ?? MANIFEST_DEFAULTS.retention })),
+    ),
+  };
+}
+
+/**
+ * Validates a brick, checks it against the installed ones, copies it to .platform/bricks/<name>
+ * and records it. Adding the same brick again changes nothing.
+ * `brickPath` is a brick directory or its plugin.json, absolute or relative to `root`. With `byName` (D25), the brick
+ * was asked for by that name, and its manifest must carry it (BRICK_NAME_MISMATCH).
+ */
+export function addBrick(root: string, brickPath: string, options: { byName?: string } = {}): AddResult {
+  const project = readProject(root);
+  const { raw, m, brickDir, integrity } = loadBrick(project, brickPath, options.byName);
 
   const { lock, platform } = project;
   const missingDependencies = missingDeclaredDependencies(m, lock);
@@ -942,26 +979,7 @@ export function addBrick(root: string, brickPath: string, options: { byName?: st
     .map((cap) => issue("PROVIDER_DISABLED", `/requires/${cap}`, { capability: cap, provider: lock.capabilities[cap] }));
   if (disabledProviders.length) throw new PlugbricksError(disabledProviders);
 
-  const entry: LockedBrick = {
-    version: m.version,
-    source,
-    ...(m.tags?.length ? { tags: [...m.tags].sort() } : {}),
-    integrity,
-    provides: Object.keys(m.provides ?? {}).sort(),
-    requires: Object.fromEntries(
-      Object.entries(m.requires ?? {}).map(([cap, r]): [string, LockedRequirement] => [
-        cap,
-        {
-          ...(r.optional ? { optional: true as const } : { provider: lock.capabilities[cap] }),
-          wait: r.wait ?? MANIFEST_DEFAULTS.wait,
-          timeoutSeconds: r.timeoutSeconds ?? MANIFEST_DEFAULTS.timeoutSeconds,
-        },
-      ]),
-    ),
-    volumes: m.services.flatMap((s) =>
-      (s.volumes ?? []).map((vol) => ({ service: s.name, name: vol.name, retention: vol.retention ?? MANIFEST_DEFAULTS.retention })),
-    ),
-  };
+  const entry = lockedEntry(m, source, integrity, lock.capabilities);
   // Runtime names (services, tasks, volumes, secrets) must stay unique with the installed bricks,
   // or "generate" could never succeed. Checked on the plan the platform would have after this add.
   checkRuntimeNames(project, m.name, raw as BrickManifest, entry);
@@ -1028,6 +1046,161 @@ function declaredDependents(project: Project, name: string, enabledOnly = false)
     }
   }
   return found;
+}
+
+// ---------- upgrade ----------
+
+/** Semver precedence (https://semver.org): the numbers, then a version with no pre-release over one with, then the identifiers. */
+export function compareVersions(a: string, b: string): number {
+  const split = (v: string) => {
+    const [core, pre] = v.split("+")[0].split(/-(.*)/s);
+    return { nums: core.split(".").map(Number), pre: pre ? pre.split(".") : [] };
+  };
+  const x = split(a);
+  const y = split(b);
+  for (let i = 0; i < 3; i++) if (x.nums[i] !== y.nums[i]) return x.nums[i] < y.nums[i] ? -1 : 1;
+  if (!x.pre.length || !y.pre.length) return x.pre.length === y.pre.length ? 0 : x.pre.length ? -1 : 1;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i];
+    const q = y.pre[i];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    const pn = /^\d+$/.test(p);
+    const qn = /^\d+$/.test(q);
+    if (pn && qn && Number(p) !== Number(q)) return Number(p) < Number(q) ? -1 : 1;
+    if (pn !== qn) return pn ? -1 : 1;
+    if (!pn && p !== q) return p < q ? -1 : 1;
+  }
+  return 0;
+}
+
+export interface UpgradeResult {
+  name: string;
+  from: string;
+  to: string;
+  /** `unchanged`: the folder holds what is installed. */
+  status: "upgraded" | "unchanged";
+  /** Nothing was written: --dry-run. */
+  dryRun: boolean;
+  /** What the change does to the clients of the router. */
+  schema: { breaking: number; dangerous: number; safe: number; changes: SchemaChange[]; note?: string };
+  /** Capabilities the new version provides and the installed one did not. */
+  providesAdded: string[];
+  /** Volumes the new version adds (the others stay as they are, with their data). */
+  volumesAdded: string[];
+}
+
+/**
+ * `plugbricks upgrade <brick> [<path or name>]` (D60): replaces an installed brick by a new version in one step. The version must
+ * grow; no capability that another brick requires may go, and no volume (its data would be left behind: `remove` keeps it, and
+ * `add` puts it back); the new subgraphs must compose; and what the change does to the clients of the router is compared, a break
+ * refused unless `allowBreaking`. Volumes, secrets and the port of its pages are the brick's own and stay: they are named after it.
+ * Nothing runs: `up` applies it. With `dryRun` everything is checked and nothing is written.
+ */
+export function upgradeBrick(
+  root: string,
+  name: string,
+  brickPath: string,
+  options: { allowBreaking?: boolean; dryRun?: boolean } = {},
+): UpgradeResult {
+  const project = readProject(root);
+  const { lock, platform } = project;
+  const installed = installedBrick(lock, name);
+  if (!installed) fail("BRICK_NOT_INSTALLED", { name });
+  const { raw, m, brickDir, integrity } = loadBrick(project, brickPath, name);
+  const result = (status: UpgradeResult["status"], extra: Partial<UpgradeResult> = {}): UpgradeResult => ({
+    name,
+    from: installed.version,
+    to: m.version,
+    status,
+    dryRun: options.dryRun === true,
+    schema: { breaking: 0, dangerous: 0, safe: 0, changes: [] },
+    providesAdded: [],
+    volumesAdded: [],
+    ...extra,
+  });
+  if (installed.integrity === integrity) return result("unchanged");
+  if (compareVersions(m.version, installed.version) <= 0) {
+    fail("UPGRADE_VERSION_NOT_NEWER", { name, installed: installed.version, version: m.version });
+  }
+
+  const provides = Object.keys(m.provides ?? {});
+  const refusals: Issue[] = [];
+  for (const cap of installed.provides.filter((c) => !provides.includes(c))) {
+    const consumers = Object.entries(lock.bricks)
+      .filter(([b, lb]) => b !== name && lb.requires[cap] !== undefined && !lb.requires[cap].optional)
+      .map(([b]) => b);
+    if (consumers.length)
+      refusals.push(
+        issue("UPGRADE_CAPABILITY_DROPPED", `/provides/${cap}`, { brick: name, capability: cap, consumers: consumers.join(", ") }),
+      );
+  }
+  for (const cap of provides.filter((c) => !installed.provides.includes(c) && lock.capabilities[c] !== undefined)) {
+    refusals.push(
+      issue("CAPABILITY_ALREADY_PROVIDED", `/provides/${cap}`, { brick: name, capability: cap, provider: lock.capabilities[cap] }),
+    );
+  }
+  for (const cap of Object.keys(m.requires ?? {}).filter((c) => !m.requires![c].optional)) {
+    const provider = lock.capabilities[cap];
+    if (provider === undefined || provider === name) {
+      refusals.push(issue("REQUIRED_CAPABILITY_MISSING", `/requires/${cap}`, { brick: name, capability: cap }));
+    } else if (!isBrickEnabled(platform, provider)) {
+      refusals.push(issue("PROVIDER_DISABLED", `/requires/${cap}`, { capability: cap, provider }));
+    }
+  }
+  const entry = lockedEntry(m, brickSource(project.root, brickDir, name), integrity, lock.capabilities);
+  const kept = new Set(entry.volumes.map((v) => `${v.service}/${v.name}`));
+  for (const v of installed.volumes.filter((v) => !kept.has(`${v.service}/${v.name}`))) {
+    refusals.push(
+      issue("UPGRADE_VOLUME_DROPPED", `/services/${v.service}/volumes/${v.name}`, { brick: name, volume: `${v.service}/${v.name}` }),
+    );
+  }
+  if (refusals.length) throw new PlugbricksError(refusals);
+
+  checkRuntimeNames(project, name, raw as BrickManifest, entry);
+  checkBrickRegistries(project, raw as BrickManifest);
+  const joining = subgraphOf(name, m, brickDir, (rel) => portableRelative(project.root, join(brickDir, rel)) || rel);
+  // The subgraphs must compose with the new one in place of the old.
+  const federation = checkFederation(project, name, joining, m);
+
+  const before = clientSchemaOf(installedSubgraphs(project).inputs);
+  const after = clientSchemaOf(installedSubgraphs(project, name, joining).inputs);
+  const diff = before.ok && after.ok ? diffClientSchemas(before.sdl, after.sdl) : { changes: [], breaking: 0, dangerous: 0, safe: 0 };
+  if (diff.breaking > 0 && !options.allowBreaking) {
+    const first = diff.changes.filter((c) => c.criticality === "breaking").map((c) => c.message);
+    fail("UPGRADE_BREAKING", {
+      brick: name,
+      count: String(diff.breaking),
+      changes: `${first.slice(0, 3).join("; ")}${first.length > 3 ? "; ..." : ""}`,
+    });
+  }
+  const done = result("upgraded", {
+    schema: {
+      breaking: diff.breaking,
+      dangerous: diff.dangerous,
+      safe: diff.safe,
+      changes: diff.changes,
+      ...("note" in diff && diff.note ? { note: diff.note } : {}),
+    },
+    providesAdded: provides.filter((c) => !installed.provides.includes(c)).sort(),
+    volumesAdded: entry.volumes
+      .filter((v) => !installed.volumes.some((o) => o.service === v.service && o.name === v.name))
+      .map((v) => `${v.service}/${v.name}`),
+  });
+  if (options.dryRun) return done;
+
+  installCopy(project.root, brickDir, name, integrity);
+  lock.bricks[name] = entry;
+  for (const cap of installed.provides) delete lock.capabilities[cap];
+  for (const cap of provides) lock.capabilities[cap] = name;
+  const was = platform.bricks[name];
+  const next = { ...was, source: entry.source };
+  if (m.web) next.webPort = was.webPort ?? nextWebPort(platform);
+  else delete next.webPort;
+  platform.bricks[name] = next;
+  setFederation(lock, federation);
+  save(project);
+  return done;
 }
 
 /**
