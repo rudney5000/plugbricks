@@ -3,12 +3,11 @@
 // The router applies a rule to the field it is asked for: the pair (type written in the query path, field). The composer
 // writes those rules in the router configuration, and does not carry them across interfaces, unions or @requires. Each
 // of the four checks below was seen to give protected data to a caller without the rule, on the pinned router (D42).
-import { createRequire } from "node:module";
 import type { DocumentNode, SelectionSetNode, TypeNode } from "graphql";
 import { issue, type Issue } from "./issues.js";
+import { nodeRequire } from "./node-require.js";
 
 // Loaded with the composition that calls this module (see federation.ts).
-const nodeRequire = createRequire(import.meta.url);
 
 /**
  * What a caller must hold: one of these sets of scopes, whole. The empty set asks for a token and no scope

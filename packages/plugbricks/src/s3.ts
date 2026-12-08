@@ -259,10 +259,8 @@ export async function run(o: S3Operation): Promise<unknown> {
   }
 }
 
-// As a child process: the operation on standard input, the result on standard output.
-// Run as a program, not imported: Node gives import.meta.url its real path, and a file of a mounted ConfigMap is a link
-// (<dir>/<file> → ..data/<file>), so the path it was started with is resolved first.
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+/** The program: the operation on standard input, the result on standard output, a failure on standard error with exit code 1. */
+export function runAsProgram(): void {
   let input = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c: string) => (input += c));
@@ -276,3 +274,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
     );
   });
 }
+
+// Run as a program, not imported: Node gives import.meta.url its real path, and a file of a mounted ConfigMap is a link
+// (<dir>/<file> → ..data/<file>), so the path it was started with is resolved first. The single executable starts it through internal.ts.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) runAsProgram();

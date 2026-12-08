@@ -29,6 +29,7 @@ import { SERVICE_LABEL } from "./drivers/k8s.js";
 import { issue } from "./issues.js";
 import { planProject, type Plan, type PlanRequirement } from "./plan.js";
 import { writeFileAtomic } from "./fsutil.js";
+import { nodeProgram } from "./standalone.js";
 import { PlugbricksError, readProject } from "./platform.js";
 import {
   defaultExec,
@@ -210,7 +211,8 @@ function s3Program(): string {
 /** One operation on the bucket, in a child Node process: the keys go on its standard input, never on a command line. */
 function s3<T>(root: string, storage: ObjectStorage, action: string, op: S3Request, deps: RuntimeDeps): T {
   const input = { ...storage.location, ...storage.keys, ...(storage.caFile ? { caFile: storage.caFile } : {}), ...op };
-  const r = (deps.exec ?? defaultExec)(process.execPath, ["--no-warnings", s3Program()], {
+  const program = nodeProgram("s3", s3Program());
+  const r = (deps.exec ?? defaultExec)(program.cmd, program.args, {
     cwd: root,
     timeoutMs: 3_600_000,
     input: JSON.stringify(input),

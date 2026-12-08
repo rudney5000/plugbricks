@@ -4,11 +4,11 @@
 // folder and a service's folder holds node_modules (D28). The image is built by the person, from the project folder.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 import { checkImagePin } from "./image.js";
 import { MANIFEST_SCHEMA_ID } from "./manifest.js";
 import { addBrick, BRICK_FOLDER, isBrickName, PlugbricksError, readProject, type AddResult } from "./platform.js";
 import { issue } from "./issues.js";
+import { packageFile } from "./standalone.js";
 
 export const BRICK_KINDS = ["api", "web"] as const;
 export type BrickKind = (typeof BRICK_KINDS)[number];
@@ -20,7 +20,8 @@ export type ApiLanguage = (typeof API_LANGUAGES)[number];
 /** Where the code of the services created by "create" goes, next to bricks/ (D28). */
 export const SERVICE_FOLDER = "services";
 
-const TEMPLATES = fileURLToPath(new URL("../templates/", import.meta.url));
+/** The folder of the templates: the package's own, or a copy of them made from the executable. */
+const templatesDir = () => packageFile("templates");
 
 export interface CreateResult {
   name: string;
@@ -146,10 +147,10 @@ export function createBrick(
   // The parent folders this call creates go too when the add is refused: nothing is left of a refused create.
   const created = [dirname(brickDir), dirname(serviceDir)].filter((d) => !existsSync(d));
   try {
-    copyTemplate(join(TEMPLATES, kind, "brick"), brickDir, values, name);
+    copyTemplate(join(templatesDir(), kind, "brick"), brickDir, values, name);
     // The brick is the same whatever its service is written in: the contract is the schema (D38).
     const service = options.lang && options.lang !== "node" ? `service-${options.lang}` : "service";
-    copyTemplate(join(TEMPLATES, kind, service), serviceDir, values, name);
+    copyTemplate(join(templatesDir(), kind, service), serviceDir, values, name);
     const added = addBrick(project.root, brickDir, { byName: name });
     return {
       name,

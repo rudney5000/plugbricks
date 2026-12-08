@@ -28,6 +28,7 @@ import {
   registryOf,
   routerImage,
 } from "./registries.js";
+import { nodeEval, packageText } from "./standalone.js";
 
 export type CheckState = "ok" | "warning" | "problem";
 
@@ -92,7 +93,8 @@ const problem = (id: Check["id"], detail: string, fix: string): Check => ({ id, 
 /** Free when a server can listen on it; asked in a child process, since the CLI is synchronous. */
 function defaultPortFree(port: number): boolean {
   const script = `require("net").createServer().once("error", () => process.exit(1)).listen(${port}, "127.0.0.1", () => process.exit(0));`;
-  return spawnSync(process.execPath, ["-e", script], { timeout: 5000 }).status === 0;
+  const run = nodeEval(script);
+  return spawnSync(run.cmd, run.args, { timeout: 5000 }).status === 0;
 }
 
 /** A TCP connection to host:port, opened or refused with the system's code (ECONNREFUSED, ENOTFOUND, ETIMEDOUT). */
@@ -106,7 +108,8 @@ function defaultReach(host: string, port: number): { ok: true } | { ok: false; c
     s.once("connect", () => { process.stdout.write("ok"); s.destroy(); });
     s.once("timeout", () => { process.stdout.write("ETIMEDOUT"); s.destroy(); });
     s.once("error", (e) => process.stdout.write(String(e.code ?? e.message)));`;
-  const r = spawnSync(process.execPath, ["-e", script, host, String(port)], { encoding: "utf8", timeout: 8000 });
+  const run = nodeEval(script, host, String(port));
+  const r = spawnSync(run.cmd, run.args, { encoding: "utf8", timeout: 8000 });
   const out = (r.stdout ?? "").trim();
   return out === "ok" ? { ok: true } : { ok: false, code: out || "ETIMEDOUT" };
 }
@@ -234,7 +237,7 @@ export function satisfiesMinimum(version: string, range: string): boolean {
 }
 
 function nodeCheck(version: string): Check {
-  const engines = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).engines?.node as string | undefined;
+  const engines = JSON.parse(packageText("package.json")).engines?.node as string | undefined;
   if (!engines) return ok("node", `Node ${version}`);
   return satisfiesMinimum(version, engines)
     ? ok("node", `Node ${version} (plugbricks needs ${engines})`)

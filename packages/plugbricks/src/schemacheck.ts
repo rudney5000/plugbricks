@@ -9,6 +9,7 @@ import { Kind, parse, print, type DefinitionNode, type DocumentNode, type TypeNo
 import { issue } from "./issues.js";
 import { BRICKS_DIR, PlugbricksError, readProject } from "./platform.js";
 import { defaultExec, type Exec } from "./runtime.js";
+import { nodeEval } from "./standalone.js";
 
 /** One difference between the file and the service, in words a person reads. */
 export type SchemaDifference = string;
@@ -184,7 +185,8 @@ export function fetchServiceSdl(url: string, headers: Record<string, string> = {
       body: JSON.stringify({ query: "{ _service { sdl } }" }), signal: AbortSignal.timeout(10000) })
       .then(async (r) => { const t = await r.text(); process.stdout.write(JSON.stringify({ status: r.status, body: t })); })
       .catch((e) => { process.stdout.write(JSON.stringify({ error: String(e.cause?.code ?? e.cause?.message ?? e.message) })); });`;
-  const r = spawnSync(process.execPath, ["-e", script, url, JSON.stringify(headers)], { encoding: "utf8", timeout: 15_000 });
+  const run = nodeEval(script, url, JSON.stringify(headers));
+  const r = spawnSync(run.cmd, run.args, { encoding: "utf8", timeout: 15_000 });
   let answer: { status?: number; body?: string; error?: string };
   try {
     answer = JSON.parse(r.stdout);
