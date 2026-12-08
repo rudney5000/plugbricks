@@ -22,8 +22,8 @@ const PLATFORMS = ["linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64",
 const names = Object.keys(tools);
 
 describe("tools.json", () => {
-  it("pins k3d, kubectl and age (backups, D59); Score is no longer used (decision D5)", () => {
-    expect([...names].sort()).toEqual(["age", "k3d", "kubectl"]);
+  it("pins k3d, kubectl, the kubectl of the oldest Kubernetes tested (D64) and age (backups, D59); Score is no longer used (decision D5)", () => {
+    expect([...names].sort()).toEqual(["age", "k3d", "kubectl", "kubectl-oldest"]);
   });
 
   it.each(names)("%s: one entry per OS and architecture, each with version and sha256 (or an explicit reason)", (name) => {
@@ -72,6 +72,20 @@ describe("tools.json", () => {
     const minor = (v: string) => Number(/^v\d+\.(\d+)\./.exec(v)![1]);
     // kubectl supports a server one minor version older or newer than itself.
     expect(Math.abs(minor(k3s.tag) - minor(tools["kubectl"].version))).toBeLessThanOrEqual(1);
+  });
+
+  it("k3s-oldest (D64, stage 2): the oldest of the three minors upstream maintains, pinned by digest, with a kubectl of its minor", () => {
+    const old = images["k3s-oldest"];
+    expect(old.reference).toBe(`${old.repository}:${old.tag}@${old.digest}`);
+    expect(old.repository).toBe("rancher/k3s");
+    const minor = (v: string) => Number(/^v\d+\.(\d+)\./.exec(v)![1]);
+    expect(minor(images.k3s.tag) - minor(old.tag)).toBe(2);
+    expect(minor(tools["kubectl-oldest"].version)).toBe(minor(old.tag));
+    expect(old.digest).toBe("sha256:3bbeca94f0c61095d6426f42985d54f0d287bdacb24234041df12533a2ce133e");
+    // The .sha256 file dl.k8s.io publishes beside the binary, read on 2026-12-08.
+    expect(tools["kubectl-oldest"].platforms["linux-amd64"].sha256).toBe(
+      "eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6",
+    );
   });
 
   it("k3s digest is the one the registry returned on 2026-11-17", () => {

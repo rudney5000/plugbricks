@@ -99,6 +99,57 @@ jobs:
 
       - uses: ./.github/actions/example-apis
 
+  # The compatibility matrix (D64, stage 2), Node: the unit tests on the other Node lines plugbricks supports (the
+  # jobs above run the exact version of .node-version), and the published package on the oldest version package.json
+  # allows. docs/guide/contract.md lists them; test/compatibility.test.ts keeps the two equal.
+  node:
+    name: node (${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - run: node --version
+
+      - run: npm ci
+
+      - run: npm run build -w plugbricks-admin
+
+      - run: npm run test:unit -w plugbricks
+
+  # The oldest Node that package.json's engines allows: what a person runs is the published package, so it is packed,
+  # unpacked and run from there (test/dist.test.ts). The sources need a newer Node to run as they are (type stripping).
+  node-minimum:
+    name: node (minimum)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.12.0
+
+      - run: node --version
+
+      - run: npm ci
+
+      - run: npm run build -w plugbricks-admin
+
+      - run: npm test -w plugbricks -- dist
+
   # Linux, the end-to-end tests on a real Docker engine, one file per job: the files are about the same length, so the
   # slowest of them is the time of the whole.
   linux-docker:
@@ -148,13 +199,23 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/age" --version
 
+      # The compatibility matrix (D64, stage 2): the Docker Engine and the Compose of the runner are the ones tested,
+      # written in the summary of the job.
+      - name: Docker and Compose versions
+        run: |
+          engine=$(docker version --format '{{.Server.Version}}')
+          compose=$(docker compose version --short)
+          echo "Docker Engine $engine, Docker Compose $compose"
+          echo "Tested with Docker Engine $engine and Docker Compose $compose." >> "$GITHUB_STEP_SUMMARY"
+
       - name: End-to-end test
         run: npm test -w plugbricks -- ${{ matrix.file }}
 
-  # What the old `ubuntu-latest` job was, as the branch protection knows it: all of the Linux tests passed.
+  # What the old `ubuntu-latest` job was, as the branch protection knows it: all of the Linux tests passed, the Node
+  # versions of the compatibility matrix included.
   ubuntu-latest:
     name: ubuntu-latest
-    needs: [linux-unit, linux-docker]
+    needs: [linux-unit, linux-docker, node, node-minimum]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -171,16 +232,24 @@ jobs:
   # start with "k3d-pbtest-"). Tools and the k3s image come from tools.json: every download is
   # checked against its sha256 before it is installed, and the k3s image is pinned by digest.
   # One test file per shard, each on a cluster of its own, side by side.
+  # The compatibility matrix (D64, stage 2): every shard on the Kubernetes pinned as k3s, the latest; the core shard also
+  # on k3s-oldest, the oldest of the three minors upstream maintains, with the kubectl of its minor.
   k8s:
-    name: k3d (${{ matrix.shard }})
+    name: k3d (${{ matrix.shard }}${{ matrix.kubernetes == 'oldest' && ', oldest Kubernetes' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         shard: [core, identity, created, network, secrets]
+        kubernetes: [latest]
+        include:
+          - shard: core
+            kubernetes: oldest
     env:
-      CLUSTER: pbtest-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+      CLUSTER: pbtest-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}${{ matrix.kubernetes == 'oldest' && '-old' || '' }}
+      K3S: ${{ matrix.kubernetes == 'oldest' && 'k3s-oldest' || 'k3s' }}
+      KUBECTL: ${{ matrix.kubernetes == 'oldest' && 'kubectl-oldest' || 'kubectl' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -202,12 +271,13 @@ jobs:
       - name: Install k3d and kubectl (sha256 from tools.json, checked before install)
         run: |
           node scripts/install-tool.mjs k3d "$RUNNER_TEMP/bin"
-          node scripts/install-tool.mjs kubectl "$RUNNER_TEMP/bin"
+          node scripts/install-tool.mjs "$KUBECTL" "$RUNNER_TEMP/bin"
+          if [ "$KUBECTL" != kubectl ]; then mv "$RUNNER_TEMP/bin/$KUBECTL" "$RUNNER_TEMP/bin/kubectl"; fi
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Create the throwaway cluster
         run: |
-          image=$(node -p 'require("./tools.json").images.k3s.reference')
+          image=$(node -p 'require("./tools.json").images[process.env.K3S].reference')
           k3d cluster create "$CLUSTER" --image "$image" --no-lb --wait --timeout 240s \
             --kubeconfig-update-default=false --kubeconfig-switch-context=false
           k3d kubeconfig write "$CLUSTER" --output "$RUNNER_TEMP/kubeconfig.yaml"

@@ -43,6 +43,29 @@ warning DEPRECATED_FIELD at platform.json#/router/old: deprecated since 1.3.0, a
 `plugbricks check` reports it as a warning, so that a CI sees it before the major comes. Nothing is deprecated today.
 When a deprecation can be fixed by a program, its release brings the command that fixes it.
 
+## Compatibility
+
+What plugbricks runs on, and what of it the CI tests at every change. A version is supported when it is tested; the
+others may work, with no promise.
+
+| What | Tested at every change | Supported |
+| --- | --- | --- |
+| Node (the CLI) | 22.23.5 (`.node-version`), 24 and 26: every unit test; 22.12.0: the published package, packed and run | Node 22 from 22.12.0, 24 and 26 |
+| Systems (the CLI) | Linux, macOS and Windows | the same; the platform runs on a Docker engine with Linux containers |
+| Docker Engine and Compose v2 | the versions of GitHub's Ubuntu runner, written in the summary of each end-to-end job | those versions and later ones |
+| Kubernetes | k3s 1.37, every end-to-end test; k3s 1.35, the core one, with kubectl 1.35 | 1.35 to 1.37, the three minors Kubernetes maintains, with a kubectl within one minor of the cluster |
+| The router | the Cosmo router 0.372.0, pinned by digest | the one plugbricks renders |
+
+**Not tested, said as it is.** No managed Kubernetes (EKS, GKE, AKS…): it needs an account in a cloud, which the CI
+has not. plugbricks renders standard objects (Namespaces, Deployments, Services, ConfigMaps, Secrets,
+PersistentVolumeClaims, PodDisruptionBudgets, CronJobs, NetworkPolicies) and, when asked, an Ingress, a Gateway API
+HTTPRoute or an ExternalSecret, so a cluster that conforms to its version should run them; the ingress, the network
+policies and the storage are the cluster's own. No Docker Engine older than the runner's, and no
+Docker Desktop: `plugbricks doctor` prints the versions it finds.
+
+`tools.json` pins what the CI installs (k3s, kubectl, the router) by digest or sha256, and a test keeps this table
+equal to it and to the CI workflow.
+
 ## Support
 
 plugbricks is maintained by one person, as a community project, with no paid offer:

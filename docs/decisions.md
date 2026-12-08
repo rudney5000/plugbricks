@@ -3686,7 +3686,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D64. Running plugbricks as a product: versions, compatibility, support, and the CLI without Node
 
-- **Status:** accepted on 2026-12-08, stage 1 implemented (below). Proposed on 2026-11-28. Phase E4.
+- **Status:** accepted on 2026-12-08, stages 1 and 2 implemented (below). Proposed on 2026-11-28. Phase E4.
 - **The owner's answers (2026-12-08).** Support: a community project, written down, with no offer: the latest minor gets
   the fixes, the previous one the security fixes for 6 months after the next is published, at a maintainer's best effort
   (`SUPPORT.md`). 1.0: once the phase E4 is built and a 0.x version has been published on npm and tried; the contract is
@@ -3712,6 +3712,22 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     (`warning DEPRECATED_FIELD at platform.json#/…`), before it runs, and `check` reports them as a warning (id
     `deprecations`), so that a CI sees them. The list is empty: nothing is deprecated.
   - **Support** in `SUPPORT.md`, `SECURITY.md` and the guide.
+- **Stage 2, as built (2026-12-08): the compatibility matrix,** in the guide (`docs/guide/contract.md`), where a version
+  is supported when the CI tests it.
+  - **Node:** the jobs that existed run the exact `.node-version` (22); a job per line runs every unit test on Node 24
+    and 26; a job runs the published package (packed, unpacked and run, `test/dist.test.ts`) on 22.12.0, the minimum of
+    `engines`: the sources need a newer Node to run as they are (type stripping), what a person runs does not.
+  - **Kubernetes:** every end-to-end test on the k3s pinned (1.37); the core one also on `k3s-oldest` (1.35.11), the
+    oldest of the three minors upstream maintains, with `kubectl-oldest` of its minor, within kubectl's skew policy.
+    Both pinned in `tools.json` like the others (digest; the `.sha256` of dl.k8s.io), and a test keeps the oldest two
+    minors below the latest.
+  - **Docker:** the Engine and the Compose of GitHub's runner, written in the summary of each end-to-end job: the
+    matrix says those and later; older ones and Docker Desktop are not tested.
+  - **Held by a test:** `test/compatibility.test.ts` compares the table with the CI workflow, `tools.json`,
+    `package.json` and `.node-version`. The jobs of the Node lines gate main through `ubuntu-latest`, the oldest
+    Kubernetes through `kubernetes (k3d)`.
+  - **Not done, said as it is:** no managed distribution (it needs a cloud account the CI has not), so the proposal's
+    "k3d plus one managed distribution" is k3d at two versions; the guide lists the standard objects rendered instead.
 - **Context:** while plugbricks is 0.x the contract may change in a minor version (D24), one person maintains it, and
   the CLI needs Node 22 even for a team that writes only Go or Python. A company adopting it asks what it may rely on.
 - **Proposal.**
