@@ -3215,7 +3215,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 - **Status:** accepted and implemented (2026-12-07), stage 1: the settings that send what the router and the services produce to
   an OpenTelemetry collector that the company runs; stage 2 (2026-12-07): the brick `observability`, a collector and OpenSearch
-  with its dashboards for a laptop. Left: the logs, and headers or credentials for a collector that asks for them.
+  with its dashboards for a laptop; stage 3 (2026-12-08): the logs of the router and the services, on Docker Compose. Left: headers or
+  credentials for a collector that asks for them.
   Proposed on 2026-11-28. Phase E3. Item 1 of section 6 of the roadmap.
 - **Context:** the router starts with its metrics and tracing off and its usage tracking disabled (D9, after a capture
   showed it reaching a third-party host). There is no metric, no trace and no log collection; `logs` reads one
@@ -3265,8 +3266,30 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     (one document per data point): usable, and young. A real router sends its traces and metrics through it into OpenSearch (checked).
   - **Not for production.** Security off, one node, no retention policy: a company points `observability.otlp.endpoint` at its own
     collector.
+- **Stage 3: the logs** (owner's answers: Docker's fluentd driver; nothing on Kubernetes, the cluster's agent; the router and the services).
+  - **`observability.logs`**: `true`, or `{ "address": "host:port" }`; off when absent (on by default once an endpoint is given was
+    considered and dropped: the address is not the OTLP endpoint, so there is no value that is right for a company's collector).
+  - **Why the address is another one.** The `fluentd` driver is run by the Docker daemon, which dials from the machine and not from the
+    container: `otlp.endpoint` (a name on the platform's network) means nothing to it, and the loopback, refused for the endpoint, is what
+    it needs. `true` points it at `127.0.0.1:<port>` where the brick that receives the logs publishes it; an address is the company's
+    own receiver, and nothing is published for it.
+  - **The brick says it receives them** with an extra port named `fluentd` (no new manifest field; the name is the convention). Only
+    with `logs: true` does Compose publish that port, on 127.0.0.1 and at the same number (D9: the only other port published is the
+    router's and a web brick's). `logs: true` with no such brick is refused (`OBSERVABILITY_LOGS_NO_INTAKE`), saying how to give an address.
+    The brick `observability`'s collector gets a `fluentforward` receiver on 24224, in its logs pipeline.
+  - **What the containers get**: the router and every service (the brick's own services too, the collector's included) get `logging:
+    driver: fluentd`, with `fluentd-async` (a container starts when the collector is not up, which it may be the one of the same
+    platform), `fluentd-sub-second-precision`, and the tag `<platform>.<runtime name>`. The provision and wait tasks keep Docker's default.
+    Docker keeps its own copy of the lines, so `logs` (D32) and `docker logs` still work. A change of the address recreates the container,
+    as it changes its configuration; the router's label (`plugbricks.observability-sha256`) carries it too.
+  - **Measured limit**: a line written before the first connection to the collector is lost to it (checked with Docker 29.10: the start of
+    the router and of the API, which come up with the collector or before it), and the following ones arrive once it listens. It is
+    said in the guide; the lines are still in `logs`.
+  - **The port is held** (HOST_PORT_BUSY, and the check of a container that runs without its port, Docker 28) names `observability.logs`
+    and says to give an address of one's own.
+  - **Kubernetes**: nothing is rendered, and `doctor` says that the cluster's own agent takes the logs. A DaemonSet that reads
+    `/var/log/pods` was the other option: a `hostPath`, rights and a security surface for something a cluster already has.
 - **Left.**
-  - **Logs**: they stay the runtime's, read with `logs` (D32); a collector can take them from the cluster's own agent.
   - Headers and credentials for a collector that asks for them, and the `grpc` protocol: the address of a service without a
     secret is what is supported.
 - **Options considered.** The brick first, with Prometheus, Grafana and a trace viewer (heavy, and useless to those who have
@@ -3274,6 +3297,11 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Checked.**
   - `test/observability.test.ts`: the address, the router's file on both runtimes (with and without the token check), the
     variables of the services, each signal off, a rate, an environment, `doctor`; a mutation of the services' variables fails it.
+  - Stage 3: `test/observability-logs.test.ts` (the address, the driver and its options on the router and on every service and on none of the
+    tasks, the port of the brick published on the loopback only, the refusal without a brick, the hash, Kubernetes, `doctor`, the busy port;
+    seven mutations, each caught) and, with the real images and Docker's daemon, `test/e2e-compose-observability.test.ts`: the router's
+    request lines and the API's start are in OpenSearch (`ss4o_logs`), tagged with the platform and the service, and `plugbricks logs`
+    still reads the router; only the collector's port 24224 is published, on the loopback.
   - `test/e2e-compose-observability.test.ts` **with the router that plugbricks pins**: a receiver of OTLP/HTTP stands for the
     collector; the router accepts the `telemetry` section, and after a request through it the receiver gets, over protobuf, a
     trace at `/v1/traces` and metrics at `/v1/metrics` that name the router and the platform; a service is given the variables.

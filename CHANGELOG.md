@@ -103,6 +103,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - Observability: `observability` in `platform.json` (or in an environment) sends the router's traces and metrics and the traces of
   every service to an OpenTelemetry collector that the company runs, over OTLP/HTTP; the router takes a `telemetry` section of
   its `router.yaml`, the services the variables of the OpenTelemetry SDKs. Nothing is sent without it (D58).
+- `observability.logs` (Docker Compose): the logs of the router and of every service go to the collector too, by Docker's `fluentd` logging
+  driver, to the brick's `fluentforward` receiver (published on `127.0.0.1:24224`) or to an address you give; `plugbricks logs` keeps
+  working. On Kubernetes the cluster's own agent takes them (D58).
 - The brick `observability`, shipped in new projects: an OpenTelemetry collector and OpenSearch with its dashboards, for a laptop (no
   security, about 1.5 GB). A manifest can name another service of its brick, `${service.<name>.host}` and `.port`, and carry a
   `notice` that `add` prints (D58).
