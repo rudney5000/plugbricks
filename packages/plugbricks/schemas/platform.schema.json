@@ -557,6 +557,24 @@
           "maximum": 1,
           "default": 1,
           "description": "The share of requests whose trace is kept, from 0 to 1 (default 1: all of them)."
+        },
+        "logs": {
+          "description": "Docker Compose only (D58, stage 3): send the logs of the router and of every service with Docker's fluentd logging driver. true: to the brick that receives them (the brick observability), published on 127.0.0.1 of this machine. An object: to the fluentforward receiver at that address, which the Docker daemon of this machine dials (not a container: it is not otlp.endpoint). docker logs and plugbricks logs keep working. On Kubernetes the cluster's own agent takes the logs of the pods: this is ignored there. Off by default.",
+          "oneOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["address"],
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "host:port of a fluentforward receiver, such as 127.0.0.1:24224. No scheme."
+                }
+              }
+            }
+          ]
         }
       }
     },
