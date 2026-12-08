@@ -2955,8 +2955,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D55. External providers: a company's own database, object storage, cache or identity provider
 
-- **Status:** accepted and implemented (2026-12-04), stage 1: the mode where the company gives everything. Left: the mode where
-  plugbricks creates the role and the database on the external server (provision), the `oidc` capability, and a `doctor`
+- **Status:** accepted and implemented (2026-12-04), stage 1: the mode where the company gives everything; stage 2 (2026-12-08): the `oidc`
+  capability, an identity provider of the company's. Left: the mode where
+  plugbricks creates the role and the database on the external server (provision), and a `doctor`
   check that the server answers. Proposed on 2026-11-28. Phase E2.
 - **Context:** a brick that provides a capability must run a service (`provides.<cap>.service` is required). A company
   already has its PostgreSQL (a managed database), its S3, its Redis, its Keycloak or another OIDC provider, and wants
@@ -2983,11 +2984,39 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     (`servedElsewhere` on the brick, a key added to version 1 of its schema, with no service and never degraded). `doctor`
     leaves its images out: nothing of it is pulled. Behind a proxy (D63), the company's server goes in `network.noProxy`:
     its address is in a secret, which plugbricks does not read to build `NO_PROXY`.
+- **Stage 2, the `oidc` capability (2026-12-08).** The owner's answers: the recommendations.
+  - **Where the router's values go.** `bricks.<name>.external` is `true`, or an object `{ "oidc": { issuer, jwksUrl, audience, tokenUrl } }` (the schema takes both). They are
+    addresses and a name, not secrets: the router reads them when its `router.yaml` is written (D19), a step that reads no secret, which is why they could not be given as secrets
+    as a database's address is. `issuer` is the `iss` of the tokens, **compared as it is** (a trailing `/` counts, Auth0 writes one, Keycloak does not); `jwksUrl` and `tokenUrl` are fetched
+    from containers, so a loopback address is refused as D33's rule says (`host.docker.internal` for a provider on this machine; the router then gets that name too); `issuer` may be
+    a loopback address, since nothing fetches it. A brick that provides `oidc` and is external without them is refused (`EXTERNAL_OIDC_MISSING`); settings on a brick that provides none
+    too (`EXTERNAL_OIDC_INVALID`); an address with a user or a password never has its value repeated. A brick that provides `oidc` may serve web pages (a console): they are the company's.
+  - **What a service gets.** `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` and `OIDC_TOKEN_URL`, as written in `platform.json`; every other variable the capability injects (`OIDC_CLIENT_ID`,
+    `OIDC_CLIENT_SECRET`) is **given whole by the company** as any variable of a brick served elsewhere (`PB_KEYCLOAK__ORDERS_API__OIDC_CLIENT_ID`). The client id is therefore the company's
+    name for it, and the example API, which reads its roles under `resource_access.<OIDC_CLIENT_ID>` (D22), works with any.
+  - **What the router does.** It checks the tokens of that issuer at those keys for that audience, as D19, and passes the token on as D20. **It waits for nothing**: no service of ours, no
+    init container, no ready command (`PlanRouterAuth` has no `service` and no `wait` then). It fetches the keys at start and stops if it cannot; Compose and Kubernetes start it again. `doctor` says it before.
+  - **Nothing is created in the provider.** Same reason as D55's provision mode: an administrator's account of the company's must not pass through plugbricks, and Keycloak's admin API is
+    nothing for Entra or Okta. `generate` prints, from the plan, what the provider must hold for each service that is a client (the roles of its `authorization`, the grants `<brick>/<role>` of
+    its account, the scopes of D44); `plan.identity` carries it. With Keycloak the brick's own `provision/create-client.sh` makes it (the test does).
+  - **`doctor` (`identity`).** On Docker Compose, from this machine (with `host.docker.internal` as the bridge's gateway): the keys must be readable and hold a key, a problem otherwise; the
+    discovery document must say the issuer platform.json gives, **a problem when it does not** (every token would be refused: the most common mistake, a slash, a realm), a warning when the
+    document is out of this machine's reach (the issuer is a name; the keys are what a container fetches). On Kubernetes nothing is tried. `plugbricks admin` signs in at the given issuer.
+  - **Tested.** `test/external-oidc.test.ts` (16: the validation, the refusals, the router's file line by line, the services' variables, the gateway, Kubernetes, the lines of `generate`, the admin's
+    issuer, `secrets list`, `doctor` with a probe) and **`test/e2e-oidc-external.test.ts`, real**: a Keycloak and its PostgreSQL started by hand outside the platform, published on the bridge's
+    gateway, its clients made by the brick's own provision script (an API client named `corp-orders-api`, a reader and a writer); a platform whose `keycloak` brick is external, with the example
+    API and the real router. Nothing of the brick runs; the services have the addresses and their client; **no token and a token of another realm of the same Keycloak are 401, the reader reads and
+    is refused a mutation (403, the role read under the client the company named), the writer creates an order recorded under its account**; `doctor` finds the provider and, with the issuer
+    written with a slash, says that every token would be refused. A router audience changed by mutation fails it; 11 mutations of the plan, the checks and `doctor` were caught.
+  - **Not done, said.** A provider other than Keycloak was not tried (Entra ID, Okta): the claims `resource_access.<client>.roles` and `scope` are what the example APIs read, and another provider
+    writes roles and scopes elsewhere (Entra: `roles`, `scp`); a claims mapping in the provider brings them to these, and reading the others natively is a stage of its own. No account
+    of the company is created by plugbricks (a client, a role, a grant). A provider whose keys are behind a certificate that Node does not know needs `network.caCertificates` (D63) for
+    the services, not for the router's own fetch of the keys, which was not tried. A provider outside the platform for the **admin's** sign-in is tried by D64's tests with a fake, not a real one.
 - **Why the provision mode is left.** Creating a role and a database on a managed server asks an administrator's credentials
   that a company seldom gives a tool, and that would have to reach the machine that runs `up` (or a task in the cluster: the
   open question of the proposal). The mode where the DBA prepares them needs none, so no administrator credential passes
   through plugbricks. One bucket per consumer or a shared one is the DBA's choice here, and only matters if provision comes.
-- **Left.** Provision against an external server; `oidc` (the roles and the tokens of D22 are set up in the provider itself).
+- **Left.** Provision against an external server. (`oidc` is stage 2, below.)
   ~~`doctor` checking that the server answers~~: done on 2026-12-05, below.
 - **`doctor` and a server on this machine (2026-12-05).** Writing the check found a gap: on Docker Compose a consumer could not
   reach a server of this machine, since a Linux engine knows `host.docker.internal` only when it is given (checked:

@@ -65,6 +65,7 @@ import {
   type RuntimeDeps,
 } from "./runtime.js";
 import { isStandalone, packageFile, packageText } from "./standalone.js";
+import { externalOidcOf, identityLines } from "./external-oidc.js";
 
 export interface Io {
   cwd: string;
@@ -1052,6 +1053,14 @@ export function main(argv: string[], io: Io): number {
           for (const f of g.files) io.stdout(`  ${f}`);
           if (g.secretsCreated.length)
             io.stdout(`Created ${g.secretsCreated.length} secret(s) in .secrets/: ${g.secretsCreated.join(", ")}`);
+          // An identity provider of the company's (D55): what it must hold, since plugbricks creates nothing in it.
+          if (g.plan.identity) {
+            const project = readProject(root);
+            for (const [brick, entry] of Object.entries(project.platform.bricks)) {
+              const given = externalOidcOf(entry.external);
+              if (given) for (const line of identityLines(brick, given, g.plan.identity)) io.stdout(line);
+            }
+          }
           return 0;
         }
         case "up": {
