@@ -1,5 +1,5 @@
 {
-  "$comment": "Pinned external tools for the Kubernetes end-to-end tests (a throwaway k3d cluster driven by kubectl; see 'images' for the k3s node image). The drivers render their files themselves (decision D5): no Score binary is needed. Every sha256 comes from the official release checksum file named in 'checksums', fetched on 2026-11-16; no binary was downloaded to build this file. A tool is verified against this sha256 BEFORE it is extracted or installed. Platforms: <os>-<arch>, os in linux/darwin/windows, arch in amd64/arm64.",
+  "$comment": "Pinned external tools for the Kubernetes end-to-end tests (a throwaway k3d cluster driven by kubectl; see 'images' for the k3s node image). The drivers render their files themselves (decision D5): no Score binary is needed. Every sha256 comes from the official release checksum file named in 'checksums', fetched on 2026-11-16; no binary was downloaded to build this file. A tool is verified against this sha256 BEFORE it is extracted or installed. Platforms: <os>-<arch>, os in linux/darwin/windows, arch in amd64/arm64. kubectl-oldest is the kubectl of the oldest Kubernetes minor the compatibility matrix tests (D64, stage 2): the same minor as k3s-oldest, within the kubectl skew policy; its sha256 are the .sha256 files of dl.k8s.io, read on 2026-12-08, no binary downloaded.",
   "tools": {
     "k3d": {
       "version": "v5.9.0",
@@ -95,6 +95,54 @@
         }
       }
     },
+    "kubectl-oldest": {
+      "version": "v1.35.11",
+      "checksums": "https://dl.k8s.io/release/v1.35.11/bin/<os>/<arch>/<binary>.sha256",
+      "platforms": {
+        "linux-amd64": {
+          "version": "v1.35.11",
+          "url": "https://dl.k8s.io/release/v1.35.11/bin/linux/amd64/kubectl",
+          "sha256": "eeddea383a302f9a633a292af1d886054c7cf152fb407f827f12bfe286dc46d6",
+          "archive": "none",
+          "binary": "kubectl"
+        },
+        "linux-arm64": {
+          "version": "v1.35.11",
+          "url": "https://dl.k8s.io/release/v1.35.11/bin/linux/arm64/kubectl",
+          "sha256": "e69973a0b8c23412f2f6bba6a91b98579a1787c4d731fb4cb5987ba273763318",
+          "archive": "none",
+          "binary": "kubectl"
+        },
+        "darwin-amd64": {
+          "version": "v1.35.11",
+          "url": "https://dl.k8s.io/release/v1.35.11/bin/darwin/amd64/kubectl",
+          "sha256": "528798e1517180416df80b800ba520c3a33077d9fb7ce8999b75cebd4fc8fd01",
+          "archive": "none",
+          "binary": "kubectl"
+        },
+        "darwin-arm64": {
+          "version": "v1.35.11",
+          "url": "https://dl.k8s.io/release/v1.35.11/bin/darwin/arm64/kubectl",
+          "sha256": "2eb5ac1342e3f5e18b95536e40691940995a9923e72c031b763ff3acbd7107b9",
+          "archive": "none",
+          "binary": "kubectl"
+        },
+        "windows-amd64": {
+          "version": "v1.35.11",
+          "url": "https://dl.k8s.io/release/v1.35.11/bin/windows/amd64/kubectl.exe",
+          "sha256": "5716da856ab16cf7d14a3b3b05582d531e8a324c3f4a21f844fdeb8bfd80b77f",
+          "archive": "none",
+          "binary": "kubectl.exe"
+        },
+        "windows-arm64": {
+          "version": "v1.35.11",
+          "url": "https://dl.k8s.io/release/v1.35.11/bin/windows/arm64/kubectl.exe",
+          "sha256": "dc5bdca6cab70e96964b9d3a528748a86adf37152aba29a68aa578da27d21e1b",
+          "archive": "none",
+          "binary": "kubectl.exe"
+        }
+      }
+    },
     "age": {
       "$comment": "D59: encrypts backups when an environment names recipients (backup.recipients); the end-to-end tests install it. The release publishes no checksum file: every sha256 is the digest GitHub gives for the asset of the v1.3.2 release (published 2026-08-29), read on 2026-12-06. v1.4.0 (2026-12-01) is too recent to pin.",
       "version": "v1.3.2",
@@ -146,12 +194,18 @@
     }
   },
   "images": {
-    "$comment": "Container images the end-to-end tests pull, pinned by digest. The digest is the one the registry returned for the tag on 2026-11-17 (the multi-architecture index, so it works on amd64 and arm64). k3s is the Kubernetes the throwaway cluster runs; its minor version must be within one of the kubectl version above (the kubectl skew policy). The router entry is the Cosmo router that plugbricks renders (decision D9): the multi-architecture index digest, re-read from ghcr.io on 2026-11-17; src/drivers/common.ts holds the same reference and a test keeps them equal. The backup-runner entry is the Node image of a scheduled backup's last step (D59, stage 5), the version of the create templates: the multi-architecture index digest, read from Docker Hub on 2026-12-07; src/drivers/common.ts holds the same reference. The registry entry is the CNCF registry (Distribution) that e2e-compose-core pushes bricks to and pulls them from (D62): the multi-architecture index digest, read from Docker Hub on 2026-12-08.",
+    "$comment": "Container images the end-to-end tests pull, pinned by digest. The digest is the one the registry returned for the tag on 2026-11-17 (the multi-architecture index, so it works on amd64 and arm64). k3s is the Kubernetes the throwaway cluster runs; its minor version must be within one of the kubectl version above (the kubectl skew policy). The router entry is the Cosmo router that plugbricks renders (decision D9): the multi-architecture index digest, re-read from ghcr.io on 2026-11-17; src/drivers/common.ts holds the same reference and a test keeps them equal. The backup-runner entry is the Node image of a scheduled backup's last step (D59, stage 5), the version of the create templates: the multi-architecture index digest, read from Docker Hub on 2026-12-07; src/drivers/common.ts holds the same reference. The registry entry is the CNCF registry (Distribution) that e2e-compose-core pushes bricks to and pulls them from (D62): the multi-architecture index digest, read from Docker Hub on 2026-12-08. k3s-oldest is the oldest of the three Kubernetes minors upstream maintains, which the compatibility matrix tests (D64, stage 2): the multi-architecture index digest, read from Docker Hub on 2026-12-08.",
     "k3s": {
       "repository": "rancher/k3s",
       "tag": "v1.37.2-k3s1",
       "digest": "sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332",
       "reference": "rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332"
+    },
+    "k3s-oldest": {
+      "repository": "rancher/k3s",
+      "tag": "v1.35.11-k3s1",
+      "digest": "sha256:3bbeca94f0c61095d6426f42985d54f0d287bdacb24234041df12533a2ce133e",
+      "reference": "rancher/k3s:v1.35.11-k3s1@sha256:3bbeca94f0c61095d6426f42985d54f0d287bdacb24234041df12533a2ce133e"
     },
     "router": {
       "repository": "ghcr.io/wundergraph/cosmo/router",

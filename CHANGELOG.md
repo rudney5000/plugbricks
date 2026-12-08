@@ -187,6 +187,10 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   error codes and the published schemas with `contract.json` (nothing removed, nothing made required). A deprecated field
   is warned of by every command and reported by `check`, one minor version before the major removes it. Community
   support, written in `SUPPORT.md`: fixes for the latest minor, security fixes for the previous one for 6 months, from 1.0.
+- The compatibility matrix (D64), in the guide and tested in CI: Node 22 (from 22.12.0, the published package), 24 and
+  26; Kubernetes 1.35 to 1.37 (k3s 1.35 with kubectl 1.35 runs the core end-to-end test, beside every test on 1.37);
+  the Docker Engine and Compose of the runner, written in each job's summary. A test keeps the table equal to the CI
+  workflow, `tools.json` and `package.json`. No managed Kubernetes is tested.
 
 ### Leaving
 

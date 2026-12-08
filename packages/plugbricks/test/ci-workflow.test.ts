@@ -40,7 +40,9 @@ describe("the CI workflow", () => {
   });
 
   it("gives each Kubernetes shard a cluster named after itself", () => {
-    expect(workflow).toContain("CLUSTER: pbtest-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}");
+    expect(workflow).toContain(
+      "CLUSTER: pbtest-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}${{ matrix.kubernetes == 'oldest' && '-old' || '' }}",
+    );
   });
 
   it("retries a Kubernetes test once, names the tests that needed it, and retries nothing else", () => {
@@ -55,7 +57,7 @@ describe("the CI workflow", () => {
 
   it("makes the jobs that carry the old names wait for all of their parts, whatever happens to them", () => {
     for (const [job, needs] of [
-      ["ubuntu-latest", "[linux-unit, linux-docker]"],
+      ["ubuntu-latest", "[linux-unit, linux-docker, node, node-minimum]"],
       ["kubernetes", "[k8s]"],
     ]) {
       const block = new RegExp(`^ {2}${job}:\\n(?: {4}.*\\n)+`, "m").exec(workflow)?.[0] ?? "";
