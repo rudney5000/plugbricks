@@ -20,6 +20,8 @@ export interface ObservabilitySettings {
   traces?: boolean;
   /** The router's metrics (default true). */
   metrics?: boolean;
+  /** The admin's audit log, sent as log records to the same collector (default true, D64 stage 4). */
+  audit?: boolean;
   /** The share of requests whose trace is kept, from 0 to 1 (default 1). */
   samplingRate?: number;
 }
@@ -74,7 +76,7 @@ export function checkObservabilitySettings(settings: { observability?: Observabi
       out.push(issue("OBSERVABILITY_ENDPOINT_LOOPBACK", where("otlp/endpoint"), { host: url.hostname }));
     }
   }
-  if (o.traces === false && o.metrics === false) out.push(issue("OBSERVABILITY_NOTHING", where("")));
+  if (o.traces === false && o.metrics === false && o.audit === false) out.push(issue("OBSERVABILITY_NOTHING", where("")));
   return out;
 }
 

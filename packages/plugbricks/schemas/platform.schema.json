@@ -486,6 +486,42 @@
         }
       }
     },
+    "admin": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the admin (plugbricks admin) knows who may do what (D64, stage 4). Read from platform.json as it is: an environment does not change it.",
+      "properties": {
+        "roles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["claim"],
+          "minProperties": 2,
+          "description": "The groups or roles of your identity provider that give each role. Without this block the admin reads the realm roles plugbricks-admin and plugbricks-viewer of the ID token (Keycloak). With it, only the values named here count, compared whole.",
+          "properties": {
+            "claim": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z_][A-Za-z0-9_:-]*(\\.[A-Za-z_][A-Za-z0-9_:-]*)*$",
+              "description": "The claim of the ID token that holds them: groups, roles, or a path such as realm_access.roles. The token is the ID token, not the user info."
+            },
+            "admin": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "description": "The values that give the role of admin: the actions of the admin (add, enable, disable, remove, up). A value gives one role; admin wins when a person holds values of both."
+            },
+            "viewer": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "description": "The values that give the role of viewer: the pages, with no action."
+            }
+          }
+        }
+      }
+    },
     "observability": {
       "type": "object",
       "additionalProperties": false,
@@ -509,6 +545,11 @@
           "type": "boolean",
           "default": true,
           "description": "The router's metrics, over OTLP (default true). Prometheus stays off."
+        },
+        "audit": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send the admin's audit log (D64, stage 4) to the same collector, as log records to <endpoint>/v1/logs. The file .admin/audit.log stays the copy of record, and the export is best effort. false keeps it in the file only."
         },
         "samplingRate": {
           "type": "number",

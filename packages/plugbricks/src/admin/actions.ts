@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { AuditEntry } from "../audit-export.js";
 import type { K8sTarget, Runtime } from "../runtime.js";
 import { isStandalone } from "../standalone.js";
 
@@ -21,6 +22,9 @@ export interface ActionRecord {
   brick?: string;
   source?: string;
   user: string;
+  /** The identity provider's identifier of the person, and the value of their token that gave the role (D64, stage 4). */
+  sub?: string;
+  grant?: string;
   role: "admin" | "viewer";
   state: "running" | "succeeded" | "failed";
   exitCode: number | null;
@@ -34,6 +38,8 @@ export interface Actor {
   name: string;
   sub: string;
   role: "admin" | "viewer";
+  /** The value of the token that gave the role. */
+  grant?: string;
 }
 
 /** The schema's brick name pattern; the admin refuses anything else before running the CLI. */
@@ -102,6 +108,8 @@ export interface RunnerOptions {
   timeoutMs?: number;
   log?: (line: string) => void;
   now?: () => Date;
+  /** Called with every entry written to the audit log (D64, stage 4): it sends it elsewhere, and never throws. */
+  exportAudit?: (entry: AuditEntry) => void;
 }
 
 /**
@@ -135,6 +143,8 @@ export class ActionRunner {
       ...(input.brick !== undefined ? { brick: input.brick } : {}),
       ...(input.source !== undefined ? { source: input.source } : {}),
       user: actor.sub && actor.sub !== actor.name ? `${actor.name} (${actor.sub})` : actor.name,
+      ...(actor.sub ? { sub: actor.sub } : {}),
+      ...(actor.grant !== undefined ? { grant: actor.grant } : {}),
       role: actor.role,
       state: "running",
       exitCode: null,
@@ -246,19 +256,19 @@ export class ActionRunner {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const ignore = join(dir, ".gitignore");
       if (!existsSync(ignore)) writeFileSync(ignore, "*\n", { mode: 0o600 });
-      appendFileSync(
-        join(dir, "audit.log"),
-        `${JSON.stringify({
-          time: this.now().toISOString(),
-          user: record.user,
-          role: record.role,
-          action: record.action,
-          brick: record.brick ?? record.source ?? "",
-          result,
-          details,
-        })}\n`,
-        { mode: 0o600 },
-      );
+      const entry: AuditEntry = {
+        time: this.now().toISOString(),
+        user: record.user,
+        ...(record.sub ? { sub: record.sub } : {}),
+        role: record.role,
+        ...(record.grant !== undefined ? { grant: record.grant } : {}),
+        action: record.action,
+        brick: record.brick ?? record.source ?? "",
+        result,
+        details,
+      };
+      appendFileSync(join(dir, "audit.log"), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      this.o.exportAudit?.(entry);
     } catch (e) {
       this.o.log?.(`admin: cannot write the audit log: ${(e as Error).message}`);
     }

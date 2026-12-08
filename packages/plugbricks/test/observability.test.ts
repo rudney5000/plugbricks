@@ -86,7 +86,9 @@ describe("checkObservabilitySettings", () => {
   });
 
   it("refuses to send nothing", () => {
-    expect(codes(settings({ traces: false, metrics: false }))).toEqual(["OBSERVABILITY_NOTHING"]);
+    // The admin's audit log (D64, stage 4) is the third thing that can be sent: nothing is sent only when all three are off.
+    expect(codes(settings({ traces: false, metrics: false }))).toEqual([]);
+    expect(codes(settings({ traces: false, metrics: false, audit: false }))).toEqual(["OBSERVABILITY_NOTHING"]);
   });
 });
 

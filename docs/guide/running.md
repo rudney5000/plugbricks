@@ -360,8 +360,10 @@ run, which forwards to OpenSearch or to whatever you use ([D58](../decisions.md)
 - The address is one your containers reach: a service name on the platform's network, a host name, or `host.docker.internal`. Not
   `localhost`, which is the container itself. If you also set a proxy ([above](#behind-a-company-proxy)), add the collector to
   `network.proxy.noProxy` when it is inside your network.
-- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. The logs stay the
-  runtime's (`plugbricks logs`).
+- **The admin's audit log** goes to the same collector, as log records to `/v1/logs` ([the admin](./admin.md#for-a-team)); `"audit": false`
+  keeps it in its file only.
+- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. The logs of the services
+  stay the runtime's (`plugbricks logs`).
 
 **On a laptop**, the brick `observability` runs the collector and OpenSearch with its dashboards, so that there is something to send to:
 
