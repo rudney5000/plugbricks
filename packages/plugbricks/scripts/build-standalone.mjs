@@ -44,9 +44,10 @@ const result = await build({
   legalComments: "none",
   logLevel: "warning",
   // The code was written as ES modules, where import.meta.url is the file's own address. In the bundle there is no such file, and
-  // nothing may look for one: the files next to the code are assets (src/standalone.ts). The address is a name that is no file, so that a
+  // nothing may look for one: the files next to the code are assets (src/standalone.ts). The address is a name that is no file (with a drive letter, since
+  // Windows takes no other as a path, and createRequire asks for one), so that a
   // module that asks whether it was started as a program ("is my file process.argv[1]?") answers no.
-  define: { "import.meta.url": JSON.stringify("file:///plugbricks-bundled") },
+  define: { "import.meta.url": JSON.stringify("file:///C:/plugbricks-bundled") },
 });
 
 // ---------- the assets ----------

@@ -183,9 +183,11 @@ describe("the single executable, started with no PATH", () => {
         const check = run(["schema", "check", "hello", "--url", `http://127.0.0.1:${port}/graphql`], dir);
         expect(check.code, check.out + check.err).toBe(0);
         expect(check.out).toMatch(/the schema served at http:\/\/127\.0\.0\.1:\d+\/graphql says what \S*schema\.graphql says/);
-        // doctor asks, in the same kind of child, whether the router's port is free.
+        // doctor reads the Node it needs from the package.json asset; then, where Docker is found (with no PATH, only where it sits in the
+        // system's own folders: not on every runner), it asks in the same kind of child whether the router's port is free.
         const doctor = run(["doctor"], dir);
-        expect(doctor.out).toMatch(/ports 4000 free/);
+        expect(doctor.out).toMatch(/ok\s+Node \S+ \(plugbricks needs >=/);
+        expect(doctor.out).toMatch(/ports 4000 free|the docker command was not found/);
       },
       120_000,
     );
