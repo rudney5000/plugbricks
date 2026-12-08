@@ -1,7 +1,7 @@
 // "plugbricks doctor" (D31): checks what `up` needs and says what to fix, before `up` fails with a Docker or kubectl
 // error. Read-only: it writes nothing, starts nothing, and takes no platform lock; every external call is a query.
 import { imagesOf as planImages } from "./plan-images.js";
-import { verifyImages } from "./trust.js";
+import { verifyImages } from "./trust-check.js";
 import { withoutTrailingSlashes } from "./observability.js";
 import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { spawnSync } from "node:child_process";

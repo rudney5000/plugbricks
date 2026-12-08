@@ -62,7 +62,8 @@ export interface OciManifest {
 export type OciRequest =
   | { op: "push"; tag: string; blobs: { digest: string; size: number; file?: string; text?: string }[]; manifest: string }
   | { op: "pull"; reference: string; layerFile: string }
-  | { op: "tags" };
+  | { op: "tags" }
+  | { op: "attestations"; reference: string };
 
 export type OciOperation = OciRepository & OciRequest;
 
@@ -293,6 +294,130 @@ async function tags(o: OciRepository): Promise<OciTags> {
   return { found: true, tags: out };
 }
 
+/** What BuildKit left in an image's index (D61): the SBOM and the provenance of each image, read, not judged. */
+export interface OciAttestations {
+  /** The digest of the index that was read: the one asked for. */
+  digest: string;
+  /** False when the reference is a single image: it has no attestations. */
+  index: boolean;
+  images: {
+    digest: string;
+    platform: string;
+    attestation?: {
+      digest: string;
+      /** The type of each statement: https://spdx.dev/Document, https://slsa.dev/provenance/v1... */
+      predicateTypes: string[];
+      /** The provenance, when there is one of a form that is read (SLSA v1): what it is of, and where it was built from. */
+      provenance?: { predicateType: string; subjects: string[]; source?: string; revision?: string };
+    };
+  }[];
+}
+
+const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
+const DOCKER_LIST = "application/vnd.docker.distribution.manifest.list.v2+json";
+const DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json";
+/** A provenance of mode=max holds the build's steps: a few hundred kilobytes at most for an image; this is generous, not unbounded. */
+const MAX_PROVENANCE_BYTES = 16 * 1024 * 1024;
+const MAX_ATTESTED = 64;
+
+/** A manifest or a blob of this repository by digest: its bytes must be the digest's, whatever the registry says. */
+async function byDigest(c: Client, o: OciRepository, kind: "manifests" | "blobs", digest: string, accept: string, limit: number) {
+  if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error(`"${digest}" is not a sha256 digest`);
+  const a = await c.call("GET", c.url(path(o, `${kind}/${digest}`)), accept ? { accept } : {}, undefined, limit);
+  if (a.status !== 200) throw failure(`${kind === "manifests" ? "the manifest" : "the blob"} ${o.repository}@${digest}`, a);
+  if (`sha256:${sha256(a.body)}` !== digest) throw new Error(`${o.repository}@${digest}: the registry sent bytes whose digest is another`);
+  return a.body;
+}
+
+function json(body: Buffer, what: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(body.toString("utf8")) as unknown;
+    if (v !== null && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {
+    // Said below.
+  }
+  throw new Error(`${what} is not a JSON object`);
+}
+
+const asArray = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
+const asString = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+const asRecord = (v: unknown): Record<string, unknown> => (v !== null && typeof v === "object" ? (v as Record<string, unknown>) : {});
+
+/** Where BuildKit says the build came from: the `vcs:source` and `vcs:revision` it records in the request of its provenance (SLSA v1). */
+function vcsOf(predicate: unknown): { source?: string; revision?: string } {
+  const request = asRecord(asRecord(asRecord(predicate).buildDefinition).externalParameters).request;
+  const where = [asRecord(asRecord(request).args), asRecord(asRecord(asRecord(asRecord(request).root).request).args)];
+  const find = (key: string) => where.map((a) => asString(a[key])).find((v) => v !== undefined);
+  const source = find("vcs:source");
+  const revision = find("vcs:revision");
+  return { ...(source !== undefined ? { source } : {}), ...(revision !== undefined ? { revision } : {}) };
+}
+
+/**
+ * The attestations of the index at a digest: for each image, the attestation manifest that BuildKit's index points to it with
+ * (`vnd.docker.reference.digest`), the types of its statements, and the provenance read. The SBOM is not downloaded: its type is in the
+ * descriptor, which the digest of the manifest, and so of the index, vouches for. Every byte is checked against its digest.
+ */
+async function attestations(o: OciRepository, r: Extract<OciRequest, { op: "attestations" }>): Promise<OciAttestations> {
+  const c = new Client(o);
+  const body = await byDigest(
+    c,
+    o,
+    "manifests",
+    r.reference,
+    [OCI_INDEX, DOCKER_LIST, OCI_MANIFEST, DOCKER_MANIFEST].join(", "),
+    MAX_MANIFEST_BYTES,
+  );
+  const index = json(body, `the manifest ${r.reference}`);
+  const mediaType = asString(index.mediaType) ?? "";
+  if (mediaType !== OCI_INDEX && mediaType !== DOCKER_LIST) return { digest: r.reference, index: false, images: [] };
+  const entries = asArray(index.manifests).slice(0, MAX_ATTESTED);
+  const attestationOf = new Map<string, string>();
+  for (const e of entries) {
+    const a = asRecord(e.annotations);
+    if (a["vnd.docker.reference.type"] === "attestation-manifest" && asString(a["vnd.docker.reference.digest"]) && asString(e.digest))
+      attestationOf.set(a["vnd.docker.reference.digest"] as string, e.digest as string);
+  }
+  const images: OciAttestations["images"] = [];
+  for (const e of entries) {
+    const digest = asString(e.digest);
+    if (!digest || asRecord(e.annotations)["vnd.docker.reference.type"] === "attestation-manifest") continue;
+    const p = asRecord(e.platform);
+    const platform = [asString(p.os), asString(p.architecture), asString(p.variant)].filter(Boolean).join("/") || "unknown";
+    const image: OciAttestations["images"][number] = { digest, platform };
+    const attestationDigest = attestationOf.get(digest);
+    if (attestationDigest) {
+      const manifest = json(
+        await byDigest(c, o, "manifests", attestationDigest, OCI_MANIFEST, MAX_MANIFEST_BYTES),
+        `the manifest ${attestationDigest}`,
+      );
+      const layers = asArray(manifest.layers);
+      const predicateTypes = layers.map((l) => asString(asRecord(l.annotations)["in-toto.io/predicate-type"]) ?? "unknown");
+      const out: NonNullable<typeof image.attestation> = { digest: attestationDigest, predicateTypes };
+      const at = predicateTypes.findIndex((t) => t.startsWith("https://slsa.dev/provenance/v1"));
+      if (at >= 0) {
+        const layer = layers[at];
+        const size = layer.size;
+        if (typeof size !== "number" || size < 0 || size > MAX_PROVENANCE_BYTES)
+          throw new Error(`the provenance of ${digest} is larger than ${MAX_PROVENANCE_BYTES} bytes`);
+        const statement = json(
+          await byDigest(c, o, "blobs", String(layer.digest), "", MAX_PROVENANCE_BYTES),
+          `the provenance of ${digest}`,
+        );
+        const subjects = asArray(statement.subject).flatMap((s) => {
+          const sha = asString(asRecord(s.digest).sha256);
+          return sha ? [`sha256:${sha}`] : [];
+        });
+        out.provenance = { predicateType: asString(statement.predicateType) ?? "unknown", subjects, ...vcsOf(statement.predicate) };
+      }
+      image.attestation = out;
+    }
+    images.push(image);
+  }
+  return { digest: r.reference, index: true, images };
+}
+
 /** Runs one operation and gives its result. */
 export async function run(o: OciOperation): Promise<unknown> {
   switch (o.op) {
@@ -307,6 +432,8 @@ export async function run(o: OciOperation): Promise<unknown> {
       }
     case "tags":
       return tags(o);
+    case "attestations":
+      return attestations(o, o);
   }
 }
 

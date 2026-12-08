@@ -5,7 +5,8 @@ import { imagesOf } from "./plan-images.js";
 import { planProject } from "./plan.js";
 import { readProject } from "./platform.js";
 import { defaultExec, k8sPlacement, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
-import { verifyImages, type TrustResult, type TrustSettings } from "./trust.js";
+import { verifyImages } from "./trust-check.js";
+import type { TrustResult, TrustSettings } from "./trust.js";
 import { verifyInstalledBricks } from "./brick-oci.js";
 
 export interface VerifyReport {

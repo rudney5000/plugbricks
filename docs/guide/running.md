@@ -547,6 +547,11 @@ npx plugbricks doctor            # the same check, among the others
   included: use it in an environment (`environments/production.json`) where you have signed what you run.
 - **A closed network:** keep the Sigstore trust root in the project (`cosign initialize` writes `trusted_root.json` under `~/.sigstore/root/`; copy it and set `"trustedRoot": "certs/trusted_root.json"`). A
   keyless signature is then checked without reaching Sigstore: only the registry must answer. Renew the file when Sigstore rotates its root.
+- **Attestations.** An image built with BuildKit's `--sbom` and `--provenance` carries an SBOM and a provenance in its index, which the signature covers. A rule can require them:
+  `"attestations": { "sbom": true, "provenance": { "source": "https://github.com/acme/app" } }` asks for an SBOM (SPDX or CycloneDX) for every image of the index, and for a SLSA v1 provenance that is about
+  that image and says the build came from that repository (a `.git` ending is ignored). `"provenance": true` asks for the provenance only. plugbricks reads them in the registry, with the credentials and the
+  authorities it uses for it, **at the digest the signature was verified for**, and only when the signature verifies; an image that is not an index (built without them, or copied by a mirror without them) fails.
+  What this says is what the signer wrote: a workflow that signs what it built and records its repository, not a proof by a builder you trust on its own.
 - The check is of the tag as the registry gives it now. For more, put a digest in the manifest (`image@sha256:...`). With a mirror ([D51](../decisions.md)) the images are the mirrored ones: the mirror must
   serve the signatures.
 - **Bricks of a registry** ([D62](./project.md#bricks-from-a-registry-a-company-s-catalogue)) are checked by the same rules: a rule names the repository (`harbor.example.com/bricks/*`), and the artifact is
@@ -576,7 +581,8 @@ GitHub vouches for it. Each also carries its SBOM (SPDX) and its build provenanc
 
 By hand, the same: `cosign verify --certificate-identity https://github.com/rudney5000/plugbricks/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/rudney5000/plugbricks/orders-api:0.1.1`.
 The SBOM and the provenance of an image published from now on: `docker buildx imagetools inspect <image> --format '{{ json .SBOM }}'` (and `.Provenance`). They are part of the image index that the signature covers.
-The versions published before signing existed (0.1.1) are signed, and have no SBOM or provenance: what was built then cannot be told after the fact.
+The versions published before signing existed (0.1.1) are signed, and have no SBOM or provenance: what was built then cannot be told after the fact, and a rule that requires `attestations` of them fails; the next versions have them, and
+`"attestations": { "sbom": true, "provenance": { "source": "https://github.com/rudney5000/plugbricks" } }` in the rule above checks them.
 
 ## A new version of a brick
 
