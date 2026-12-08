@@ -79,7 +79,7 @@ curl -s -H 'content-type: application/json' -d '{"query":"{ hello }"}' http://12
 
 ## 5. Add a ready-made brick
 
-A new project ships six bricks in `bricks/`: `postgres`, `rabbitmq`, `nats`, `redis`, `seaweedfs` and `observability`.
+A new project ships eight bricks in `bricks/`: `postgres`, `mariadb`, `rabbitmq`, `nats`, `redis`, `seaweedfs`, `mailpit` and `observability`.
 
 ```bash
 npx plugbricks add postgres

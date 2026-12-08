@@ -1,0 +1,28 @@
+{
+  "description": "MariaDB provides mysql and Mailpit provides mail to one consumer: its own database and user, the SMTP address of the inbox, whose pages are published on a web port; MariaDB's server arguments reach both runtimes (D69)",
+  "steps": [
+    {
+      "run": ["init", "--name", "mail-demo"]
+    },
+    {
+      "run": ["add", "examples/mariadb"],
+      "stdout": "Added mariadb 0.1.0"
+    },
+    {
+      "run": ["add", "examples/mailpit"],
+      "stdout": "Added mailpit 0.1.0"
+    },
+    {
+      "run": ["add", "bricks/consumer"],
+      "stdout": "Added consumer 0.1.0"
+    },
+    {
+      "run": ["generate"],
+      "stdout": "Created 2 secret(s) in .secrets/: PB_MARIADB__CONSUMER__CONSUMER_PASSWORD, PB_MARIADB__ROOT_PASSWORD"
+    },
+    {
+      "run": ["generate", "--runtime", "k8s"]
+    }
+  ],
+  "exists": [".secrets/secrets.env"]
+}

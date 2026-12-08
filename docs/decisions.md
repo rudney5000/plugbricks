@@ -3988,6 +3988,38 @@ its features: connected to GraphOS, with the team's own `APOLLO_KEY`, given as a
   the split: the router does not reach the Docker bridge's gateway from the platform's network (probably a firewall rule of
   the machine); it passes in CI.
 
+## D69. MariaDB and Mailpit: the `mysql` and `mail` capabilities
+
+- **Status:** accepted and implemented (2026-12-08). The two bricks that section 7 of the roadmap left (chantier 12). Owner's answers: the recommendations.
+- **Context:** a team that is not on PostgreSQL needs a MySQL-family database, and every service that sends mail needs a place to send it that delivers nothing. Both are small
+  bricks on the model of D41, with the same questions to settle: which capability, what a consumer receives, what is published.
+- **Decision.**
+  - **`mariadb` provides `mysql`, not `database`.** `add orders-api` proposes the providers of `database`, and an API written for PostgreSQL would be offered a server it cannot use; a platform with
+    one provider per capability could not also run PostgreSQL. `rabbitmq` and `nats` share `queue` with different variables, which is a choice of broker; PostgreSQL and MariaDB are a choice of
+    protocol, which a consumer's code makes. The consumer gets `MYSQL_URL` (`mysql://<name>:<password>@<host>:3306/<name>`).
+  - **MariaDB 11.8** (`mariadb:11.8.10`, a long-term support release; GPL-2.0, which the platform pulls and does not distribute), started with `--skip-name-resolve` and `--local-infile=0`. The
+    administrator's password comes from the environment on the first start only and is then kept in the volume, as PostgreSQL's: **`rotation` is a command** (`ALTER USER` on every `root`
+    account in one session, since the first changed would close the door on the next), and `secrets rotate` runs it. The provision task creates, per consumer and idempotently, the database and a user
+    `'<name>'@'%'` with `ALL PRIVILEGES` on that database only, and sets its password to the current secret. A name is refused if it is not lower-case letters, digits and dashes (a `_` or a `%` is a
+    pattern in a `GRANT`), the password is quoted for SQL, and nothing is dropped. `backup` and `restore` (D59) are `mariadb-dump --single-transaction --routines --triggers --events` and `mariadb`.
+  - **`mailpit` provides `mail`** (`axllent/mailpit:v1.34.1`, MIT): a server that keeps what it receives. A service gets `SMTP_HOST`, `SMTP_PORT` (1025) and `SMTP_URL`, with no sign-in, on the platform's network
+    only. The inbox's page is the brick's `web` service (D17), published on `127.0.0.1:<webPort>` like Keycloak's console, and nothing else is. The messages are kept in memory (no volume: a restart
+    empties the inbox), all services share one inbox, and `MP_DISABLE_VERSION_CHECK` is on so that the server asks no one for news. The SMTP port is an `extraPorts` of the service whose main port is the
+    page's, so that a Service on Kubernetes has both.
+  - **Both ship in a new project's `bricks/`** (D25), next to `redis` and `seaweedfs`.
+- **Tested.** `test/manifest.test.ts` (the shape of both manifests, and that the provision script refuses a name that is not a brick's before it connects); the golden scenario `generate-mail-mysql`
+  (Compose and Kubernetes files); `e2e-compose-capabilities` with two consumers and **real** servers: each one writes and reads its own table; sees only its own database; is refused the other's
+  data, `mysql.global_priv`, `CREATE DATABASE`, `CREATE USER`, `GRANT`, `INTO OUTFILE`, `SET GLOBAL`, and root with its own password; a server asks for a password; the same after a second `up`, after a restart of the
+  server alone, and after a rotation of the administrator's and of a consumer's password; a `backup`, a row added after it, and the `restore` that brings the first state back. A message is sent with the
+  injected variables, and read from the inbox's API on the web port, which is the only thing published. `e2e-k8s-core` (k3s v1.37.2): the same isolation, the mail sent and read inside the cluster, and the data
+  after `down` and `up`. By hand, a password with a quote, a backslash and a double quote through the provision script and the rotation. A capture of each server's traffic for 75 s (a DNS lookup made on purpose
+  was seen, so the capture sees names) showed nothing leave: no name looked up, only the bridge's own ARP and mDNS.
+- **Not tested.** `arm64`. A large volume of data. An upgrade of the MariaDB image over existing data. A client that requires TLS with a verified certificate (the server's own is self-signed). The scheduled
+  backup on Kubernetes (D59, stage 5) with this brick.
+- **Limits.** The `mariadb` client prints a warning on every connection with a consumer's account, because the server's authentication plugin cannot protect against a server that is not the right one:
+  application libraries do not print it. Regenerating every secret over an existing volume does not change the administrator's password in it: use `secrets rotate`, as for PostgreSQL. A consumer's user and
+  database stay when it is removed, like a PostgreSQL role. Mailpit has no per-service inbox and no sign-in: anyone on the machine reads the web port; it is for development.
+
 ## Already applied (milestone 2)
 
 Points 1 to 3 of experiment D are in the manifest schema:

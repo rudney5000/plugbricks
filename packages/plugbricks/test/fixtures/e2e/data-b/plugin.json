@@ -1,0 +1,22 @@
+{
+  "name": "data-b",
+  "version": "0.1.0",
+  "description": "End-to-end test consumer of the mysql capability (D69): an idle service with the mariadb client. (data-b)",
+  "services": [
+    {
+      "name": "cli",
+      "image": "mariadb:11.8.10",
+      "port": 9000,
+      "args": [
+        "sleep",
+        "infinity"
+      ]
+    }
+  ],
+  "requires": {
+    "mysql": {
+      "wait": "healthy",
+      "timeoutSeconds": 180
+    }
+  }
+}
