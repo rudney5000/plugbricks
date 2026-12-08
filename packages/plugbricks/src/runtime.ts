@@ -439,7 +439,7 @@ function k8sWaits(
 ): { init: string; consumer: string; capability: string; provider: string; timeoutSeconds: number }[] {
   if (plan.router?.name === name) {
     const auth = plan.router.auth;
-    return auth
+    return auth?.wait
       ? [
           {
             init: initContainerName("wait", "oidc"),
@@ -697,7 +697,8 @@ function composeWaitTimeout(plan: Plan): number {
   const services = plan.services.map((s) => rolloutTimeout(plan, s.name));
   // The router starts only once its oidc provider is healthy (D19): its chain is the provider's, then its own start.
   const auth = plan.router?.auth;
-  const provider = auth && plan.services.some((s) => s.name === auth.service) ? rolloutTimeout(plan, auth.service) : 0;
+  const provider =
+    auth?.service !== undefined && plan.services.some((s) => s.name === auth.service) ? rolloutTimeout(plan, auth.service) : 0;
   const router = plan.router ? provider + 300 : 0;
   return Math.max(0, router, ...services);
 }
@@ -705,7 +706,7 @@ function composeWaitTimeout(plan: Plan): number {
 /** How long `up` waits for one Deployment: its own wait timeouts, plus time to pull images and start. */
 function rolloutTimeout(plan: Plan, service: string): number {
   // The router: time to pull its image and start, plus its wait for the oidc provider when it checks tokens (D19).
-  if (plan.router?.name === service) return 300 + (plan.router.auth?.wait.timeoutSeconds ?? 0);
+  if (plan.router?.name === service) return 300 + (plan.router.auth?.wait?.timeoutSeconds ?? 0);
   const s = plan.services.find((x) => x.name === service)!;
   const waits = plan.requirements.filter((r) => r.consumer === s.brick && r.wait).reduce((n, r) => n + r.wait!.timeoutSeconds, 0);
   return waits + 300;

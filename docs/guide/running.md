@@ -411,8 +411,49 @@ npx plugbricks up --runtime k8s --context my-cluster --env production
   `host.docker.internal` as the gateway of Docker's bridge. On Kubernetes it tries nothing, since the cluster's names are not
   your machine's, and it does not read the Secret your company creates. It leaves the brick's images out, and
   `status --runtime` shows the brick as served by a system of your own.
-- A brick that serves a subgraph or web pages, or provides `oidc`, cannot be external. Left for later: plugbricks creating the
-  role and the database itself, and an identity provider of your own.
+- A brick that serves a subgraph or web pages cannot be external, except one that provides `oidc` (below). Left for later:
+  plugbricks creating the role and the database itself.
+
+## An identity provider that your company runs
+
+The `keycloak` brick runs a Keycloak for a laptop. In a company, the identity provider is already there (Keycloak, Entra ID, Okta, or any
+OpenID Connect provider), and the tokens come from it ([D55](../decisions.md)). Keep the brick installed, say it is served elsewhere, and
+say where its tokens come from (in an [environment](#one-platform-several-environments), so that development keeps its container):
+
+```json
+{
+  "bricks": {
+    "keycloak": {
+      "external": {
+        "oidc": {
+          "issuer": "https://idp.corp.example/realms/corp",
+          "jwksUrl": "https://idp.corp.example/realms/corp/protocol/openid-connect/certs",
+          "audience": "plugbricks-router",
+          "tokenUrl": "https://idp.corp.example/realms/corp/protocol/openid-connect/token"
+        }
+      }
+    }
+  }
+}
+```
+
+- **These four are addresses and a name, not secrets**: the router reads them when its configuration is written. `issuer` is the `iss` of the
+  tokens, written as the provider writes it (it is compared as it is: a trailing `/` counts). `jwksUrl` and `tokenUrl` are fetched from
+  containers, so not `localhost` (`host.docker.internal` for a provider on your machine). `audience` is what the router requires in `aud`.
+- **Each service that requires `oidc` is given the same variables as before** (`OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE`,
+  `OIDC_TOKEN_URL`), **plus its own client**, which you give: `plugbricks secrets list` names `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`
+  of each (`PB_KEYCLOAK__ORDERS_API__OIDC_CLIENT_ID`...). The client id is whatever your provider calls it: the roles of the API are read
+  under it.
+- **Nothing is created in your provider**: no administrator account of yours passes through plugbricks. `generate` and `doctor` say what it
+  must hold: for each service, a client, the roles its API asks of a token, the roles of the APIs it calls that its account must hold, and
+  the scopes of the protected fields it reads ([D22](../decisions.md)). Create them with your own tools. With Keycloak, the brick's
+  script `provision/create-client.sh` does it (it is what `up` runs for the brick); the test of this feature uses it that way.
+- **The router waits for nothing of yours**: it fetches the keys when it starts and stops if it cannot, and the platform starts it
+  again. `doctor` reads the keys and the provider's discovery document from this machine on Docker Compose and refuses an issuer that is
+  not the one the provider says (every token would be refused); on Kubernetes it tries nothing.
+- `plugbricks admin` signs in at that issuer when `--issuer` is not given. Behind a proxy, add the provider to `network.noProxy`.
+- What the roles are made of is the provider's business: a token must carry the roles under `resource_access.<client id>.roles` (what Keycloak
+  writes), and the scopes in `scope`. Entra ID and Okta write them elsewhere; map them to these claims in the provider (a claims mapping).
 
 ## Clients outside this machine: TLS and an entry point
 

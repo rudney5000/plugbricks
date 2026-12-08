@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dependencyScopes } from "./authorization.js";
+import { externalOidcOf, OIDC_GIVEN, type ExternalOidc, type IdentityNeed } from "./external-oidc.js";
 import { buildRouterConfigFile, type SubgraphInput } from "./federation.js";
 import { BACKUP_RUNNER_IMAGE, ROUTER_IMAGE, ROUTER_NAME } from "./drivers/common.js";
 import { issue, type Issue } from "./issues.js";
@@ -296,10 +297,15 @@ function webPortMissing(brick: string, m: BrickManifest | undefined, use: string
 /** The token check of the router (D19), and how it waits for its provider. */
 export interface PlanRouterAuth {
   provider: string;
-  /** Runtime name of the provider's service, which the router waits for. */
-  service: string;
-  /** The provider's service has a healthcheck: Compose can wait until it is healthy. */
-  healthy: boolean;
+  /**
+   * An identity provider of the company's (D55): no service of ours to wait for, and its keys are fetched where the company says. The
+   * router fails to start while they cannot be read, and the platform's restart policy starts it again; `doctor` says it before.
+   */
+  external?: true;
+  /** Runtime name of the provider's service, which the router waits for. Absent for an external provider. */
+  service?: string;
+  /** The provider's service has a healthcheck: Compose can wait until it is healthy. Absent for an external provider. */
+  healthy?: boolean;
   /** The provider's web origin plus its issuerPath: the issuer its tokens carry (D18). */
   issuer: string;
   /** The keys, fetched inside the platform: the provider's service plus its jwksPath. */
@@ -309,8 +315,8 @@ export interface PlanRouterAuth {
   yaml: string;
   /** sha256 of `yaml`: on the container and the pod, so that a change recreates the router. */
   yamlSha256: string;
-  /** The provider's ready command, run before the router on Kubernetes (the router cannot start without the keys). */
-  wait: { image: string; exec: string[]; intervalSeconds: number; timeoutSeconds: number };
+  /** The provider's ready command, run before the router on Kubernetes (the router cannot start without the keys). Absent for an external provider. */
+  wait?: { image: string; exec: string[]; intervalSeconds: number; timeoutSeconds: number };
 }
 
 /**
@@ -323,6 +329,9 @@ export interface PlanAuthorization {
   mutations?: string;
   grants: string[];
 }
+
+/** The settings of the bricks whose oidc is served by the company's own provider, by brick (D55). */
+export type ExternalOidcSettings = Readonly<Record<string, ExternalOidc>>;
 
 /** An ExternalSecret (external-secrets.io/v1) of the plan, its defaults applied (D54, stage 2). */
 export interface PlanExternalSecret {
@@ -356,6 +365,11 @@ export interface Plan {
   externalSecret?: PlanExternalSecret;
   services: PlanService[];
   authorization: PlanAuthorization[];
+  /**
+   * With an identity provider of the company's (D55): for each service that is a client of it, what the provider must hold for the
+   * tokens to work. plugbricks creates none of it; `generate` and `doctor` print it. Absent without such a provider.
+   */
+  identity?: IdentityNeed[];
   router?: PlanRouter;
   requirements: PlanRequirement[];
   scripts: PlanScripts[];
@@ -582,6 +596,8 @@ export function buildPlan(
   placement: { namespace?: string; prefix?: string } = {},
   /** Bricks whose capabilities are served by a system of the company's, not run here (D55): no service, task or wait. */
   externals: ReadonlySet<string> = new Set(),
+  /** Where the tokens of an external identity provider come from (D55), by brick. */
+  externalOidc: ExternalOidcSettings = {},
 ): Plan {
   const P = placement.prefix ?? "";
   const names = new Names();
@@ -614,6 +630,7 @@ export function buildPlan(
   const scripts = new Map<string, PlanScripts>();
   const volumes: PlanVolume[] = [];
   const authorization: PlanAuthorization[] = [];
+  const identity: IdentityNeed[] = [];
 
   /**
    * The provider of each requirement of a brick. An optional one (D19) records none: it is wired to the brick that
@@ -650,17 +667,26 @@ export function buildPlan(
   for (const brick of [...externals].sort()) {
     const m = manifests.get(brick);
     if (!m) continue;
+    const providesOidc = Object.hasOwn(m.provides ?? {}, "oidc");
+    // The pages of an identity provider are the company's own (its console), so a brick that provides oidc may serve some.
     const reason =
       Object.keys(m.provides ?? {}).length === 0
         ? "it provides no capability, so there is nothing for a company's system to serve"
         : m.subgraph
           ? "it serves a subgraph (a subgraph that runs elsewhere is declared in its manifest, D33)"
-          : m.web
+          : m.web && !providesOidc
             ? "it serves web pages"
-            : Object.hasOwn(m.provides ?? {}, "oidc")
-              ? 'it provides "oidc", whose roles and tokens plugbricks sets up in the provider itself (not supported yet)'
-              : undefined;
+            : undefined;
     if (reason) notExternal.push(issue("EXTERNAL_NOT_SUPPORTED", "", { brick, reason }));
+    else if (providesOidc && externalOidc[brick] === undefined) notExternal.push(issue("EXTERNAL_OIDC_MISSING", "", { brick }));
+    else if (!providesOidc && externalOidc[brick] !== undefined) {
+      notExternal.push(
+        issue("EXTERNAL_OIDC_INVALID", `platform.json#/bricks/${brick}/external/oidc`, {
+          brick,
+          reason: 'the brick does not provide "oidc"',
+        }),
+      );
+    }
   }
   if (notExternal.length) throw new PlugbricksError(notExternal);
 
@@ -699,9 +725,18 @@ export function buildPlan(
       if (externals.has(provider)) {
         // Served elsewhere (D55): every variable the provider would inject is given whole, as a secret of the company's,
         // under the name of the variable. No address to build, no role or database to create, nothing to wait for.
+        // Of an identity provider, the issuer, the keys, the audience and the token address are given in platform.json: addresses, which
+        // the router needs when its configuration is written, and every service reads the same. The id and the secret of its client are
+        // the company's, as any other variable.
+        const given = cap === "oidc" ? externalOidc[provider] : undefined;
         for (const k of Object.keys(p.inject)) {
-          injected[k] = [{ secret: useSecret(consumerSecretEnv(provider, brick, k), `${provider}/${brick}/${k}`, true) }];
+          const field = given !== undefined && Object.hasOwn(OIDC_GIVEN, k) ? OIDC_GIVEN[k] : undefined;
+          injected[k] =
+            field !== undefined
+              ? [given![field]]
+              : [{ secret: useSecret(consumerSecretEnv(provider, brick, k), `${provider}/${brick}/${k}`, true) }];
         }
+        if (given !== undefined) identity.push({ brick, roles: roles?.defined ?? [], grants: roles?.granted ?? [], scopes });
         continue;
       }
       const providerSvc = pm.services.find((s) => s.name === p.service)!;
@@ -860,7 +895,7 @@ export function buildPlan(
   for (const v of reservedVolumes) {
     names.add("volume", P + volumeName(v), `${v.brick}/${v.service}/${v.name}`, `volume of disabled ${v.brick}`, false);
   }
-  const planRouter = router ? buildRouter(manifests, services, router, names, webPorts, P) : undefined;
+  const planRouter = router ? buildRouter(manifests, services, router, names, webPorts, P, externalOidc) : undefined;
   if (names.issues.length) throw new PlugbricksError(names.issues);
 
   return {
@@ -869,6 +904,7 @@ export function buildPlan(
     namePrefix: P,
     services: services.sort((a, b) => a.name.localeCompare(b.name)),
     authorization: authorization.sort((a, b) => a.brick.localeCompare(b.brick)),
+    ...(identity.length ? { identity: identity.sort((a, b) => a.brick.localeCompare(b.brick)) } : {}),
     ...(planRouter ? { router: planRouter } : {}),
     requirements: requirements.sort((a, b) => a.consumer.localeCompare(b.consumer) || a.capability.localeCompare(b.capability)),
     scripts: [...scripts.values()].sort((a, b) => a.name.localeCompare(b.name)),
@@ -919,6 +955,7 @@ function buildRouter(
   names: Names,
   webPorts: Record<string, number>,
   prefix: string,
+  externalOidc: ExternalOidcSettings,
 ): PlanRouter | undefined {
   const inputs: SubgraphInput[] = [];
   const subgraphs: PlanRouter["subgraphs"] = [];
@@ -965,7 +1002,7 @@ function buildRouter(
   if (!built.ok) throw new PlugbricksError(built.issues);
   // The token goes to the platform's own subgraphs, and to an external one only when its manifest asks (D33).
   const withToken = inputs.map((i) => i.brick).filter((b) => external.every((e) => e.brick !== b || e.forwardAuthorization));
-  const auth = routerAuth(manifests, services, webPorts, { withToken, all: withToken.length === inputs.length });
+  const auth = routerAuth(manifests, services, webPorts, { withToken, all: withToken.length === inputs.length }, externalOidc);
   return {
     name: prefix + ROUTER_NAME,
     image: ROUTER_IMAGE,
@@ -975,7 +1012,10 @@ function buildRouter(
     configSha256: createHash("sha256").update(built.json).digest("hex"),
     subgraphs: subgraphs.sort((a, b) => a.service.localeCompare(b.service)),
     external: external.sort((a, b) => a.brick.localeCompare(b.brick)),
-    hostGateway: external.some((e) => new URL(e.url).hostname === "host.docker.internal"),
+    hostGateway:
+      external.some((e) => new URL(e.url).hostname === "host.docker.internal") ||
+      // An identity provider on this machine (D55): the router fetches its keys at that name.
+      (auth?.external === true && new URL(auth.jwksUrl).hostname === "host.docker.internal"),
     allowedOrigins: allowedOrigins(router.port, services),
     ...(auth ? { auth, file: { yaml: auth.yaml, sha256: auth.yamlSha256 } } : {}),
   };
@@ -991,6 +1031,9 @@ const oidcIssuer = (webPort: number, issuerPath: string) => `http://127.0.0.1:${
 export function platformOidcIssuer(project: Project): { brick: string; issuer: string } | undefined {
   for (const [brick, m] of loadInstalledBricks(project)) {
     if (!isBrickEnabled(project.platform, brick) || !m.oidc || !m.provides?.oidc) continue;
+    // The company's own provider (D55): the issuer it gave.
+    const given = externalOidcOf(project.platform.bricks[brick]?.external);
+    if (given !== undefined) return { brick, issuer: given.issuer };
     const webPort = Object.hasOwn(project.platform.bricks, brick) ? project.platform.bricks[brick].webPort : undefined;
     if (webPort !== undefined) return { brick, issuer: oidcIssuer(webPort, m.oidc.issuerPath) };
   }
@@ -1006,10 +1049,44 @@ function routerAuth(
   services: PlanService[],
   webPorts: Record<string, number>,
   token: { withToken: string[]; all: boolean },
+  externalOidc: ExternalOidcSettings,
 ): PlanRouterAuth | undefined {
   const found = [...manifests].find(([, m]) => m.oidc !== undefined && m.provides?.oidc !== undefined);
   if (!found) return undefined;
   const [provider, m] = found;
+  const given = externalOidc[provider];
+  // The router's headers for the token, the same whoever issues it.
+  const headers = token.all
+    ? { headers: { all: { request: [{ op: "propagate", named: "Authorization" }] } } }
+    : token.withToken.length
+      ? {
+          headers: {
+            subgraphs: Object.fromEntries(
+              [...token.withToken].sort().map((b) => [b, { request: [{ op: "propagate", named: "Authorization" }] }]),
+            ),
+          },
+        }
+      : {};
+  if (given !== undefined) {
+    // An identity provider of the company's (D55): its issuer, keys and audience are what platform.json says; nothing of ours to wait for.
+    const yaml = toYaml({
+      version: "1",
+      authentication: {
+        jwt: { jwks: [{ url: given.jwksUrl, issuers: [given.issuer], audiences: [given.audience], algorithms: ["RS256"] }] },
+      },
+      authorization: { require_authentication: true },
+      ...headers,
+    });
+    return {
+      provider,
+      external: true,
+      issuer: given.issuer,
+      jwksUrl: given.jwksUrl,
+      audience: given.audience,
+      yaml,
+      yamlSha256: createHash("sha256").update(yaml).digest("hex"),
+    };
+  }
   if (webPorts[provider] === undefined) {
     throw new PlugbricksError([webPortMissing(provider, m, "the router checks the tokens of its issuer, which is its web origin (D19)")]);
   }
@@ -1024,17 +1101,7 @@ function routerAuth(
     authorization: { require_authentication: true },
     // The token goes on to the subgraphs, which check it themselves (D20): by default the router passes nothing on.
     // One rule for all, unless an external subgraph is left out (D33): then one rule per subgraph that gets it.
-    ...(token.all
-      ? { headers: { all: { request: [{ op: "propagate", named: "Authorization" }] } } }
-      : token.withToken.length
-        ? {
-            headers: {
-              subgraphs: Object.fromEntries(
-                [...token.withToken].sort().map((b) => [b, { request: [{ op: "propagate", named: "Authorization" }] }]),
-              ),
-            },
-          }
-        : {}),
+    ...headers,
   });
   return {
     provider,
@@ -1102,6 +1169,12 @@ export function planProject(project: Project, placement: { namespace?: string; p
     ),
     placement,
     externals,
+    Object.fromEntries(
+      [...externals].flatMap((b) => {
+        const given = externalOidcOf(project.platform.bricks[b].external);
+        return given !== undefined ? [[b, given]] : [];
+      }),
+    ),
   );
   // The mirror, the router's image and the registries' credentials (D51), then the proxy and the authorities (D63).
   // Then how clients reach the router (D56), and what Kubernetes gives each pod (D57).

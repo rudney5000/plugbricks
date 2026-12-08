@@ -349,7 +349,10 @@ export function networkPolicies(plan: Plan): Yaml[] {
   if (plan.router) {
     // The router calls its subgraphs and reads the identity provider's keys; an external subgraph is one of the ranges.
     const called = [
-      ...new Set([...plan.router.subgraphs.map((g) => g.service), ...(plan.router.auth ? [plan.router.auth.service] : [])]),
+      ...new Set([
+        ...plan.router.subgraphs.map((g) => g.service),
+        ...(plan.router.auth?.service !== undefined ? [plan.router.auth.service] : []),
+      ]),
     ].sort();
     docs.push(
       policy(
@@ -515,10 +518,10 @@ function routerDocs(r: PlanRouter, plan: Plan): Yaml[] {
           spec: {
             ...scheduling(plan),
             securityContext: { seccompProfile: { type: "RuntimeDefault" } },
-            imagePullSecrets: imagePullSecrets([r.image, ...(r.auth ? [r.auth.wait.image] : [])], plan),
+            imagePullSecrets: imagePullSecrets([r.image, ...(r.auth?.wait ? [r.auth.wait.image] : [])], plan),
             // The router cannot start without its oidc provider's keys (D19): wait for the provider first, with its
             // ready command in its own image, as a consumer of the capability would.
-            initContainers: r.auth
+            initContainers: r.auth?.wait
               ? [
                   {
                     name: initContainerName("wait", "oidc"),

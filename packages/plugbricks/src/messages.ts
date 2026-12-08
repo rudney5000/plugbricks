@@ -89,6 +89,9 @@ export const MESSAGES = {
   OBSERVABILITY_NOTHING:
     "observability: traces, metrics and audit are all false, so nothing would be sent; remove the field, or leave one of them on",
   ADMIN_ROLES_INVALID: "admin.roles: {reason}",
+  EXTERNAL_OIDC_INVALID: "bricks.{brick}.external.oidc: {reason}",
+  EXTERNAL_OIDC_MISSING:
+    'the brick "{brick}" provides "oidc" and is served elsewhere (D55): give where its tokens come from in bricks.{brick}.external.oidc (issuer, jwksUrl, audience, tokenUrl) in platform.json',
   UPGRADE_VERSION_NOT_NEWER:
     'the brick "{name}" at {version} is not newer than the installed {installed}: an upgrade raises "version" (semver) in its plugin.json',
   UPGRADE_CAPABILITY_DROPPED:

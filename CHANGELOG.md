@@ -132,6 +132,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   (D55).
   On Docker Compose those consumers are given `host.docker.internal`, for a server on the machine itself, and `doctor` checks
   each address given (a `localhost` refused; the server tried from this machine, by host and port only) (D55).
+- An identity provider that the company runs (Keycloak, Entra ID, Okta, any OpenID Connect one): `bricks.keycloak.external.oidc` gives its issuer, keys, audience and token address,
+  and the brick runs nothing. The router checks its tokens, each service gets those addresses and its own client (a secret you give), and `generate` and `doctor` say what the provider
+  must hold and whether it answers and names the issuer you wrote (D55).
 - The router in front of clients: on Kubernetes, `router.gateway` attaches it to the company's Gateway with an `HTTPRoute`
   (`/graphql` only, for one host name), applied and taken away by `up`, deleted by `down`, checked by `doctor`; on Docker
   Compose, `router.tls` makes it serve HTTPS only with a certificate and key of the project (read in place, the router running

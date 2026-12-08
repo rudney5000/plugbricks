@@ -123,6 +123,9 @@ npx plugbricks up        # returns once the realm answers: about 2 minutes the f
 Its console is at `http://127.0.0.1:<webPort>/admin/` (user `admin`, password `PB_KEYCLOAK__ADMIN_PASSWORD` in
 `.secrets/secrets.env`).
 
+In a company the provider is usually its own (Keycloak, Entra ID, Okta...): [say where its tokens come from](./running.md#an-identity-provider-that-your-company-runs)
+and the brick runs nothing.
+
 Once a brick provides `oidc`:
 
 - the router refuses a request without a valid token of this provider, and passes the token on to the subgraphs;
