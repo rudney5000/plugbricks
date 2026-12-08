@@ -4,6 +4,7 @@
     "ADD_NOT_CONFIRMED",
     "ADMIN_OIDC_ISSUER_INVALID",
     "ADMIN_OIDC_NOT_CONFIGURED",
+    "ADMIN_ROLES_INVALID",
     "ADMIN_UI_MISSING",
     "AUTHORIZATION_BYPASS",
     "AUTHORIZATION_WITHOUT_OIDC",
@@ -416,6 +417,13 @@
     "platform.schema.json": {
       "paths": [
         "/$schema",
+        "/admin",
+        "/admin/roles",
+        "/admin/roles/admin",
+        "/admin/roles/admin/[]",
+        "/admin/roles/claim",
+        "/admin/roles/viewer",
+        "/admin/roles/viewer/[]",
         "/backup",
         "/backup/folder",
         "/backup/keep",
@@ -515,6 +523,7 @@
         "/network/proxy/noProxy",
         "/network/proxy/noProxy/[]",
         "/observability",
+        "/observability/audit",
         "/observability/metrics",
         "/observability/otlp",
         "/observability/otlp/endpoint",
@@ -551,6 +560,7 @@
         "/router/tls/key"
       ],
       "required": [
+        "/admin/roles/claim",
         "/backup/objectStorage/bucket",
         "/backup/objectStorage/endpoint",
         "/bricks",

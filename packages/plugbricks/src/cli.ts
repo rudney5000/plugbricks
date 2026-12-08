@@ -990,7 +990,18 @@ export function main(argv: string[], io: Io): number {
               : resolve(io.cwd, values["ui-dir"]);
           if (!existsSync(join(uiDir, "index.html"))) throw new PlugbricksError([issue("ADMIN_UI_MISSING", "", { dir: uiDir })]);
           // Read-only: statusRuntime is bounded and never mutates; the server only serves the project.
-          readProject(root);
+          const project = readProject(root);
+          // Who may do what (D64, stage 4), and where the audit log goes besides its file: both are platform.json's.
+          const roles = project.platform.admin?.roles;
+          const collector = project.platform.observability;
+          const endpoint = collector?.otlp?.endpoint;
+          const auditExport =
+            endpoint !== undefined && collector?.audit !== false
+              ? { target: { endpoint, platform: project.platform.name }, version: version() }
+              : undefined;
+          if (roles && !dev) io.stdout(`admin: roles from the "${roles.claim}" claim of the ID token (platform.json admin.roles)`);
+          if (auditExport)
+            io.stdout(`admin: the audit log is also sent to ${endpoint?.replace(/\/+$/, "")}/v1/logs (platform.json observability)`);
           const s = startAdmin({
             root,
             runtime,
@@ -1002,6 +1013,8 @@ export function main(argv: string[], io: Io): number {
             issuer,
             clientId: values["client-id"],
             clientSecret,
+            ...(roles ? { roles } : {}),
+            ...(auditExport ? { auditExport } : {}),
             log: (line) => io.stdout(line),
           });
           s.ready.catch((e: unknown) => {

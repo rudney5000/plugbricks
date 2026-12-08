@@ -4,6 +4,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, resolve, sep } from "node:path";
 import type { Configuration } from "openid-client";
 import { ActionRunner, validateAction } from "./actions.js";
+import { roleOf, type AdminRoleSettings } from "../admin-settings.js";
+import { AuditExporter, type AuditTarget } from "../audit-export.js";
 import { issue, type Issue } from "../issues.js";
 import { SEVERITY } from "../live.js";
 import { platformStatus, PlugbricksError, readProject, removeRefusals } from "../platform.js";
@@ -28,6 +30,10 @@ export interface AdminOptions {
   issuer?: string;
   clientId?: string;
   clientSecret?: string;
+  /** Which groups or roles of the ID token give which role (platform.json's admin.roles); without it, the realm roles plugbricks-admin and plugbricks-viewer. */
+  roles?: AdminRoleSettings;
+  /** Where the audit log is sent besides the file: the collector of platform.json's observability (D64, stage 4). */
+  auditExport?: { target: AuditTarget; version: string; fetch?: typeof fetch };
   log?: (line: string) => void;
   /** Clock, in milliseconds; tests move it to expire sessions. */
   now?: () => number;
@@ -42,6 +48,8 @@ export interface AdminServer {
 
 interface Session {
   role: "admin" | "viewer";
+  /** The value of the token that gave the role. */
+  grant?: string;
   name: string;
   sub: string;
   /** Milliseconds since the epoch; the session is refused from then on, whatever the cookie says. */
@@ -122,12 +130,6 @@ function cookies(req: IncomingMessage): Record<string, string> {
   return out;
 }
 
-function rolesOf(claims: Record<string, unknown>): string[] {
-  const realm = claims.realm_access as { roles?: unknown } | undefined;
-  const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
-  return [...list(realm?.roles), ...list(claims.roles)];
-}
-
 /**
  * The issuer must use https; plain http is accepted only on the loopback address (a local identity
  * provider in development or in the tests). Returns whether http is in use.
@@ -149,8 +151,16 @@ export function startAdmin(o: AdminOptions): AdminServer {
   const insecureIssuer = !o.dev && o.issuer !== undefined ? checkIssuer(o.issuer) : false;
   const sessions = new Map<string, Session>();
   const pending = new Map<string, Pending>();
+  const exporter = o.auditExport
+    ? new AuditExporter(o.auditExport.target, {
+        version: o.auditExport.version,
+        log: o.log,
+        ...(o.auditExport.fetch ? { fetch: o.auditExport.fetch } : {}),
+      })
+    : undefined;
   const actions = new ActionRunner({
     root: o.root,
+    exportAudit: exporter ? (entry) => exporter.send(entry) : undefined,
     runtime: o.runtime,
     k8s: o.k8s,
     cli: o.cli,
@@ -274,16 +284,16 @@ export function startAdmin(o: AdminOptions): AdminServer {
           expectedNonce: p.nonce,
         });
         const claims = (tokens.claims() ?? {}) as unknown as Record<string, unknown>;
-        const roles = rolesOf(claims);
-        const role = roles.includes("plugbricks-admin") ? "admin" : roles.includes("plugbricks-viewer") ? "viewer" : undefined;
-        if (!role) {
+        const granted = roleOf(claims, o.roles);
+        if ("reason" in granted) {
           res.setHeader("set-cookie", clearState);
-          return sendText(res, 403, "signed in, but this account has neither plugbricks-viewer nor plugbricks-admin in its ID token");
+          return sendText(res, 403, granted.reason);
         }
         prune();
         const token = randomBytes(32).toString("base64url");
         sessions.set(token, {
-          role,
+          role: granted.role,
+          grant: granted.grant,
           name: String(claims.name ?? claims.preferred_username ?? claims.email ?? "user"),
           sub: String(claims.sub ?? ""),
           expires: now() + SESSION_TTL_MS,
@@ -338,7 +348,10 @@ export function startAdmin(o: AdminOptions): AdminServer {
         }
         const valid = validateAction(parsed);
         if (!valid.ok) return send(res, 400, { error: valid.code });
-        const started = actions.start({ name: s.name, sub: s.sub, role: s.role }, valid.input);
+        const started = actions.start(
+          { name: s.name, sub: s.sub, role: s.role, ...(s.grant !== undefined ? { grant: s.grant } : {}) },
+          valid.input,
+        );
         if (!started.ok) return send(res, 409, { error: "BUSY", running: started.running });
         return send(res, 202, { id: started.id });
       }

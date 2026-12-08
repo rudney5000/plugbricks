@@ -659,6 +659,209 @@ describe("the admin sign-in (OIDC, against a local provider)", () => {
   });
 });
 
+// D64, stage 4: the roles from the groups of the company's identity provider, and the audit log sent to its collector.
+describe("the admin for a team: roles from groups (D64, stage 4)", () => {
+  const roles = { claim: "groups", admin: ["/platform/admins"], viewer: ["/platform/readers", "readers"] };
+  const sessionOf = async (base: string, cookie: string) => JSON.parse((await raw(base, "/api/session", { headers: { cookie } })).body);
+
+  it("gives the role of the group the token holds, admin first, and no other name counts any more", async () => {
+    const idp = await fakeIdp();
+    const { base } = await startOidc(idp, { roles });
+    const admin = await signIn(base, idp, { groups: ["/platform/readers", "/platform/admins"] });
+    expect(await sessionOf(base, admin.session!)).toMatchObject({ role: "admin" });
+    const viewer = await signIn(base, idp, { groups: ["/other", "readers"] });
+    expect(await sessionOf(base, viewer.session!)).toMatchObject({ role: "viewer" });
+    // One group written as a text, as some providers do for a single value.
+    const single = await signIn(base, idp, { groups: "/platform/admins" });
+    expect(await sessionOf(base, single.session!)).toMatchObject({ role: "admin" });
+    // The role names of D15 are no longer a way in, and a prefix of a group is not the group.
+    for (const claims of [
+      { realm_access: { roles: ["plugbricks-admin"] } },
+      { roles: ["plugbricks-admin"] },
+      { groups: ["/platform"] },
+      { groups: ["/platform/admins/sub"] },
+      {},
+    ]) {
+      const refused = await signIn(base, idp, claims);
+      expect(refused.back.status, JSON.stringify(claims)).toBe(403);
+      expect(refused.session).toBeUndefined();
+    }
+  });
+
+  it("reads a claim by its path, and says what a provider that sends too many groups does", async () => {
+    const idp = await fakeIdp();
+    const { base } = await startOidc(idp, { roles: { claim: "resource_access.admin.roles", admin: ["boss"] } });
+    expect(await sessionOf(base, (await signIn(base, idp, { resource_access: { admin: { roles: ["boss"] } } })).session!)).toMatchObject({
+      role: "admin",
+    });
+    expect((await signIn(base, idp, { resource_access: { admin: { roles: ["intern"] } } })).back.status).toBe(403);
+    // Azure AD: more groups than it puts in a token, and a link to ask for them.
+    const entra = await startOidc(idp, { roles });
+    const overage = await signIn(entra.base, idp, {
+      _claim_names: { groups: "src1" },
+      _claim_sources: { src1: { endpoint: "https://graph.example/users/1/getMemberObjects" } },
+    });
+    expect(overage.back.status).toBe(403);
+    expect(overage.back.body).toContain("too many");
+    expect(overage.back.body).not.toContain("graph.example");
+  });
+
+  it("asks for the realm roles of a Keycloak when platform.json gives no roles: groups alone give nothing", async () => {
+    const idp = await fakeIdp();
+    const { base } = await startOidc(idp);
+    const refused = await signIn(base, idp, { groups: ["/platform/admins"] });
+    expect(refused.back.status).toBe(403);
+    expect(refused.back.body).toContain("plugbricks-admin");
+  });
+
+  it("writes who and why in the audit log: the provider's identifier and the group that gave the role", async () => {
+    const idp = await fakeIdp();
+    const { base } = await startOidc(idp, { roles, ...cliOptions });
+    rmSync(join(root, ".admin"), { recursive: true, force: true });
+    const admin = await signIn(base, idp, { name: "Ada", groups: ["/platform/admins"] });
+    clearFake();
+    const r = await postAction(base, { action: "enable", brick: "postgres" }, { cookie: admin.session! });
+    expect(r.status).toBe(202);
+    await waitAction(base, JSON.parse(r.body).id, admin.session!);
+    const lines = auditLines() as (ReturnType<typeof auditLines>[number] & { sub?: string; grant?: string })[];
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(line).toMatchObject({ user: "Ada (user-1)", sub: "user-1", role: "admin", grant: "/platform/admins" });
+  });
+});
+
+describe("the admin for a team: the audit log sent to the collector (D64, stage 4)", () => {
+  const target = { endpoint: "https://collector.example:4318/", platform: "demo" };
+
+  interface OtlpLogs {
+    resourceLogs: {
+      resource: { attributes: { key: string; value: { stringValue: string } }[] };
+      scopeLogs: {
+        logRecords: {
+          timeUnixNano: string;
+          severityText: string;
+          body: { stringValue: string };
+          attributes: { key: string; value: { stringValue: string } }[];
+        }[];
+      }[];
+    }[];
+  }
+  /** A collector that keeps what it is sent, or answers what it is told. */
+  function collector(status = 200) {
+    const sent: { url: string; type: string | null; body: OtlpLogs }[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      sent.push({ url, type: new Headers(init.headers).get("content-type"), body: JSON.parse(init.body as string) });
+      return new Response("{}", { status });
+    }) as unknown as typeof fetch;
+    return { sent, f };
+  }
+  const records = (sent: ReturnType<typeof collector>["sent"]) => sent.flatMap((s) => s.body.resourceLogs[0].scopeLogs[0].logRecords);
+  const attrs = (record: { attributes: { key: string; value: { stringValue: string } }[] }) =>
+    Object.fromEntries(record.attributes.map((a) => [a.key, a.value.stringValue]));
+
+  it("sends each entry as an OTLP log record to <endpoint>/v1/logs, in order, with the person and the group", async () => {
+    const c = collector();
+    const idp = await fakeIdp();
+    const { base, admin } = await startOidc(idp, {
+      roles: { claim: "groups", admin: ["ops"] },
+      auditExport: { target, version: "9.9.9", fetch: c.f },
+      ...cliOptions,
+    });
+    const session = await signIn(base, idp, { name: "Ada", groups: ["ops"] });
+    clearFake();
+    const r = await postAction(base, { action: "enable", brick: "postgres" }, { cookie: session.session! });
+    const id = JSON.parse(r.body).id as string;
+    await waitAction(base, id, session.session!);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    admin.close();
+
+    expect(c.sent.map((s) => s.url)).toEqual(["https://collector.example:4318/v1/logs", "https://collector.example:4318/v1/logs"]);
+    expect(c.sent[0].type).toBe("application/json");
+    const resource = Object.fromEntries(c.sent[0].body.resourceLogs[0].resource.attributes.map((a) => [a.key, a.value.stringValue]));
+    expect(resource).toEqual({ "service.name": "plugbricks-admin", "service.namespace": "demo", "service.version": "9.9.9" });
+    const [accepted, finished] = records(c.sent);
+    expect(attrs(accepted)).toMatchObject({
+      "event.name": "plugbricks.admin.action",
+      "user.name": "Ada (user-1)",
+      "enduser.id": "user-1",
+      "enduser.role": "admin",
+      "plugbricks.grant": "ops",
+      "plugbricks.action": "enable",
+      "plugbricks.brick": "postgres",
+      "plugbricks.result": "Accepted",
+    });
+    expect(attrs(finished)["plugbricks.result"]).toBe("Success");
+    expect(accepted.severityText).toBe("INFO");
+    expect(accepted.body.stringValue).toBe("Accepted: enable postgres by Ada (user-1)");
+    // A time in nanoseconds, written as a text, of the moment of the entry.
+    expect(accepted.timeUnixNano).toMatch(/^\d{19}$/);
+    const entry = auditLines().find((l) => l.result === "Accepted" && l.details.includes(id))!;
+    expect(Number(BigInt(accepted.timeUnixNano) / 1_000_000n)).toBe(Date.parse(entry.time));
+    // What is in the file is what is sent.
+    expect(
+      auditLines()
+        .filter((l) => l.details.includes(id))
+        .map((l) => l.result),
+    ).toEqual(["Accepted", "Success"]);
+  });
+
+  it("sends a refusal as a warning and a failure as an error", async () => {
+    const c = collector();
+    const { base } = await start({ auditExport: { target, version: "1", fetch: c.f }, ...cliOptions });
+    for (const [mode, severity] of [
+      ["refused", "WARN"],
+      ["failed", "ERROR"],
+    ] as const) {
+      clearFake();
+      process.env.PB_FAKE_MODE = mode;
+      try {
+        const r = await postAction(base, { action: "enable", brick: "postgres" });
+        await waitAction(base, JSON.parse(r.body).id);
+      } finally {
+        delete process.env.PB_FAKE_MODE;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(records(c.sent).at(-1)?.severityText, mode).toBe(severity);
+    }
+  });
+
+  it("does not stop an action when the collector does not answer, says it once, and keeps the file", async () => {
+    const said: string[] = [];
+    const down = (async () => {
+      throw new Error("fetch failed", { cause: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }) });
+    }) as unknown as typeof fetch;
+    const { base } = await start({ auditExport: { target, version: "1", fetch: down }, log: (l) => said.push(l), ...cliOptions });
+    rmSync(join(root, ".admin"), { recursive: true, force: true });
+    clearFake();
+    const r = await postAction(base, { action: "enable", brick: "postgres" });
+    expect(r.status).toBe(202);
+    expect((await waitAction(base, JSON.parse(r.body).id)).state).toBe("succeeded");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(auditLines().map((l) => l.result)).toEqual(["Accepted", "Success"]);
+    const warnings = said.filter((l) => l.includes("cannot send the audit log"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("ECONNREFUSED");
+    expect(warnings[0]).toContain("https://collector.example:4318/v1/logs");
+  });
+
+  it("counts an answer that is not a success as a failure too", async () => {
+    const said: string[] = [];
+    const c = collector(503);
+    const { base } = await start({ auditExport: { target, version: "1", fetch: c.f }, log: (l) => said.push(l), ...cliOptions });
+    clearFake();
+    const r = await postAction(base, { action: "enable", brick: "postgres" });
+    await waitAction(base, JSON.parse(r.body).id);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(said.some((l) => l.includes("the collector answered 503"))).toBe(true);
+  });
+
+  it("sends nothing without a collector", async () => {
+    const { base } = await start(cliOptions);
+    clearFake();
+    const r = await postAction(base, { action: "enable", brick: "postgres" });
+    expect((await waitAction(base, JSON.parse(r.body).id)).state).toBe("succeeded");
+  });
+});
+
 describe("the admin actions", () => {
   it("needs an admin: 401 without a session, 403 for a viewer, 202 for an admin and in dev", async () => {
     const anon = await start({ dev: false, ...cliOptions });

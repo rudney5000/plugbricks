@@ -3709,7 +3709,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D64. Running plugbricks as a product: versions, compatibility, support, and the CLI without Node
 
-- **Status:** accepted on 2026-12-08, stages 1, 2 and 3 implemented (below). Proposed on 2026-11-28. Phase E4.
+- **Status:** accepted on 2026-12-08, stages 1 to 4 implemented (below). Proposed on 2026-11-28. Phase E4.
 - **The owner's answers (2026-12-08).** Support: a community project, written down, with no offer: the latest minor gets
   the fixes, the previous one the security fixes for 6 months after the next is published, at a maintainer's best effort
   (`SUPPORT.md`). 1.0: once the phase E4 is built and a 0.x version has been published on npm and tried; the contract is
@@ -3782,6 +3782,28 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     Linux arm64: the CI is what builds and runs them. The first run on each is the first proof.
   - **Left, said.** The executable has no `npm create`: a project is made with `plugbricks init`. A Windows or macOS executable is not signed by a
     publisher (SmartScreen and Gatekeeper will ask); a code-signing certificate is the owner's to buy. macOS Intel and Windows on Arm are not built.
+- **Stage 4, as built (2026-12-08): the admin for a team.** The owner's answers: the recommendations.
+  - **Roles from groups.** `admin.roles` of `platform.json`: `claim` (a name or a path through objects, `groups`, `roles`, `realm_access.roles`) and the values that give
+    `admin` and `viewer`. Values are compared **whole and exactly**: a group is `/platform/admins`, never a prefix. A value gives one role (`ADMIN_ROLES_INVALID`
+    otherwise); admin wins when both are held. **Once given, only these values count**: the realm roles `plugbricks-admin` and `plugbricks-viewer` (D15) no longer do;
+    without `roles` nothing changes. The token is the **ID token** (the user info is not asked). A claim written as one text counts as a list of one. Entra ID sends no
+    `groups` when there are too many and puts `_claim_names` instead: the sign-in is refused with that reason, and the link it carries is neither followed nor repeated.
+    A path goes through objects only (`Object.hasOwn`): a list, `constructor` or `__proto__` give nothing. The block is not an environment overlay, and the admin does not take
+    `--env`: it reads `platform.json` as it is when it starts, and the later reads of its pages would not see an environment either.
+  - **The audit log at the company.** With `observability.otlp.endpoint` (D58), every entry the admin writes to `.admin/audit.log` is also sent, when written, as an OTLP/HTTP
+    JSON **log record** to `<endpoint>/v1/logs` (resource `plugbricks-admin` with the platform as `service.namespace`; severity INFO, WARN for a refusal, ERROR for a failure;
+    attributes `user.name`, `enduser.id`, `enduser.role`, `plugbricks.grant`, `.action`, `.brick`, `.result`, `.details`, `event.name`). `observability.audit: false` keeps it in the
+    file. `traces` and `metrics` false with `audit` left on is valid now: `OBSERVABILITY_NOTHING` is only when all three are off. **Best effort**: sent one after another in order,
+    never awaited by an action, a failure said once on the admin's output and the file kept as the copy of record; no queue on disk and no catch-up. The entry carries the
+    provider's `sub` and the `grant` (the value of the token that gave the role), two fields of the file as well; older lines stay readable.
+  - **Tested.** `test/admin-settings.test.ts` (the validation, and the role a token gives: exact values, paths, the overage, no realm roles once roles are given);
+    `test/admin.test.ts` against the fake provider (sign-in by group, admin before viewer, refusals, the audit lines with `sub` and `grant`; the records sent: order, attributes,
+    severities, a collector that is down or answers 503, one warning); **`test/e2e-admin-audit.test.ts` with the real collector** (`otel/opentelemetry-collector-contrib:0.166.0`, the
+    brick's image, writing what it receives to a file) and the built `plugbricks admin` started as a person does, with the endpoint read from `platform.json`: the two records of an
+    action arrive with the attributes above, and match the file. Mutations of the matching, the claim path and the sending were caught.
+  - **Not done, said.** A sign-in that is refused, and a viewer's attempt at an action, are not in the audit (the admin answers and writes nothing). A collector that asks for a header or a
+    token (D58 left it too). The groups of Entra's overage (a call to Graph). A real Entra, Okta or Authelia: only Keycloak's shape and the claims of the others, written from their
+    documentation, were tried, against a provider that is a fake. The admin's own page does not show `sub` and `grant` yet.
 - **Context:** while plugbricks is 0.x the contract may change in a minor version (D24), one person maintains it, and
   the CLI needs Node 22 even for a team that writes only Go or Python. A company adopting it asks what it may rely on.
 - **Proposal.**

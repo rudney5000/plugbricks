@@ -195,6 +195,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   26; Kubernetes 1.35 to 1.37 (k3s 1.35 with kubectl 1.35 runs the core end-to-end test, beside every test on 1.37);
   the Docker Engine and Compose of the runner, written in each job's summary. A test keeps the table equal to the CI
   workflow, `tools.json` and `package.json`. No managed Kubernetes is tested.
+- The admin for a team (D64): `admin.roles` in `platform.json` gives the roles of the admin from the groups (or roles) of your identity provider's ID token, and the admin's audit
+  log is also sent to your collector as OpenTelemetry log records (`observability.otlp.endpoint`, `observability.audit`); each entry of the file now carries the provider's `sub`
+  and the value that gave the role.
 - plugbricks as one executable per platform, with no Node needed (D64): Linux x64 and arm64, macOS arm64 and Windows x64, built and started with no PATH by the CI
   on each, and published in the GitHub release with a `SHA256SUMS` signed with no key by the release workflow. The guide's page "The executable" says how to check it.
 

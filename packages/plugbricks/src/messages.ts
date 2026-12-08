@@ -87,7 +87,8 @@ export const MESSAGES = {
   OBSERVABILITY_ENDPOINT_LOOPBACK:
     "observability.otlp.endpoint names {host}, which inside a container is the container itself and no collector: name the address your collector has on the platform's network (a service name, a host name), or host.docker.internal for one on this machine",
   OBSERVABILITY_NOTHING:
-    "observability: traces and metrics are both false, so nothing would be sent; remove the field, or leave one of them on",
+    "observability: traces, metrics and audit are all false, so nothing would be sent; remove the field, or leave one of them on",
+  ADMIN_ROLES_INVALID: "admin.roles: {reason}",
   UPGRADE_VERSION_NOT_NEWER:
     'the brick "{name}" at {version} is not newer than the installed {installed}: an upgrade raises "version" (semver) in its plugin.json',
   UPGRADE_CAPABILITY_DROPPED:

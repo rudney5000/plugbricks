@@ -14,6 +14,7 @@ import {
 import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { applyEnvironment, activeEnvironment } from "./environment.js";
 import { checkNetworkSettings, type NetworkSettings } from "./network.js";
+import { checkAdminSettings, type AdminSettings } from "./admin-settings.js";
 import { checkObservabilitySettings, type ObservabilitySettings } from "./observability.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
@@ -81,6 +82,8 @@ export interface Platform {
   network?: NetworkSettings;
   /** Where the router and the services send their traces and the router its metrics (D58): a collector of the company's. */
   observability?: ObservabilitySettings;
+  /** Who may use the admin: the groups or roles of the identity provider's token that give each role (D64, stage 4). */
+  admin?: AdminSettings;
   /** Where `plugbricks backup` writes (D59): a folder of this machine, relative to the project or absolute. */
   backup?: {
     folder?: string;
@@ -447,6 +450,7 @@ export function readProject(root: string, environment: string | undefined = acti
     ...checkImageSettings(p),
     ...checkNetworkSettings(p),
     ...checkObservabilitySettings(p),
+    ...checkAdminSettings(p),
     ...checkRouterAccess(p),
     ...checkRouterNone(p),
     ...checkTrustSettings(p),
