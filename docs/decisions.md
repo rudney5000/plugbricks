@@ -3686,7 +3686,32 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D64. Running plugbricks as a product: versions, compatibility, support, and the CLI without Node
 
-- **Status:** proposed (2026-11-28), not accepted. Phase E4.
+- **Status:** accepted on 2026-12-08, stage 1 implemented (below). Proposed on 2026-11-28. Phase E4.
+- **The owner's answers (2026-12-08).** Support: a community project, written down, with no offer: the latest minor gets
+  the fixes, the previous one the security fixes for 6 months after the next is published, at a maintainer's best effort
+  (`SUPPORT.md`). 1.0: once the phase E4 is built and a 0.x version has been published on npm and tried; the contract is
+  followed and tested before, and promised from then. First: the contract and the deprecations.
+- **Stages.** 1: the contract written and held by a test, and the deprecations. 2: the compatibility matrix. 3: the CLI
+  as a single executable. 4: the admin for a team. A `plugbricks migrate` comes with the first deprecation a program can
+  fix: there is none yet.
+- **Stage 1, as built (2026-12-08).**
+  - **The contract** (`docs/guide/contract.md`): a brick's `plugin.json`, `platform.json` and the environments,
+    `platform.lock`, `status --runtime --json` (each with its published schema), the error codes, the commands, their
+    options, exit codes and `--json` reports. Within a major version they only grow. Not in it: the text of the messages,
+    `.generated/` and the names of what it creates, the programmatic API beyond the schemas.
+  - **Held by a test.** `contract.json` records the surface read from the code: every error code, and for each of the
+    four schemas the paths it accepts (`/bricks/*/source`, `/services/[]/name`; `$ref`, `allOf`, `anyOf`, `oneOf`,
+    `then` and `else` followed), the fields it requires (not those of an `if`, which is a condition) and the values of
+    its enums and consts. `test/contract.test.ts` fails on a code, a path or a value removed, or on a field made required
+    on an object that existed (one on a new object breaks nothing); an addition must be recorded with the change
+    (`PLUGBRICKS_UPDATE_CONTRACT=1`), a removal only on purpose (`=breaking`). What it does not see: a type narrowed, a
+    pattern or a range tightened, the meaning of a field; the `--json` reports without a schema, held by their tests.
+  - **Deprecations** (`src/deprecations.ts`): an entry names the file (`platform.json`, which covers the environments,
+    or `plugin.json`, the installed copies), a JSON pointer where `*` is any key or index, the version that deprecates,
+    the major that removes, and what to write instead. Every command of a project warns of each place on standard error
+    (`warning DEPRECATED_FIELD at platform.json#/…`), before it runs, and `check` reports them as a warning (id
+    `deprecations`), so that a CI sees them. The list is empty: nothing is deprecated.
+  - **Support** in `SUPPORT.md`, `SECURITY.md` and the guide.
 - **Context:** while plugbricks is 0.x the contract may change in a minor version (D24), one person maintains it, and
   the CLI needs Node 22 even for a team that writes only Go or Python. A company adopting it asks what it may rely on.
 - **Proposal.**

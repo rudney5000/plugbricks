@@ -41,6 +41,7 @@ export interface Check {
     | "bricks"
     | "plan"
     | "environments"
+    | "deprecations"
     | "schema"
     | "secrets"
     | "docker"

@@ -51,6 +51,11 @@ npm run format          # Prettier writes the formatting it checks
   commands and what they must print, and optionally golden files in `expected/`. After a change that alters the
   golden files on purpose, `PLUGBRICKS_UPDATE_GOLDEN=1 npx vitest run test/cli.test.ts` (in `packages/plugbricks`)
   rewrites the existing ones; read their diff before committing it.
+- **The contract** (D64, [`docs/guide/contract.md`](docs/guide/contract.md)): `test/contract.test.ts` compares the error
+  codes and the schemas with `packages/plugbricks/contract.json`. A new code, field or value is recorded with the change:
+  `PLUGBRICKS_UPDATE_CONTRACT=1 npx vitest run test/contract.test.ts`. A removal, or a field made required, is a breaking
+  change: it is recorded only on purpose (`PLUGBRICKS_UPDATE_CONTRACT=breaking`), and from 1.0 only in a major version,
+  after a deprecation (`src/deprecations.ts`) one minor version ahead.
 - **The example APIs** are tested in their own folder: `cd apis/orders-api && npm ci && npm test`.
 
 ## What a change needs

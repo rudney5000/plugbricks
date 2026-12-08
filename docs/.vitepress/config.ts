@@ -59,6 +59,7 @@ export default defineConfig({
           { text: "Running a platform", link: "/guide/running" },
           { text: "The admin", link: "/guide/admin" },
           { text: "Known limits", link: "/guide/limits" },
+          { text: "Versions and support", link: "/guide/contract" },
         ],
       },
       {

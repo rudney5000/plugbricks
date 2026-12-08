@@ -181,6 +181,13 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - `logs <brick>` and `exec <brick> -- <command>` reach a brick's service, or the router, on both runtimes, without
   looking for its Docker or Kubernetes name (D32).
 
+### Versions and support
+
+- The contract (D64): what is stable within a major version, written in the guide, and held by a test that compares the
+  error codes and the published schemas with `contract.json` (nothing removed, nothing made required). A deprecated field
+  is warned of by every command and reported by `check`, one minor version before the major removes it. Community
+  support, written in `SUPPORT.md`: fixes for the latest minor, security fixes for the previous one for 6 months, from 1.0.
+
 ### Leaving
 
 - `export <dir>` writes the Compose file (or, with `--runtime k8s`, the Kubernetes manifests) into a new folder, with
