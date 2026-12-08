@@ -122,6 +122,8 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   keyless signature is checked with Sigstore's services out of reach (D61).
 - The example images are published signed: the images workflow signs each one with no key, with the identity of the workflow on `main`, and adds its SBOM (SPDX) and its build
   provenance (SLSA). The guide gives the `images.trust` rule that checks them; the versions published before are signed, without SBOM or provenance (D61).
+- A rule of `images.trust` can also require `attestations`: an SBOM, and a provenance that says the image was built from a repository (`"provenance": { "source": "https://github.com/acme/app" }`).
+  plugbricks reads them in the registry, at the digest the signature was verified for, for every image of the index; they count only when the signature verifies (D61).
 - A database, a cache or a bucket that the company runs: `bricks.<name>.external` in `platform.json` (or in an environment) makes
   the brick run nothing here and create nothing on that system; each brick that requires it is given every variable it would
   receive (a `DATABASE_URL`, for example) as a secret that the company provides, from `.secrets/secrets.env` or its own Secret

@@ -47,7 +47,8 @@ import {
 import { registryConfigs } from "./registries.js";
 import { checkRouterRuntime, GATEWAY_API } from "./router-access.js";
 import { imagesOf } from "./plan-images.js";
-import { judge, trustRefusal, verifyImages } from "./trust.js";
+import { verifyImages } from "./trust-check.js";
+import { judge, trustRefusal } from "./trust.js";
 import { ensureSecrets, SECRETS_DIR, SECRETS_FILE, writePrivateFile, type RestrictOptions } from "./secrets.js";
 
 export const RUNTIMES = ["compose", "k8s"] as const;

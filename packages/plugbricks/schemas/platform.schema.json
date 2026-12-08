@@ -216,6 +216,35 @@
                     "type": "string",
                     "minLength": 1,
                     "description": "A public key of the project, as a path: the image is signed with the matching private key."
+                  },
+                  "attestations": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "description": "What the signed image must also carry (D61, stage 3): the SBOM and the provenance that BuildKit puts in the index of an image built with --sbom and --provenance, read at the digest the signature was verified for. They count only when the signature verifies. A single image, or a mirror that did not copy the whole index, has none and fails.",
+                    "properties": {
+                      "sbom": {
+                        "type": "boolean",
+                        "description": "An SBOM (SPDX or CycloneDX) for each image of the index."
+                      },
+                      "provenance": {
+                        "description": "A SLSA v1 provenance for each image, that is about that image. With a source, it must also say the build came from that repository.",
+                        "oneOf": [
+                          { "type": "boolean" },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "pattern": "^https?://\\S+$",
+                                "description": "The address of the repository the build must come from, such as https://github.com/acme/app (a .git ending is ignored)."
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
                   }
                 }
               }

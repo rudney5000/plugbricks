@@ -3460,7 +3460,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 ## D61. Supply chain: signed images, SBOMs, and checking them before running
 
 - **Status:** accepted and implemented (2026-12-07): stage 1, checking the images before they run; stage 2, the publication of signed images with an SBOM and a
-  provenance (below; its first run is on `main`, so its result is written in "Checked"). Proposed on 2026-11-28. Phase E4. Item 2 of section 8 of the roadmap.
+  provenance (below; its first run is on `main`, so its result is written in "Checked"); stage 3 (2026-12-08), checking the attestations. Proposed on 2026-11-28. Phase E4. Item 2 of section 8 of the roadmap.
 - **Context:** the npm packages are published with provenance (D24); the images of the examples are published by the
   CI with labels (D29) but neither signed nor described by an SBOM, and nothing checks an image before it runs.
 - **Decision (owner's answers: the recommendations).** The consuming side first: it is testable here, and a platform can use it with any signed image, its own or a vendor's.
@@ -3496,11 +3496,34 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     them. A pull request runs the same build and keeps the result in a file: what would break the attestations is seen before `main`. The image becomes an index (the image and its attestations); the
     `docker manifest inspect` guard of "never replace a published version" works on it as on an image.
   - **Pinned, as the rest of the workflow**: cosign 3.1.6 (the version the check of stage 1 was made with) through `sigstore/cosign-installer`, `docker/setup-buildx-action`, all by commit SHA.
-  - **Left.** Verifying the attestations (the SBOM and the provenance) with plugbricks, not only the signatures, and signing the CLI's release (it keeps its npm provenance, D24).
+  - **Left.** Signing the CLI's release (it keeps its npm provenance, D24). Verifying the attestations is stage 3.
+- **Stage 3: the attestations** (2026-12-08; owner's answers: the recommendations). A rule of `images.trust` can require `attestations`: `sbom: true` and `provenance: true | { source }`.
+  - **What BuildKit writes** (checked on a real build here, with the flags and the scanner of the workflow): the index of an image holds, beside each image, an attestation manifest (an entry
+    annotated `vnd.docker.reference.type: attestation-manifest`, and `vnd.docker.reference.digest` with the image it is of) whose layers are in-toto statements, typed by the annotation
+    `in-toto.io/predicate-type`: `https://spdx.dev/Document` and `https://slsa.dev/provenance/v1`. The provenance names where the build came from in `vcs:source` and `vcs:revision`
+    of its request, taken from the git remote of the build's folder. They are not signed one by one (they are not cosign's attestations): the signature of the **index** covers them, since each
+    level names the next by digest.
+  - **Read with plugbricks' own client** (the one of D62, `oci.ts`, now with an operation `attestations`; the credentials, the authorities of D63 and the mirror are the ones of the rest), so no
+    tool is added to cosign. It is asked **at the digest cosign verified**, never at the tag, and only after the signature verifies. Every manifest and blob is checked against its digest. The
+    SBOM is not downloaded (its type is in a descriptor the digest vouches for); the provenance is, up to 16 MiB. The code that talks to a registry (credentials, the child process) moved to
+    `registry-client.ts`, used by `brick-oci.ts` and `attestations.ts`.
+  - **What is judged**, for **every** image of the index (one per platform, the attestations' own `unknown/unknown` entries aside): an SBOM (SPDX, any version, or CycloneDX); a SLSA **v1**
+    provenance **whose subject is that image's digest** (or it could be another image's, copied beside it) and, with `source`, whose `vcs:source` is that repository (case and a `.git` ending
+    ignored). A single image has no attestations and fails; so does an index a mirror copied without them; an older provenance form (SLSA v0.2) is not read, and said so.
+  - **Failure** is the signature's: `FAILED` (`signed by …, but linux/amd64: built from …, not from …`), a warning for `up`, a refusal with `required`; `ERROR` when the registry cannot be read.
+  - **A limit, said.** It is the claim of whoever signed: a workflow that signs what it built, with a provenance that names its repository. It is not a SLSA proof by a builder plugbricks trusts on its
+    own (the provenance is written by the build, on the runner). `source` makes it a check of the repository, not of a commit (`vcs:revision` is read, not asked for: a revision is one image's).
+  - **Not for the images published so far**: 0.1.1 has the signature only. The next publication of a version has them, so a rule that requires `attestations` of `ghcr.io/rudney5000/plugbricks/*`
+    is for what is published from then on.
 - **Checked.** `test/trust.test.ts` with a cosign that answers what it is told (the exact commands, the reading of its answers, the policy, `up` before and after, `doctor`,
   an environment) and `test/e2e-trust.test.ts` with the **real cosign 3.1.6** in its official image, on a real signature (the image of cosign itself, signed with no key by
   Sigstore's own identity): verified by its identity, refused for another identity, refused for an unsigned image of ours, and verified with the services of Sigstore out of reach
   when the project holds the trust root, and not without it.
+  Stage 3: `test/attestations.test.ts` (the judgement, the validation of the rule, and the child process against the fake registry of D62 holding an index made as BuildKit makes one: both platforms, a
+  provenance of another repository or about another image, a single image, other bytes than the digest, a provenance too large to be one, the signature failing before the registry is asked, cosign
+  giving no digest) and `test/e2e-attestations.test.ts`, **real**: `docker buildx build --sbom --provenance=mode=max --push` of a folder of a git repository to the CNCF registry in a container, read
+  by plugbricks (the repository BuildKit found in the git remote, a wrong one refused, an inner image of the index has none), and `plugbricks verify` through the CLI. The signature there is a
+  stand-in (a keyless one needs GitHub's token); it is e2e-trust's. Mutations of the judgement, the digest checks and the policy are caught.
   Stage 2, here: `test/images-workflow.test.ts` reads the workflow (the identity it signs with is the one the guide gives; the right to sign is the job's, once; cosign, the login, the push and
   the signature only when publishing; the digest, not the tag, is signed and each signature is checked; every action pinned by SHA). The flow itself was run with a registry and cosign 3.1.6 in
   throwaway containers: BuildKit's build pushes an index with an SPDX SBOM and a SLSA provenance (`imagetools inspect --format '{{json .SBOM}}'` and `.Provenance`), `cosign sign` by digest

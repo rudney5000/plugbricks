@@ -8,7 +8,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import { doctor } from "../src/doctor.js";
 import type { Exec, ExecResult } from "../src/runtime.js";
-import { checkTrustSettings, imageName, judge, matchRule, verifyImages, type TrustSettings } from "../src/trust.js";
+import { verifyImages } from "../src/trust-check.js";
+import { checkTrustSettings, imageName, judge, matchRule, type TrustSettings } from "../src/trust.js";
 
 const pkg = fileURLToPath(new URL("../", import.meta.url));
 const work = join(pkg, ".test-work/trust");

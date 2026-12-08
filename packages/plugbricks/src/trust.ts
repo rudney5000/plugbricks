@@ -9,9 +9,9 @@
 // By default `up` warns of an image that is not verified, and refuses only with `required: true`, since most upstream images are
 // unsigned. The check is of the tag as the registry gives it now: it is no guard against a registry that serves another image when
 // it is pulled (a digest in the manifest is).
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
+import type { AttestationRules } from "./attestations.js";
 import { issue, type Issue } from "./issues.js";
-import type { Exec } from "./runtime.js";
 
 export interface TrustRule {
   /** An image name without its tag or digest: exact, or a prefix ending with `*` (`ghcr.io/acme/*`). */
@@ -20,6 +20,8 @@ export interface TrustRule {
   issuer?: string;
   /** A public key of the project, as a path. */
   key?: string;
+  /** What the signed image must also carry (D61, stage 3): an SBOM, a provenance, and the repository it says it was built from. */
+  attestations?: AttestationRules;
 }
 
 export interface TrustSettings {
@@ -45,6 +47,26 @@ function insideProject(path: string): boolean {
   );
 }
 
+/** What a rule's `attestations` gets wrong. */
+function checkAttestationRules(a: AttestationRules | undefined, at: string, index: number): Issue[] {
+  if (a === undefined) return [];
+  const bad = (reason: string) => [issue("TRUST_RULE_INVALID", where(at), { index: String(index), reason })];
+  if (a === null || typeof a !== "object" || Array.isArray(a)) return bad("attestations is an object: { sbom, provenance }");
+  const known = Object.keys(a).filter((k) => k !== "sbom" && k !== "provenance");
+  if (known.length) return bad(`attestations has no "${known[0]}": only sbom and provenance`);
+  if (a.sbom !== undefined && typeof a.sbom !== "boolean") return bad("attestations.sbom is true or false");
+  const p = a.provenance;
+  if (p !== undefined && typeof p !== "boolean") {
+    if (p === null || typeof p !== "object" || Array.isArray(p)) return bad("attestations.provenance is true, or an object with a source");
+    const extra = Object.keys(p).filter((k) => k !== "source");
+    if (extra.length) return bad(`attestations.provenance has no "${extra[0]}": only source`);
+    if (p.source !== undefined && !/^https?:\/\/\S+$/.test(p.source))
+      return bad("attestations.provenance.source is the address of the repository, such as https://github.com/acme/app");
+  }
+  if (!a.sbom && !p) return bad("attestations requires nothing: ask for sbom, provenance, or both");
+  return [];
+}
+
 /** What `images.trust` gets wrong, before anything is checked. */
 export function checkTrustSettings(settings: { images?: { trust?: TrustSettings } }): Issue[] {
   const t = settings.images?.trust;
@@ -66,6 +88,7 @@ export function checkTrustSettings(settings: { images?: { trust?: TrustSettings 
         }),
       );
     }
+    out.push(...checkAttestationRules(r.attestations, `${at}/attestations`, i));
     const keyless = r.identity !== undefined || r.issuer !== undefined;
     if (keyless && r.key !== undefined) {
       out.push(issue("TRUST_RULE_INVALID", where(at), { index: String(i), reason: "a rule is a keyless identity or a key, not both" }));
@@ -113,55 +136,6 @@ export interface TrustResult {
   detail: string;
   /** The digest the signature is of, when cosign gave it. */
   digest?: string;
-}
-
-/** The first line of what cosign says when it refuses: "Error: no signatures found" and the like. */
-function reason(stderr: string, stdout: string): string {
-  const lines = (stderr + "\n" + stdout)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const error = lines.find((l) => l.startsWith("Error:")) ?? lines[0] ?? "no answer";
-  return error.replace(/^Error:\s*/, "").slice(0, 300);
-}
-
-/** The digest in what `cosign verify` prints (a JSON array, one payload per signature). */
-function digestOf(stdout: string): string | undefined {
-  try {
-    const payloads = JSON.parse(stdout.slice(stdout.indexOf("["))) as { critical?: { image?: { "docker-manifest-digest"?: string } } }[];
-    return payloads[0]?.critical?.image?.["docker-manifest-digest"];
-  } catch {
-    return undefined;
-  }
-}
-
-/** Checks each image with the rule that names it; an image no rule names is `unlisted`, and asks nothing of cosign. */
-export function verifyImages(root: string, trust: TrustSettings, images: string[], exec: Exec): TrustResult[] {
-  const rules = trust.rules ?? [];
-  return images.map((image): TrustResult => {
-    const rule = matchRule(image, rules);
-    if (!rule) return { image, status: "unlisted", detail: "no rule of images.trust names it" };
-    const args = ["verify"];
-    if (rule.key !== undefined) args.push("--key", resolve(root, rule.key));
-    else args.push("--certificate-identity", rule.identity!, "--certificate-oidc-issuer", rule.issuer!);
-    if (trust.trustedRoot !== undefined) args.push("--trusted-root", resolve(root, trust.trustedRoot));
-    args.push(image);
-    const r = exec("cosign", args, { cwd: root, timeoutMs: 120_000 });
-    if (r.error) {
-      const missing = /ENOENT/.test(r.error);
-      return {
-        image,
-        status: "error",
-        detail: missing
-          ? "cosign was not found: install it (https://docs.sigstore.dev/cosign/system_config/installation/)"
-          : `cosign could not run: ${r.error}`,
-      };
-    }
-    if (r.status !== 0) return { image, status: "failed", detail: reason(r.stderr, r.stdout) };
-    const digest = digestOf(r.stdout);
-    const by = rule.key !== undefined ? `the key ${rule.key}` : rule.identity!;
-    return { image, status: "verified", detail: `signed by ${by}`, ...(digest ? { digest } : {}) };
-  });
 }
 
 /**
