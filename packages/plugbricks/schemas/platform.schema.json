@@ -594,9 +594,46 @@
             "description": "Only with router.kind none (D67), for a brick whose service serves a subgraph: the port it is published on, at 127.0.0.1 on Docker Compose, for your own router. Written by add (the first free port from 4001). Must differ from every other published port."
           },
           "external": {
-            "type": "boolean",
+            "description": "The capabilities of this brick are served by a system of your own, such as a managed PostgreSQL, an S3 or an identity provider (D55): none of its services runs here, nothing is created on that system, and each brick that requires one of its capabilities is given every variable it would receive (a DATABASE_URL, for example) as a secret you provide, under the name plugbricks secrets list gives. true, or an object that says more: for a brick that provides oidc, where its tokens come from. Only for a brick that provides a capability and serves no subgraph and no web pages.",
             "default": false,
-            "description": "The capabilities of this brick are served by a system of your own, such as a managed PostgreSQL or an S3 (D55): none of its services runs here, nothing is created on that system, and each brick that requires one of its capabilities is given every variable it would receive (a DATABASE_URL, for example) as a secret you provide, under the name plugbricks secrets list gives. Only for a brick that provides a capability and serves no subgraph, no web pages and no oidc."
+            "oneOf": [
+              { "type": "boolean" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "oidc": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["issuer", "jwksUrl", "audience", "tokenUrl"],
+                    "description": "An identity provider of your own in place of the brick that provides oidc (D55): Keycloak, Entra ID, Okta or any OpenID Connect provider. These are addresses and a name, not secrets: the router reads them when its configuration is written. The id and the secret of each service's client are secrets you provide (OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, named by plugbricks secrets list). plugbricks creates nothing in the provider: generate and doctor say what it must hold (the clients, the roles of D22, the scopes of D44).",
+                    "properties": {
+                      "issuer": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "The iss of the tokens, written as the provider writes it (it is compared as it is): https://idp.example/realms/corp."
+                      },
+                      "jwksUrl": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Where the router and the services read the keys that sign the tokens. An address a container reaches: not localhost (host.docker.internal for a provider on this machine)."
+                      },
+                      "audience": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "description": "The aud that the router requires of a token."
+                      },
+                      "tokenUrl": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Where a service asks for its own token, with its client id and secret (client credentials). An address a container reaches."
+                      }
+                    }
+                  }
+                }
+              }
+            ]
           },
           "kubernetes": {
             "type": "object",

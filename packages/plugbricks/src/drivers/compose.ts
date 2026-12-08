@@ -226,7 +226,10 @@ function routerService(r: PlanRouter, plan: Plan): Yaml {
     // subgraph (D33) is neither started nor waited for: a router with only those waits for nothing.
     ...dependsOn([
       ...r.subgraphs.map((s): [string, Yaml] => [s.service, { condition: s.healthy ? "service_healthy" : "service_started" }]),
-      ...(r.auth ? [[r.auth.service, { condition: r.auth.healthy ? "service_healthy" : "service_started" }] as [string, Yaml]] : []),
+      // An identity provider of the company's (D55) is neither started nor waited for.
+      ...(r.auth?.service !== undefined
+        ? [[r.auth.service, { condition: r.auth.healthy ? "service_healthy" : "service_started" }] as [string, Yaml]]
+        : []),
     ]),
     // A subgraph of this machine (D33): Docker Desktop knows host.docker.internal, a Linux engine needs it given.
     ...(r.hostGateway ? { extra_hosts: ["host.docker.internal:host-gateway"] } : {}),
