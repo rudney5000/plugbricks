@@ -10,7 +10,18 @@ const root = new URL("../", import.meta.url);
 const read = (p: string) => readFileSync(new URL(p, root), "utf8");
 const load = (p: string) => JSON.parse(read(p));
 
-const EXAMPLES = ["postgres", "orders-api", "shipping-api", "rabbitmq", "queue-consumer", "nats", "redis", "seaweedfs"];
+const EXAMPLES = [
+  "postgres",
+  "orders-api",
+  "shipping-api",
+  "rabbitmq",
+  "queue-consumer",
+  "nats",
+  "redis",
+  "seaweedfs",
+  "mariadb",
+  "mailpit",
+];
 
 /**
  * Windows has no executable bit in the file system (mode & 0o111 is always 0), so there the mode
@@ -115,6 +126,58 @@ describe("example manifests (milestone 1 criterion)", () => {
     expect(m.services[0].extraPorts).toBeUndefined();
     expect(m.provides["object-storage"].inject).toMatchObject({ S3_BUCKET: "${consumer.name}" });
   });
+
+  it("mariadb is its own capability, and gives every consumer a database and a user of its own (D69)", () => {
+    const m = load("examples/mariadb/plugin.json");
+    expect(Object.keys(m.provides)).toEqual(["mysql"]);
+    expect(m.provides.mysql.inject).toEqual({
+      MYSQL_URL: "mysql://${consumer.name}:${secrets.consumer_password}@${provider.host}:${provider.port}/${consumer.name}",
+    });
+    // No name resolution (a user is the "%" host), no file read or written by the server for a client; the data survives a removal.
+    expect(m.services[0].args).toEqual(["mariadbd", "--skip-name-resolve", "--local-infile=0"]);
+    expect(m.services[0].volumes[0]).toMatchObject({ mountPath: "/var/lib/mysql", retention: "retain" });
+    // The password of the administrator is in the volume after the first start: a rotation changes it there.
+    expect(m.rotation.root_password.service).toBe("db");
+    expect(m.rotation.consumer_password).toBe("restart");
+  });
+
+  it("mailpit publishes its inbox only as a web page, keeps nothing on disk and does not look for updates (D69)", () => {
+    const m = load("examples/mailpit/plugin.json");
+    expect(m.web).toEqual({ service: "server" });
+    expect(m.services[0].port).toBe(8025);
+    expect(m.services[0].extraPorts).toEqual([{ name: "smtp", port: 1025 }]);
+    expect(m.services[0].volumes).toBeUndefined();
+    expect(m.services[0].env.MP_DISABLE_VERSION_CHECK).toBe("true");
+    expect(m.provides.mail.inject).toEqual({
+      SMTP_HOST: "${provider.host}",
+      SMTP_PORT: "1025",
+      SMTP_URL: "smtp://${provider.host}:1025",
+    });
+  });
+
+  // The script is run by the image's /bin/sh in a container; this is the part that needs no server: what it refuses before it connects.
+  it.skipIf(process.platform === "win32")(
+    "the provision script of mariadb puts no name in a statement that is not a brick's name (D69)",
+    () => {
+      const script = fileURLToPath(new URL("examples/mariadb/provision/create-database.sh", root));
+      const run = (user: string, database: string) =>
+        spawnSync("/bin/sh", [script], {
+          encoding: "utf8",
+          env: { PATH: "/usr/bin:/bin", MYSQL_HOST: "x", MYSQL_PWD: "x", APP_USER: user, APP_DATABASE: database, APP_PASSWORD: "x" },
+        });
+      for (const [user, database] of [
+        ["a_b", "a_b"],
+        ["a%", "a"],
+        ["a", "a`; DROP DATABASE mysql; --"],
+        ["a'b", "a"],
+        ["A", "a"],
+      ]) {
+        const r = run(user, database);
+        expect(r.status, `${user} ${database}`).toBe(1);
+        expect(r.stderr).toContain("lower-case letters, digits and dashes");
+      }
+    },
+  );
 
   it("takes any argument that holds no template, a shell variable included (D41)", () => {
     const m = load("examples/postgres/plugin.json");

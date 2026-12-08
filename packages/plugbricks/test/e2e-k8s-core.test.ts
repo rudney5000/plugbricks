@@ -8,6 +8,7 @@ import { amzDate, signature } from "../src/s3.js";
 import { schemaIssues, statusRuntimeSchema } from "../src/schemas.js";
 import { ensureSecretsDir } from "../src/secrets.js";
 import { get, through, until } from "./helpers/graphql.js";
+import { checkDataIsolation, readData, writeData, type DataExec } from "./helpers/data.js";
 import { checkIsolation, readStores, writeStores, type Exec } from "./helpers/stores.js";
 import {
   cleanUpAfterAll,
@@ -436,6 +437,66 @@ describe("Kubernetes driver against a real k3d cluster: the platform, the router
       expect(names(ns, "deployment")).toEqual([]);
       expect(names(ns, "persistentvolumeclaim")).toEqual(["persistentvolumeclaim/rabbitmq-broker-data"]);
       expect(names(ns, "secret")).toContain("secret/plugbricks-secrets");
+    },
+    900_000,
+  );
+
+  it.skipIf(!ready)(
+    `MariaDB gives each consumer its own database, and Mailpit keeps the mail a service sends${why}`,
+    () => {
+      const ns = "pbtest-k8s-mailsql";
+      const work = project(ns, ["data-a", "data-b"]);
+      for (const brick of ["mariadb", "mailpit"]) cpSync(join(pkg, "examples", brick), join(work, brick), { recursive: true });
+      for (const args of [
+        ["init", "--name", ns],
+        ["add", "mariadb"],
+        ["add", "mailpit"],
+        ["add", "data-a"],
+        ["add", "data-b"],
+      ])
+        expect(cli(work, args).code, args.join(" ")).toBe(0);
+
+      const up = cli(work, ["up"]);
+      expect(up.code, `${up.out}\n${up.err}`).toBe(0);
+      const exec: DataExec = (consumer, service, script) => {
+        const r = kc(["--namespace", ns, "exec", `deployment/${consumer}-${service}`, "--", "sh", "-c", script]);
+        expect(r.status, r.stderr).toBe(0);
+        return r.stdout.trim();
+      };
+      writeData(exec);
+      readData(exec);
+      const address = kc([
+        "--namespace",
+        ns,
+        "get",
+        "pods",
+        "--selector",
+        "plugbricks/service=mariadb-db",
+        "--output",
+        "jsonpath={.items[0].status.podIP}",
+      ]);
+      expect(address.status, address.stderr).toBe(0);
+      expect(address.stdout).toMatch(/^\d+(\.\d+){3}$/);
+      checkDataIsolation(exec, address.stdout);
+
+      // The mail: sent with the injected variables, read from the inbox's own API inside the platform (its Service has both ports).
+      expect(exec("data-a", "curl", 'echo "$SMTP_HOST:$SMTP_PORT"')).toBe("mailpit-server:1025");
+      exec(
+        "data-a",
+        "curl",
+        'printf "From: a@example.test\\r\\nTo: b@example.test\\r\\nSubject: hello from data-a\\r\\n\\r\\nthe body\\r\\n" > /tmp/mail.txt; ' +
+          'curl -sS --url "$SMTP_URL" --mail-from a@example.test --mail-rcpt b@example.test -T /tmp/mail.txt',
+      );
+      expect(exec("data-a", "curl", "curl -sS http://mailpit-server:8025/api/v1/messages")).toContain('"Subject":"hello from data-a"');
+
+      // down keeps the volume; up finds the data again.
+      expect(cli(work, ["down"]).code).toBe(0);
+      expect(names(ns, "deployment")).toEqual([]);
+      expect(names(ns, "persistentvolumeclaim")).toEqual(["persistentvolumeclaim/mariadb-db-data"]);
+      const again = cli(work, ["up"]);
+      expect(again.code, `${again.out}\n${again.err}`).toBe(0);
+      readData(exec);
+      expect(cli(work, ["down"]).code).toBe(0);
     },
     900_000,
   );

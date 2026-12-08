@@ -9,6 +9,8 @@ commit.
 | `database` | `postgres`     | `DATABASE_URL`                                                                   | a database and a role named like it      |
 | `queue`    | `rabbitmq`     | `AMQP_URL`, `QUEUE_NAME`                                                         | a vhost, a user and a password           |
 | `queue`    | `nats`         | `NATS_URL`, `SUBJECT`                                                            | a subject (no accounts, no JetStream)    |
+| `mysql`    | `mariadb`      | `MYSQL_URL`                                                                      | a database and a user that reaches only it |
+| `mail`     | `mailpit`      | `SMTP_HOST`, `SMTP_PORT`, `SMTP_URL`                                             | nothing: one inbox for every service     |
 | `cache`    | `redis`        | `REDIS_URL`, `REDIS_PREFIX` | a user limited to the keys that start with its name |
 | `object-storage` | `seaweedfs` | `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_BUCKET` | a bucket and a key limited to it |
 | `oidc`     | `keycloak`     | `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE`, `OIDC_TOKEN_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | a confidential client |
@@ -22,6 +24,34 @@ npx plugbricks add postgres
 ```
 
 Each consumer gets its own database, which the others cannot reach.
+
+## MySQL
+
+```bash
+npx plugbricks add mariadb
+```
+
+[MariaDB](https://mariadb.org/) 11.8 (GPL-2.0) is a capability of its own, `mysql`, and not another provider of `database`: an API written for
+PostgreSQL is not offered it, and a platform can run both. Each consumer gets a database and a user named like it, which reaches that database
+only; `MYSQL_URL` is `mysql://<name>:<password>@<host>:3306/<name>`. The server is never published on your machine.
+
+- `plugbricks backup` and `restore` work for it (`mariadb-dump` and `mariadb`), and `plugbricks secrets rotate mariadb/root_password` changes the
+  administrator's password in the server, which keeps it in its volume.
+- The `mariadb` command prints a warning on every connection with a consumer's account; client libraries do not.
+- A consumer's database and user stay when it is removed, like a PostgreSQL role.
+
+## Mail
+
+```bash
+npx plugbricks add mailpit
+```
+
+[Mailpit](https://mailpit.axllent.org/) (MIT) is a mail server for development: it keeps every message it receives and delivers none. A service
+sends with `SMTP_HOST` and `SMTP_PORT` (or `SMTP_URL`), with no sign-in, on the platform's network only. The inbox is a web page on
+`127.0.0.1:<webPort>` (the admin shows the link), and nothing else is published.
+
+- All services share one inbox, and a restart of the server empties it.
+- Anyone on your machine can read it: never send real mail to it, and never use it in production.
 
 ## Queue
 

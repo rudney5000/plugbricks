@@ -1,0 +1,63 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rudney5000/plugbricks/main/packages/plugbricks/schemas/platform-lock.schema.json",
+  "bricks": {
+    "consumer": {
+      "integrity": "sha256-c6e3207a1d2440e67b81e3e953577b5928ca6342dc7d1d35329133daa6dd0267",
+      "provides": [],
+      "requires": {
+        "mail": {
+          "provider": "mailpit",
+          "timeoutSeconds": 120,
+          "wait": "healthy"
+        },
+        "mysql": {
+          "provider": "mariadb",
+          "timeoutSeconds": 120,
+          "wait": "healthy"
+        }
+      },
+      "source": "bricks/consumer",
+      "version": "0.1.0",
+      "volumes": []
+    },
+    "mailpit": {
+      "integrity": "sha256-467aef3495a7eef92a8e75d5068ddeffffc1b2cac648710c4ca3ae9fe2a009d2",
+      "provides": [
+        "mail"
+      ],
+      "requires": {},
+      "source": "examples/mailpit",
+      "tags": [
+        "mail"
+      ],
+      "version": "0.1.0",
+      "volumes": []
+    },
+    "mariadb": {
+      "integrity": "sha256-d621bf2e261e6c967cefccdabd01df5f513a1c4af6ea34df128a2f990fef3c3b",
+      "provides": [
+        "mysql"
+      ],
+      "requires": {},
+      "source": "examples/mariadb",
+      "tags": [
+        "database"
+      ],
+      "version": "0.1.0",
+      "volumes": [
+        {
+          "name": "data",
+          "retention": "retain",
+          "service": "db"
+        }
+      ]
+    }
+  },
+  "capabilities": {
+    "mail": "mailpit",
+    "mysql": "mariadb"
+  },
+  "lockfileVersion": 1,
+  "pendingDeletion": [],
+  "retainedVolumes": []
+}

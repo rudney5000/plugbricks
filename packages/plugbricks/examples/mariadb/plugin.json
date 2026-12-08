@@ -1,0 +1,107 @@
+{
+  "$schema": "../../schemas/plugin-manifest.schema.json",
+  "name": "mariadb",
+  "version": "0.1.0",
+  "description": "Base brick: a MariaDB server (11.8, a long-term support release) that provides the \"mysql\" capability. Each consumer gets its own database and a user that can reach only that database (MYSQL_URL). It is another capability than \"database\" on purpose: an API written for PostgreSQL is not offered MariaDB, and both can run in one platform (D69). The server is GPL-2.0: the platform pulls its official image.",
+  "services": [
+    {
+      "name": "db",
+      "image": "mariadb:11.8.10",
+      "port": 3306,
+      "args": [
+        "mariadbd",
+        "--skip-name-resolve",
+        "--local-infile=0"
+      ],
+      "volumes": [
+        {
+          "name": "data",
+          "mountPath": "/var/lib/mysql",
+          "retention": "retain"
+        }
+      ],
+      "healthcheck": {
+        "exec": [
+          "/bin/sh",
+          "-c",
+          "MYSQL_PWD=\"$MARIADB_ROOT_PASSWORD\" exec mariadb --user=root --host=127.0.0.1 -e 'SELECT 1'"
+        ]
+      },
+      "env": {
+        "MARIADB_ROOT_PASSWORD": "${secrets.root_password}"
+      }
+    }
+  ],
+  "provides": {
+    "mysql": {
+      "service": "db",
+      "ready": {
+        "exec": [
+          "mariadb-admin",
+          "ping",
+          "--host=${provider.host}",
+          "--port=${provider.port}",
+          "--silent"
+        ]
+      },
+      "provision": {
+        "image": "mariadb:11.8.10",
+        "command": [
+          "/bin/sh",
+          "/provision/create-database.sh"
+        ],
+        "scripts": "provision",
+        "env": {
+          "MYSQL_HOST": "${provider.host}",
+          "MYSQL_TCP_PORT": "${provider.port}",
+          "MYSQL_PWD": "${secrets.root_password}",
+          "APP_USER": "${consumer.name}",
+          "APP_DATABASE": "${consumer.name}",
+          "APP_PASSWORD": "${secrets.consumer_password}"
+        }
+      },
+      "inject": {
+        "MYSQL_URL": "mysql://${consumer.name}:${secrets.consumer_password}@${provider.host}:${provider.port}/${consumer.name}"
+      },
+      "backup": {
+        "exec": [
+          "/bin/sh",
+          "-c",
+          "MYSQL_PWD=\"$MARIADB_ROOT_PASSWORD\" exec mariadb-dump --user=root --single-transaction --routines --triggers --events --databases \"$1\"",
+          "backup",
+          "${consumer.name}"
+        ],
+        "job": {
+          "env": {
+            "MYSQL_HOST": "${provider.host}",
+            "MYSQL_TCP_PORT": "${provider.port}",
+            "MARIADB_ROOT_PASSWORD": "${secrets.root_password}"
+          }
+        }
+      },
+      "restore": {
+        "exec": [
+          "/bin/sh",
+          "-c",
+          "MYSQL_PWD=\"$MARIADB_ROOT_PASSWORD\" exec mariadb --user=root \"$1\"",
+          "restore",
+          "${consumer.name}"
+        ]
+      }
+    }
+  },
+  "rotation": {
+    "root_password": {
+      "service": "db",
+      "exec": [
+        "/bin/sh",
+        "-c",
+        "set -eu\n# plugbricks secrets rotate (D54): the current password, then the new one, on standard input; never on a command line.\nIFS= read -r current\nIFS= read -r next\nquoted=$(printf %s \"$next\" | sed -e 's/\\\\/\\\\\\\\/g' -e \"s/'/''/g\")\naccounts=$(MYSQL_PWD=\"$current\" mariadb --user=root --host=127.0.0.1 -N -B -e \"SELECT CONCAT(QUOTE(User), '@', QUOTE(Host)) FROM mysql.global_priv WHERE User = 'root'\")\n# Every account of root in one session: the first one changed would close the door on the next.\nstatements=\"\"\nfor account in $accounts; do\n  statements=\"$statements ALTER USER $account IDENTIFIED BY '$quoted';\"\ndone\nMYSQL_PWD=\"$current\" mariadb --user=root --host=127.0.0.1 -e \"$statements\"\nMYSQL_PWD=\"$next\" mariadb --user=root --host=127.0.0.1 -e 'SELECT 1' >/dev/null\necho 'rotate: the password of root was changed'\n"
+      ]
+    },
+    "consumer_password": "restart"
+  },
+  "tags": [
+    "database"
+  ]
+}

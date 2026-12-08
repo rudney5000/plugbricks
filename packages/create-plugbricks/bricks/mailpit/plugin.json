@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rudney5000/plugbricks/main/packages/plugbricks/schemas/plugin-manifest.schema.json",
+  "name": "mailpit",
+  "version": "0.1.0",
+  "description": "Base brick: Mailpit, a mail server for development that keeps every message it receives instead of sending it, and provides the \"mail\" capability (D69). A service sends with SMTP_HOST and SMTP_PORT (no sign-in, never published on your machine); the inbox is read in a browser on 127.0.0.1:<webPort>. All services share one inbox, and a restart empties it. It is for development and demonstrations: never point production at it.",
+  "services": [
+    {
+      "name": "server",
+      "image": "axllent/mailpit:v1.34.1",
+      "port": 8025,
+      "extraPorts": [
+        {
+          "name": "smtp",
+          "port": 1025
+        }
+      ],
+      "healthcheck": {
+        "exec": [
+          "/mailpit",
+          "readyz"
+        ]
+      },
+      "env": {
+        "MP_UI_BIND_ADDR": "0.0.0.0:8025",
+        "MP_SMTP_BIND_ADDR": "0.0.0.0:1025",
+        "MP_DISABLE_VERSION_CHECK": "true"
+      }
+    }
+  ],
+  "web": {
+    "service": "server"
+  },
+  "provides": {
+    "mail": {
+      "service": "server",
+      "ready": {
+        "exec": [
+          "nc",
+          "-z",
+          "-w",
+          "2",
+          "${provider.host}",
+          "1025"
+        ],
+        "image": "busybox:1.36",
+        "intervalSeconds": 2
+      },
+      "provision": {
+        "image": "busybox:1.36",
+        "command": [
+          "true"
+        ]
+      },
+      "inject": {
+        "SMTP_HOST": "${provider.host}",
+        "SMTP_PORT": "1025",
+        "SMTP_URL": "smtp://${provider.host}:1025"
+      }
+    }
+  },
+  "tags": [
+    "mail"
+  ]
+}

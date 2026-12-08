@@ -15,9 +15,11 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 ### A project
 
 - `npm create plugbricks <name>` creates a project: `platform.json`, `platform.lock`, the bricks `postgres`,
-  `rabbitmq`, `nats`, `redis` and `seaweedfs` in `bricks/`, a README that explains every folder (D25, D41).
+  `rabbitmq`, `nats`, `redis`, `seaweedfs`, `mariadb` and `mailpit` in `bricks/`, a README that explains every folder (D25, D41, D69).
 - `redis` provides `cache` (a user and a key prefix per consumer) and `seaweedfs` provides `object-storage`, over the
   S3 protocol (a bucket and a key per consumer); a service of a manifest may give `args` to its image (D41).
+- `mariadb` provides `mysql`, a capability of its own (`MYSQL_URL`: a database and a user that reaches only it, per consumer, with `backup`, `restore` and a rotation of the administrator's
+  password), and `mailpit` provides `mail` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_URL`): a test mail server whose inbox is a web page on `127.0.0.1:<webPort>` (D69).
 - `npm create plugbricks <name> -- --starter demo` creates the example shop, ready to `up`: PostgreSQL, the
   `orders-api` and `shipping-api` subgraphs behind the router, and the `orders-web` page (D30).
 

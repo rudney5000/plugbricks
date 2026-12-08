@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { LiveStatus } from "../src/live.js";
 import { schemaIssues, statusRuntimeSchema } from "../src/schemas.js";
 import { until } from "./helpers/graphql.js";
+import { checkDataIsolation, readData, sql, writeData, type DataExec } from "./helpers/data.js";
 import { checkIsolation, readStores, writeStores, type Exec } from "./helpers/stores.js";
 import {
   buildExampleApis,
@@ -452,6 +453,106 @@ describe("the cache and object-storage capabilities (D41)", () => {
             `-H 'x-amz-content-sha256: UNSIGNED-PAYLOAD' "$AWS_ENDPOINT_URL_S3/store-a/hello.txt"`,
         ),
       ).toBe("403");
+
+      expect(cli(work, ["down"]).code).toBe(0);
+    },
+    600_000,
+  );
+});
+
+// MariaDB and Mailpit (D69): the "mysql" capability gives each consumer its own database and a user that reaches only it, kept across
+// a second up, a restart of the server alone, a rotation of the administrator's password and a backup; the "mail" capability keeps what
+// a service sends in an inbox that is read on the web port, and nothing else is published.
+describe("the mysql and mail capabilities (D69)", () => {
+  const name = "pbtest-mailsql";
+
+  it.skipIf(!ready)(
+    `gives each consumer its own database, keeps it, and receives the mail a service sends${why}`,
+    async () => {
+      const work = project(name, ["data-a", "data-b"]);
+      for (const brick of ["mariadb", "mailpit"]) cpSync(join(pkg, "examples", brick), join(work, brick), { recursive: true });
+      for (const args of [
+        ["init", "--name", name],
+        ["add", "mariadb"],
+        ["add", "mailpit"],
+        ["add", "data-a"],
+        ["add", "data-b"],
+      ])
+        expect(cli(work, args).code, args.join(" ")).toBe(0);
+      // Its own port: 8080, which add gives a web brick first, may be in use on a machine that runs other things.
+      const platform = JSON.parse(readFileSync(join(work, "platform.json"), "utf8"));
+      platform.bricks.mailpit.webPort = 14150;
+      writeFileSync(join(work, "platform.json"), JSON.stringify(platform, null, 2) + "\n");
+      const up = () => {
+        const r = cli(work, ["up"]);
+        expect(r.code, `${r.out}\n${r.err}`).toBe(0);
+      };
+      const compose = (...args: string[]) =>
+        spawnSync("docker", ["compose", "--project-name", name, ...args], { encoding: "utf8", cwd: work });
+      const exec: DataExec = (consumer, service, script) => {
+        const r = compose("exec", "-T", `${consumer}-${service}`, "sh", "-c", script);
+        expect(r.status, r.stderr).toBe(0);
+        return r.stdout.trim();
+      };
+
+      up();
+      writeData(exec);
+      readData(exec);
+      checkDataIsolation(exec, "mariadb-db");
+
+      // The mail: a service sends with the variables it was given, and the inbox answers on the web port, on this machine only.
+      const webPort = 14150 as number;
+      expect(exec("data-a", "curl", 'echo "$SMTP_HOST:$SMTP_PORT $SMTP_URL"')).toBe("mailpit-server:1025 smtp://mailpit-server:1025");
+      exec(
+        "data-a",
+        "curl",
+        'printf "From: a@example.test\\r\\nTo: b@example.test\\r\\nSubject: hello from data-a\\r\\n\\r\\nthe body\\r\\n" > /tmp/mail.txt; ' +
+          'curl -sS --url "$SMTP_URL" --mail-from a@example.test --mail-rcpt b@example.test -T /tmp/mail.txt && echo sent',
+      );
+      await until("the message in the inbox", async () => {
+        const r = await fetch(`http://127.0.0.1:${webPort}/api/v1/messages`).catch(() => undefined);
+        return !!r && ((await r.json()) as { total: number }).total === 1;
+      });
+      const inbox = (await (await fetch(`http://127.0.0.1:${webPort}/api/v1/messages`)).json()) as { messages: { Subject: string }[] };
+      expect(inbox.messages[0].Subject).toBe("hello from data-a");
+      // Nothing is published on the host but the inbox's page, on the loopback address (the image's other ports are only declared).
+      const mappings = [...containersOf(name, "--format", "{{.Ports}}").matchAll(/(\S+)->(\S+?)(?:,|$|\s)/gm)].map(
+        (m) => `${m[1]}->${m[2]}`,
+      );
+      expect(mappings).toEqual([`127.0.0.1:${webPort}->8025/tcp`]);
+
+      // A second up runs the provision tasks again; a restart of the server alone keeps the users, which live in its volume.
+      up();
+      readData(exec);
+      const restart = compose("restart", "mariadb-db");
+      expect(restart.status, restart.stderr).toBe(0);
+      for (const c of ["data-a", "data-b"] as const) {
+        exec(
+          c,
+          "cli",
+          `i=0; until ${sql("SELECT 1", { keepStatus: true })} >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 60 ] || exit 1; sleep 1; done`,
+        );
+      }
+      readData(exec);
+
+      // A rotation while it runs (D54): the administrator's password, changed in the server, and a consumer's.
+      for (const secret of ["mariadb/root_password", "mariadb/data-a/consumer_password"]) {
+        const r = cli(work, ["secrets", "rotate", secret]);
+        expect(r.code, `${secret}: ${r.out}\n${r.err}`).toBe(0);
+      }
+      readData(exec);
+      checkDataIsolation(exec, "mariadb-db");
+
+      // A backup, a change after it, and the restore: the data of the backup is back, and only data-a's.
+      const saved = cli(work, ["backup"]);
+      expect(saved.code, `${saved.out}\n${saved.err}`).toBe(0);
+      const folder = join(work, /Backup in (.+)$/m.exec(saved.out)![1]);
+      expect(readFileSync(join(folder, "data-a.mysql.backup"), "utf8")).toContain("CREATE DATABASE");
+      exec("data-a", "cli", sql('INSERT INTO greeting VALUES ("after the backup")'));
+      const restored = cli(work, ["restore", "data-a", folder]);
+      expect(restored.code, `${restored.out}\n${restored.err}`).toBe(0);
+      expect(exec("data-a", "cli", sql("SELECT v FROM greeting")), "the later row is gone").toBe("hello from data-a");
+      readData(exec);
 
       expect(cli(work, ["down"]).code).toBe(0);
     },

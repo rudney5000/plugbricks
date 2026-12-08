@@ -1,0 +1,35 @@
+{
+  "name": "data-a",
+  "version": "0.1.0",
+  "description": "End-to-end test consumer of the mysql and mail capabilities (D69): two idle services with the tools to use them, one with the mariadb client, one with curl. (data-a)",
+  "services": [
+    {
+      "name": "cli",
+      "image": "mariadb:11.8.10",
+      "port": 9000,
+      "args": [
+        "sleep",
+        "infinity"
+      ]
+    },
+    {
+      "name": "curl",
+      "image": "curlimages/curl:8.11.1",
+      "port": 9001,
+      "args": [
+        "sleep",
+        "infinity"
+      ]
+    }
+  ],
+  "requires": {
+    "mysql": {
+      "wait": "healthy",
+      "timeoutSeconds": 180
+    },
+    "mail": {
+      "wait": "healthy",
+      "timeoutSeconds": 180
+    }
+  }
+}
