@@ -6,7 +6,8 @@
 // GraphQL Inspector's `diff` is asynchronous and the CLI is not: the comparison runs in a child process of Node, as the reading of
 // a served schema does (schemacheck.ts), and only the changes come back.
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
+import { nodeResolve } from "./node-require.js";
+import { internalCommand, isStandalone, nodeEval } from "./standalone.js";
 import { issue } from "./issues.js";
 import { composedClientSchema, PlugbricksError } from "./platform.js";
 
@@ -30,8 +31,6 @@ export interface SchemaDiff {
   note?: string;
 }
 
-const nodeRequire = createRequire(import.meta.url);
-
 /** Runs in the child: reads {from, to} on stdin, writes the changes as JSON. Its arguments are the paths of the two libraries. */
 const WORKER = `
 const [corePath, graphqlPath] = process.argv.slice(1);
@@ -52,12 +51,41 @@ process.stdin.on("data", (d) => (text += d)).on("end", async () => {
 });
 `;
 
+/**
+ * The same worker, as the executable's own program (D64, stage 3): its two libraries are inside it, and it has no `node -e`. It reads
+ * {from, to} on standard input and writes the changes as JSON, as the script above does.
+ */
+export function runDiffProgram(): void {
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin
+    .on("data", (d: string) => (text += d))
+    .on("end", async () => {
+      try {
+        const { diff } = await import("@graphql-inspector/core");
+        const { buildSchema } = await import("graphql");
+        const { from, to } = JSON.parse(text) as { from: string; to: string };
+        const options = { assumeValidSDL: true };
+        const changes = await diff(buildSchema(from, options), buildSchema(to, options));
+        process.stdout.write(
+          JSON.stringify(changes.map((c) => ({ level: c.criticality.level, type: c.type, message: c.message, path: c.path }))),
+        );
+      } catch (e) {
+        process.stderr.write(String((e as Error)?.message ?? e));
+        process.exit(1);
+      }
+    });
+}
+
 const LEVEL: Record<string, Criticality> = { BREAKING: "breaking", DANGEROUS: "dangerous", NON_BREAKING: "safe" };
 const ORDER: Record<Criticality, number> = { breaking: 0, dangerous: 1, safe: 2 };
 
 /** The changes from the schema `from` to the schema `to`, both in SDL, most serious first. */
 export function diffSchemas(from: string, to: string): SchemaChange[] {
-  const r = spawnSync(process.execPath, ["-e", WORKER, nodeRequire.resolve("@graphql-inspector/core"), nodeRequire.resolve("graphql")], {
+  const run = isStandalone()
+    ? internalCommand("schema-diff")
+    : nodeEval(WORKER, nodeResolve("@graphql-inspector/core"), nodeResolve("graphql"));
+  const r = spawnSync(run.cmd, run.args, {
     input: JSON.stringify({ from, to }),
     encoding: "utf8",
     timeout: 60_000,

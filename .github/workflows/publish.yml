@@ -61,3 +61,109 @@ jobs:
         run: |
           npm publish -w plugbricks --tag next
           npm publish -w create-plugbricks --tag next
+
+  # The single executable (D64, stage 3), once the packages are out: built on each platform it is published for (Node is not
+  # cross-built), and started with no PATH before it is kept. The same steps as the CI's job of the same name.
+  executables:
+    name: executable (${{ matrix.target }})
+    needs: [publish]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-latest, file: plugbricks-linux-x64 }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, file: plugbricks-linux-arm64 }
+          - { target: macos-arm64, runner: macos-latest, file: plugbricks-macos-arm64 }
+          - { target: windows-x64, runner: windows-latest, file: plugbricks-windows-x64.exe }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - run: npm ci
+
+      - uses: ./.github/actions/build-executable
+        with:
+          file: ${{ matrix.file }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.file }}
+          path: packages/plugbricks/dist-standalone/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The GitHub release: one archive per platform (the executable, its licence and the notices of what is inside), and the sha256 of
+  # each in a file that is signed with no key, by this workflow, as the images are (D61): `cosign verify-blob` says it.
+  release:
+    name: release
+    needs: [executables]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Creates the release.
+      contents: write
+      # The signature: GitHub's token for this very run, in place of a key.
+      id-token: write
+    env:
+      TAG: ${{ github.ref_name }}
+      SIGNER: https://github.com/${{ github.repository }}/.github/workflows/publish.yml@refs/tags/${{ github.ref_name }}
+      ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: Make the archives
+        run: |
+          mkdir release
+          for dir in artifacts/plugbricks-*; do
+            name=$(basename "$dir")
+            target=${name#plugbricks-}
+            target=${target%.exe}
+            folder="plugbricks-$TAG-$target"
+            mkdir "$folder"
+            if [ "$target" = windows-x64 ]; then
+              cp "$dir/$name" "$folder/plugbricks.exe"
+            else
+              cp "$dir/$name" "$folder/plugbricks"
+              chmod 755 "$folder/plugbricks"
+            fi
+            cp "$dir/LICENSE" "$dir/NOTICE" "$dir/THIRD-PARTY-NOTICES.txt" "$folder/"
+            if [ "$target" = windows-x64 ]; then
+              zip -qr "release/$folder.zip" "$folder"
+            else
+              tar --create --gzip --file "release/$folder.tar.gz" "$folder"
+            fi
+          done
+          (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Sign the sums, with no key
+        run: |
+          cd release
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$SIGNER" --certificate-oidc-issuer "$ISSUER" SHA256SUMS
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" release/* --verify-tag --prerelease --title "$TAG" \
+            --notes "The single executable of plugbricks, which needs no Node. Check it before you run it: see \"The executable\" in docs/guide/getting-started.md. The changes are in CHANGELOG.md."

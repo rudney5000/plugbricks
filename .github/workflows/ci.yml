@@ -150,6 +150,58 @@ jobs:
 
       - run: npm test -w plugbricks -- dist
 
+  # The single executable (D64, stage 3): built on each platform it is published for, and started with no PATH, so that nothing
+  # it needs can be found on the machine. Node is not cross-built, so each platform builds its own. The job "executables" below
+  # is the one to require.
+  standalone:
+    name: standalone (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-latest, file: plugbricks-linux-x64 }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, file: plugbricks-linux-arm64 }
+          - { target: macos-arm64, runner: macos-latest, file: plugbricks-macos-arm64 }
+          - { target: windows-x64, runner: windows-latest, file: plugbricks-windows-x64.exe }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+
+      - uses: ./.github/actions/build-executable
+        with:
+          file: ${{ matrix.file }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.file }}
+          path: packages/plugbricks/dist-standalone/
+          retention-days: 7
+
+  executables:
+    name: executables
+    needs: [standalone]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every executable was built and run
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          node -e 'const bad = Object.entries(JSON.parse(process.env.NEEDS)).filter(([, n]) => n.result !== "success"); if (bad.length) { console.error("Not successful: " + bad.map(([name, n]) => name + " (" + n.result + ")").join(", ")); process.exit(1); }'
+
   # Linux, the end-to-end tests on a real Docker engine, one file per job: the files are about the same length, so the
   # slowest of them is the time of the whole.
   linux-docker:

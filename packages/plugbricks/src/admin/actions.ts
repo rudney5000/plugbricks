@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { K8sTarget, Runtime } from "../runtime.js";
+import { isStandalone } from "../standalone.js";
 
 export const ACTION_NAMES = ["add", "enable", "disable", "remove", "up"] as const;
 export type ActionName = (typeof ACTION_NAMES)[number];
@@ -173,8 +174,9 @@ export class ActionRunner {
   }
 
   private exec(record: ActionRecord): void {
+    // The executable is plugbricks itself (D64, stage 3): it takes the command's arguments as they are.
     const cmd = this.o.cli?.cmd ?? process.execPath;
-    const base = this.o.cli?.args ?? [fileURLToPath(new URL("../bin.js", import.meta.url))];
+    const base = this.o.cli?.args ?? (isStandalone() ? [] : [fileURLToPath(new URL("../bin.js", import.meta.url))]);
     const env: NodeJS.ProcessEnv = { ...process.env };
     delete env.PLUGBRICKS_OIDC_CLIENT_SECRET;
 

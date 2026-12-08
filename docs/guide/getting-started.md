@@ -9,7 +9,7 @@ The packages are not on npm yet, so `npm create plugbricks` does not work today.
 and `node <clone>/packages/plugbricks/dist/bin.js` where it says `npx plugbricks`.
 :::
 
-You need Node 22.12 or newer, and Docker with Compose v2.
+You need Node 22.12 or newer, and Docker with Compose v2. (Without Node: [the executable](./executable.md).)
 
 ## 1. Create a project
 

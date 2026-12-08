@@ -42,6 +42,7 @@ import {
   WAIT_ARGV0,
   WAIT_SCRIPT,
 } from "./common.js";
+import { isStandalone, packageText } from "../standalone.js";
 
 export const K8S_NAMESPACE_FILE = ".generated/k8s/namespace.yaml";
 export const K8S_RESOURCES_FILE = ".generated/k8s/resources.yaml";
@@ -672,6 +673,9 @@ export function routeDoc(plan: Plan): Yaml | undefined {
  * sources, .js once built), read from beside this driver.
  */
 function backupPrograms(): Record<string, string> {
+  // In the single executable (D64, stage 3) the built programs are assets, all .js.
+  if (isStandalone())
+    return Object.fromEntries(["backup-runner", "age", "s3"].map((name) => [`${name}.js`, packageText(`runner/${name}.js`)]));
   const ext = extname(fileURLToPath(import.meta.url));
   return Object.fromEntries(
     ["backup-runner", "age", "s3"].map((name) => [`${name}${ext}`, readFileSync(new URL(`../${name}${ext}`, import.meta.url), "utf8")]),

@@ -1,15 +1,13 @@
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import type { DocumentNode } from "graphql";
 import { authorizationBypasses } from "./authorization.js";
 import { issue, type Issue } from "./issues.js";
+import { nodeRequire } from "./node-require.js";
 
 // Checks that the subgraphs of the installed bricks compose into one federated schema, with
 // @wundergraph/composition (see decision D8). The composer is loaded the first time it is needed:
 // a platform without any subgraph never pays for it. It is a CommonJS package, so a synchronous
 // require is enough and add, remove and status stay synchronous.
-
-const nodeRequire = createRequire(import.meta.url);
 
 type Composition = typeof import("@wundergraph/composition");
 type GraphQL = typeof import("graphql");

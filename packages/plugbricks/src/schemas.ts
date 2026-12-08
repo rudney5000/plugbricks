@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import { fromAjv, type Issue } from "./issues.js";
+import { packageText } from "./standalone.js";
 
 /** Schemas are published from the main branch of the repository; their $id is that URL. */
 export const SCHEMA_BASE_URL = "https://raw.githubusercontent.com/rudney5000/plugbricks/main/packages/plugbricks/schemas/";
@@ -17,7 +17,7 @@ const ajv = new Ajv2020({ allErrors: true, strict: true });
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function load(file: string, id: string): { schema: any; validate: ValidateFunction } {
-  const schema = JSON.parse(readFileSync(new URL(`../schemas/${file}`, import.meta.url), "utf8"));
+  const schema = JSON.parse(packageText(`schemas/${file}`));
   if (schema.$id !== id) throw new Error(`schema ${file} has $id "${schema.$id}", expected "${id}"`);
   ajv.addSchema(schema);
   return { schema, validate: ajv.getSchema(id)! };

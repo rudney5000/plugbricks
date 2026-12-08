@@ -3709,7 +3709,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D64. Running plugbricks as a product: versions, compatibility, support, and the CLI without Node
 
-- **Status:** accepted on 2026-12-08, stages 1 and 2 implemented (below). Proposed on 2026-11-28. Phase E4.
+- **Status:** accepted on 2026-12-08, stages 1, 2 and 3 implemented (below). Proposed on 2026-11-28. Phase E4.
 - **The owner's answers (2026-12-08).** Support: a community project, written down, with no offer: the latest minor gets
   the fixes, the previous one the security fixes for 6 months after the next is published, at a maintainer's best effort
   (`SUPPORT.md`). 1.0: once the phase E4 is built and a 0.x version has been published on npm and tried; the contract is
@@ -3751,6 +3751,37 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     Kubernetes through `kubernetes (k3d)`.
   - **Not done, said as it is:** no managed distribution (it needs a cloud account the CI has not), so the proposal's
     "k3d plus one managed distribution" is k3d at two versions; the guide lists the standard objects rendered instead.
+- **Stage 3, as built (2026-12-08): the CLI as a single executable.** The owner's answers: Node's single executable applications (and not an
+  archive with Node and the package), for Linux x64 and arm64, macOS arm64 and Windows x64, in the GitHub release, with the sums signed with no key.
+  - **What it is.** `scripts/build-standalone.mjs` bundles the CLI with esbuild into one CommonJS file (the sources stay ES modules; `sea/entry.cjs` is
+    the entry), puts its schemas, templates, `package.json`, the admin's page and the programs of a scheduled backup in as assets, and injects the
+    blob into a copy of the Node that runs the script (postject). Node is not cross-built: each platform builds its own, on its own runner. macOS: the
+    signature of the copied binary is removed and an ad hoc one made after the injection. About 130 MB, Node being almost all of it; the bundle is 2 MB.
+    `THIRD-PARTY-NOTICES.txt` holds the licence of each of the 78 packages inside and Node's own (the build fails if it cannot find Node's licence).
+  - **What had to change in the code, and nowhere else.** (1) The files read beside the code (schemas, templates, the version, the admin's page, the
+    programs written into a ConfigMap) go through `src/standalone.ts`: from the package they are where they were; from the executable they are assets,
+    copied out for the process into a folder of its own that is removed when it ends (also on SIGINT and SIGTERM). (2) The programs that plugbricks starts
+    with `process.execPath` (the registry's client, S3, the diff of two schemas, the one-line scripts of `node -e`) would start the CLI again, since the
+    executable is plugbricks: it starts itself as `__internal <program>` (`src/internal.ts`), and the code says which with `nodeEval` and
+    `nodeProgram`. (3) A package loaded with `require` at run time (the composer, which a platform with no subgraph never loads) goes through
+    `src/node-require.ts`; the entry hands the bundled packages over by getter, so they still load when first asked for. (4) `import.meta.url` is a
+    name that is no file inside the bundle, so that a module that asks "was I started as a program?" answers no.
+  - **Held by tests.** `test/standalone.test.ts` (in every run): the commands in both modes, the internal programs, the packages the entry hands over
+    against those the sources ask for, and that no source starts `process.execPath` or reads a file beside the code outside the places that know about
+    the executable. `test/standalone-binary.test.ts`, on each platform in CI (`standalone`, and the job `executables` to require): the executable is
+    started **with no PATH**, and does what the package does: the same files from the same commands (a project, its composition and the router
+    configuration, a created service: compared byte for byte with the package's own CLI), the diff of two schemas in its own child (a field taken out
+    is breaking), a schema served elsewhere read by its one-line script, `doctor`'s port check, `brick push` and `add oci://` through its own registry
+    client (the same digest as the package's), the S3 program, and the admin's page served from its assets, with nothing left in the temporary folder
+    when it is stopped. Mutations of each of these were caught. On Linux x64, here, the build is reproducible (the same sha256 twice).
+  - **The release** (`publish.yml`, after the packages): a job per platform builds and runs the executable (the same composite action as the CI), then
+    `release` makes one archive per platform with the licence and the notices, a `SHA256SUMS`, signs it with no key as the images are (`cosign
+    sign-blob`, by the identity of the workflow on the tag), and creates a pre-release. `test/release-workflow.test.ts` reads the files: the identity
+    people verify against (the guide's page "The executable") is the one the workflow signs with, the right to sign and to write is the release job's,
+    every action is pinned. **Not run here:** the release itself (it needs a tag and GitHub's token), the keyless signature, macOS and Windows, and
+    Linux arm64: the CI is what builds and runs them. The first run on each is the first proof.
+  - **Left, said.** The executable has no `npm create`: a project is made with `plugbricks init`. A Windows or macOS executable is not signed by a
+    publisher (SmartScreen and Gatekeeper will ask); a code-signing certificate is the owner's to buy. macOS Intel and Windows on Arm are not built.
 - **Context:** while plugbricks is 0.x the contract may change in a minor version (D24), one person maintains it, and
   the CLI needs Node 22 even for a team that writes only Go or Python. A company adopting it asks what it may rely on.
 - **Proposal.**

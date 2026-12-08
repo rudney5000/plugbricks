@@ -1,0 +1,33 @@
+name: Build the executable
+description: >
+  Builds the single executable of plugbricks (D64, stage 3) for the machine it runs on, and runs the tests that start it with no PATH.
+  Run it from the root of a checkout, after setting up Node and running npm ci. The executable and its notices are in
+  packages/plugbricks/dist-standalone/. Node is not cross-built: each platform builds its own.
+
+inputs:
+  file:
+    description: The name the executable gets (plugbricks-linux-x64, plugbricks-windows-x64.exe...).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The admin's page is an asset of the executable: it is built, copied under dist/admin/ui (as prepack does) before the bundle.
+    - name: Build the package and the admin's page
+      shell: bash
+      run: |
+        npm run build -w plugbricks-admin
+        npm run build -w plugbricks
+        node packages/plugbricks/scripts/copy-admin-ui.mjs
+
+    - name: Build the executable
+      shell: bash
+      working-directory: packages/plugbricks
+      run: node scripts/build-standalone.mjs
+
+    - name: Run it, with no Node on the PATH
+      shell: bash
+      working-directory: packages/plugbricks
+      env:
+        PLUGBRICKS_BINARY: ${{ github.workspace }}/packages/plugbricks/dist-standalone/${{ inputs.file }}
+      run: npx vitest run test/standalone-binary.test.ts

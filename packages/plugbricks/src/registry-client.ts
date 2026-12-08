@@ -9,6 +9,7 @@ import { issue } from "./issues.js";
 import type { OciCredentials, OciRepository, OciRequest } from "./oci.js";
 import { PlugbricksError, readProject, type Project } from "./platform.js";
 import { readRegistryCredentials } from "./registries.js";
+import { nodeProgram } from "./standalone.js";
 import { defaultExec, type Exec } from "./runtime.js";
 
 export interface OciDeps {
@@ -110,7 +111,8 @@ export function callRegistry<T>(
     ...(caFileOf(project) ? { caFile: caFileOf(project) } : {}),
     ...(credentials ? { credentials } : {}),
   };
-  const res = (deps.exec ?? defaultExec)(process.execPath, ["--no-warnings", ociProgram()], {
+  const program = nodeProgram("oci", ociProgram());
+  const res = (deps.exec ?? defaultExec)(program.cmd, program.args, {
     cwd: project?.root ?? tmpdir(),
     timeoutMs: 600_000,
     input: JSON.stringify({ ...repo, ...op }),

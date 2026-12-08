@@ -60,6 +60,7 @@ export default defineConfig({
           { text: "The admin", link: "/guide/admin" },
           { text: "Known limits", link: "/guide/limits" },
           { text: "Versions and support", link: "/guide/contract" },
+          { text: "The executable", link: "/guide/executable" },
         ],
       },
       {

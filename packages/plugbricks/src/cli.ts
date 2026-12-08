@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +64,7 @@ import {
   type Runtime,
   type RuntimeDeps,
 } from "./runtime.js";
+import { isStandalone, packageFile, packageText } from "./standalone.js";
 
 export interface Io {
   cwd: string;
@@ -238,7 +239,7 @@ class UsageError extends Error {
 const usage = (...args: Parameters<typeof issue>) => new UsageError(issue(...args));
 
 function version(): string {
-  return JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+  return JSON.parse(packageText("package.json")).version;
 }
 
 /** The commands that write platform.json, platform.lock, .generated/, .secrets/ or the runtime. */
@@ -978,8 +979,9 @@ export function main(argv: string[], io: Io): number {
             throw new PlugbricksError([issue("ADMIN_OIDC_NOT_CONFIGURED", "")]);
           }
           if (found) io.stdout(`admin: OIDC issuer ${found.issuer} (from the ${found.brick} brick; --issuer overrides it)`);
-          const cliDir = dirname(fileURLToPath(import.meta.url));
-          const packagedUi = join(cliDir, "admin", "ui");
+          const cliDir = isStandalone() ? "" : dirname(fileURLToPath(import.meta.url));
+          // In the single executable (D64, stage 3) the page is an asset, copied out for this process.
+          const packagedUi = isStandalone() ? packageFile("admin-ui") : join(cliDir, "admin", "ui");
           const uiDir =
             values["ui-dir"] === undefined
               ? existsSync(join(packagedUi, "index.html"))

@@ -34,5 +34,11 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
   },
+  {
+    // The entry of the single executable is CommonJS on purpose: esbuild bundles its `require` calls (D64, stage 3).
+    files: ["packages/plugbricks/sea/entry.cjs"],
+    languageOptions: { sourceType: "commonjs" },
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
   prettier,
 );

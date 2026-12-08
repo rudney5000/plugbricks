@@ -437,8 +437,8 @@ export async function run(o: OciOperation): Promise<unknown> {
   }
 }
 
-// As a child process: the operation on standard input, the result on standard output.
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+/** The program: the operation on standard input, the result on standard output, a failure on standard error with exit code 1. */
+export function runAsProgram(): void {
   let input = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c: string) => (input += c));
@@ -452,3 +452,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
     );
   });
 }
+
+// Run as a program, not imported (the single executable starts it through internal.ts).
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) runAsProgram();
