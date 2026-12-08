@@ -1,7 +1,7 @@
 // An identity provider of the company's (D55, the oidc capability): bricks.<name>.external.oidc. No Docker and no provider: what is refused,
 // what the router and the services are given, what generate says the provider must hold, and what doctor asks. The real thing, a Keycloak that
 // the platform does not run and a token through the real router, is e2e-oidc-external.test.ts.
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import { main } from "../src/cli.js";
 import { planProject, platformOidcIssuer } from "../src/plan.js";
 import { readProject } from "../src/platform.js";
 import type { Exec } from "../src/runtime.js";
+import { restrictToCurrentUser } from "../src/secrets.js";
 
 const pkg = fileURLToPath(new URL("../", import.meta.url));
 const work = join(pkg, ".test-work/external-oidc");
@@ -48,7 +49,8 @@ const file = (path: string) => readFileSync(join(root, path), "utf8");
 /** The company's values, as a person writes them in .secrets/secrets.env. */
 const give = (lines: Record<string, string>) => {
   mkdirSync(join(root, ".secrets"), { recursive: true, mode: 0o700 });
-  chmodSync(join(root, ".secrets"), 0o700);
+  // As plugbricks restricts it (a DACL on Windows, where a mode means nothing): the folder is refused otherwise.
+  expect(restrictToCurrentUser(join(root, ".secrets")).ok).toBe(true);
   const was = existsSync(join(root, ".secrets/secrets.env")) ? file(".secrets/secrets.env") : "";
   writeFileSync(
     join(root, ".secrets/secrets.env"),
