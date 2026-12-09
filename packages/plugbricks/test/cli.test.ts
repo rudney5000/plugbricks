@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { chmodSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
+import { composerVersion } from "../src/federation.js";
 import type { Exec } from "../src/runtime.js";
 import { volumesToPrune, type Lock } from "../src/platform.js";
 import { lockSchema, platformSchema, schemaIssues } from "../src/schemas.js";
@@ -26,7 +27,8 @@ import { lockSchema, platformSchema, schemaIssues } from "../src/schemas.js";
 //   bricks/        bricks used only by this scenario (optional)
 //   expected/      golden platform.json / platform.lock after the last step (optional)
 // The scenario runs in .test-work/cli/<name>/ (inside the package, gitignored), with the
-// package examples copied to examples/. Set PLUGBRICKS_UPDATE_GOLDEN=1 to rewrite expected/.
+// package examples copied to examples/. Set PLUGBRICKS_UPDATE_GOLDEN=1 to rewrite expected/ (needed after a bump of
+// @wundergraph/composition: the router configuration names its version).
 
 interface Step {
   run?: string[];
@@ -236,7 +238,9 @@ describe("plugbricks CLI scenarios", () => {
       expect(code, detail).toBe(step.exit ?? 0);
       const codes = stderr.map((l) => /^error (\w+)/.exec(l)?.[1]).filter(Boolean);
       expect(codes, detail).toEqual(step.codes ?? []);
-      for (const want of [step.stdout ?? []].flat()) expect(stdout.join("\n"), detail).toContain(want);
+      // "@COMPOSER@" is the version of @wundergraph/composition that is installed: a bump of it (Dependabot's) changes no scenario.
+      for (const want of [step.stdout ?? []].flat())
+        expect(stdout.join("\n"), detail).toContain(want.replaceAll("@COMPOSER@", composerVersion()));
       if (answers) expect(answers, `${detail}\nanswers left unused`).toEqual([]);
       if (step.notStdout) expect(stdout.join("\n"), detail).not.toContain(step.notStdout);
       if (step.stderr) expect(stderr.join("\n"), detail).toContain(step.stderr);
