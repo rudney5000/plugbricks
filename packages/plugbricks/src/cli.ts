@@ -187,6 +187,13 @@ status --runtime also: 3 an enabled service is starting, unhealthy, stopped or n
 
 const vol = (v: VolumeRef) => `${v.brick}/${v.service}/${v.name}`;
 
+/** What SOPS (D54) did with the encrypted file: read it, and say so when it was written, since that is a change to commit. */
+function sopsLine(sops: { file: string; updated: boolean }): string {
+  return sops.updated
+    ? `Secrets: ${sops.file} was updated with the secrets it did not hold: commit it`
+    : `Secrets: decrypted from ${sops.file} into .secrets/secrets.env`;
+}
+
 function printIssues(io: Io, issues: Issue[], level = "error"): void {
   for (const i of issues) io.stderr(`${level} ${i.code}${i.path ? ` at ${i.path}` : ""}: ${i.message}`);
 }
@@ -1053,6 +1060,7 @@ export function main(argv: string[], io: Io): number {
           for (const f of g.files) io.stdout(`  ${f}`);
           if (g.secretsCreated.length)
             io.stdout(`Created ${g.secretsCreated.length} secret(s) in .secrets/: ${g.secretsCreated.join(", ")}`);
+          if (g.sops) io.stdout(sopsLine(g.sops));
           // An identity provider of the company's (D55): what it must hold, since plugbricks creates nothing in it.
           if (g.plan.identity) {
             const project = readProject(root);
@@ -1067,6 +1075,7 @@ export function main(argv: string[], io: Io): number {
           only(0, "");
           const r = up(root, runtime, { pruneVolumes: values["prune-volumes"] }, deps);
           if (r.generated.secretsCreated.length) io.stdout(`Created ${r.generated.secretsCreated.length} secret(s) in .secrets/`);
+          if (r.generated.sops) io.stdout(sopsLine(r.generated.sops));
           const plan = r.generated.plan;
           io.stdout(
             `Platform ${plan.platform} is up (${runtime}): ${plan.services.length} service(s)${plan.router ? " and the router" : ""}`,

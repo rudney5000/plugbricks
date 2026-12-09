@@ -30,7 +30,10 @@ describe("the CI workflow", () => {
     for (const name of ["quality", "ubuntu-latest", "kubernetes (k3d)"]) expect(lines, name).toContain(`    name: ${name}`);
     // macOS and Windows are one job over the two systems: the matrix names it.
     expect(workflow).toMatch(/^ {4}name: \$\{\{ matrix\.os \}\}$/m);
-    expect(listOf("os").sort()).toEqual(["macos-latest", "windows-latest"]);
+    // The names are the ones main requires; macOS runs on macos-15 (the macOS 26 image of macos-latest was short of runners), Windows on its own label.
+    expect(workflow).toMatch(/\{ os: macos-latest, runner: macos-15 \}/);
+    expect(workflow).toMatch(/\{ os: windows-latest, runner: windows-latest \}/);
+    expect(workflow).toMatch(/^ {4}runs-on: \$\{\{ matrix\.runner \}\}$/m);
   });
 
   it("runs every Docker end-to-end test file in a job, and every Kubernetes one on a cluster of its own", () => {

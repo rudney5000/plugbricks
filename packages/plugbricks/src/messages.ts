@@ -91,6 +91,16 @@ export const MESSAGES = {
   OBSERVABILITY_LOGS_INVALID: "observability.logs.address is not usable: {reason}",
   OBSERVABILITY_LOGS_NO_INTAKE:
     'observability.logs is true, but no brick receives the logs: add the brick "observability" (its collector does), or give the address of a fluentforward receiver that the Docker daemon on this machine reaches: "logs": { "address": "127.0.0.1:24224" }',
+  SOPS_FILE_INVALID: "secrets.sops.file is not usable: {reason}",
+  SOPS_NOT_FOUND:
+    "secrets.sops names an encrypted file, and the sops program is not installed (or does not answer): install sops {min} or later from https://github.com/getsops/sops/releases, and give it your key as you do for sops itself (SOPS_AGE_KEY_FILE, or the credentials of your KMS)",
+  SOPS_TOO_OLD:
+    "sops {found} is installed, and plugbricks needs {min} or later (--filename-override): install a newer one from https://github.com/getsops/sops/releases",
+  SOPS_TIMEOUT: 'sops did not answer in 60 seconds: a key server or a KMS that cannot be reached? Try "sops --decrypt" on the file by hand',
+  SOPS_DECRYPT_FAILED:
+    "sops could not decrypt {file}: {detail}\nGive sops a key that is one of the file's recipients (SOPS_AGE_KEY_FILE for age, the credentials of your KMS otherwise); nothing was changed",
+  SOPS_ENCRYPT_FAILED:
+    "sops could not encrypt the secrets into {file}: {detail}\nA rule of the .sops.yaml at the root of the project (or above it) must match the path {file}, with the recipients' keys; the file was not changed",
   ADMIN_ROLES_INVALID: "admin.roles: {reason}",
   EXTERNAL_OIDC_INVALID: "bricks.{brick}.external.oidc: {reason}",
   EXTERNAL_OIDC_MISSING:
