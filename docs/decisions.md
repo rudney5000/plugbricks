@@ -2856,8 +2856,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 ## D54. Secrets from a vault, not only from a file
 
 - **Status:** accepted and implemented (2026-12-04), stage 1: a Secret that the company creates, on Kubernetes. Stage 2, the
-  `ExternalSecret` that fills it, and stage 3, the rotation (`plugbricks secrets rotate`), implemented on 2026-12-05. Left:
-  SOPS for Compose. Proposed on 2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
+  `ExternalSecret` that fills it, and stage 3, the rotation (`plugbricks secrets rotate`), implemented on 2026-12-05. Stage 4
+  on 2026-12-09: SOPS, an encrypted secrets file that is committed (see "Stage 4" below). Proposed on 2026-11-28. Phase E2. Item 2 of section 6 of the roadmap.
 - **Context:** the passwords plugbricks generates are written to `.secrets/secrets.env` and `.secrets/k8s-secret.yaml`,
   restricted to the user (D6). This is right on a laptop; in production a company keeps secrets in a vault (HashiCorp
   Vault, a cloud secret manager), rotates them, and does not let them sit in a file of a working copy.
@@ -2883,7 +2883,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Left, and why.**
   - ~~**`ExternalSecret`.**~~ Done on 2026-12-05, stage 2 below.
   - ~~**Rotation.**~~ Done on 2026-12-05, stage 3 below.
-  - **SOPS for Compose.** An external tool to install and check in `doctor`: when someone needs it.
+  - ~~**SOPS for Compose.**~~ Done on 2026-12-09, stage 4 below.
   - ~~**`doctor`** does not check the Secret yet (`up` does).~~ Done on 2026-12-04: `doctor` reads the names of its keys as `up`
     does (the same function), and says that it is missing, which keys it lacks (a `problem`, with `secrets list` as the fix),
     or that it cannot be read (a `warning`: the account may not get secrets). Checked in `test/existing-secret.test.ts`.
@@ -2946,6 +2946,49 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     kept); on k3d in CI, `e2e-k8s-secrets` (both postgres passwords, the pods restarted, the old values refused).
   - **Not done.** Two values valid at once (a second role or key, then a switch): the restart closes the old connections, and
     the old pods may fail to open new ones for a few seconds.
+- **Stage 4: SOPS (2026-12-09, the recommendations).** A team that runs Compose in production keeps its secrets in git, encrypted, and
+  plugbricks reads and writes that file. **The real `sops`** (getsops), not an encryption of plugbricks's own: its keys and its rules
+  are the company's (`.sops.yaml`: age, a cloud KMS, Vault), its dotenv format encrypts each value and leaves the names readable, so
+  a diff of the file says which secret changed. plugbricks has its own age (D59) and did not use it for this: that would be a format
+  that no other tool of the company reads.
+  - **`secrets.sops.file`** in `platform.json` or, better, in an environment (`environments/production.json`, D53; `secrets` joins
+    what an overlay may hold): a path of the project written with `/`, not in `.secrets/` (which is never committed), `.git/`,
+    `.platform/` or `.generated/` (`SOPS_FILE_INVALID`). Without it nothing changes, and `sops` is never run. A development
+    environment keeps its plain `.secrets/secrets.env`.
+  - **The plaintext file stays.** Compose reads `.secrets/secrets.env` (and the Kubernetes Secret is made from the same values), so
+    the encrypted file is the source and `.secrets/secrets.env` what it is decrypted into, restricted to the user as before. It is not
+    kept off the disk: Compose needs the file for every command (`down` included), and `docker compose --env-file` cannot read a
+    pipe on Windows.
+  - **Pull and push.** `generate`, `up` and `secrets rotate` decrypt the file into `.secrets/secrets.env` (written only when it changes).
+    **The encrypted file wins** when both hold a variable (a colleague rotated and committed). A variable only the plaintext file holds
+    (a platform that had its secrets before it chose SOPS, or a value given by hand, D55) is kept and **encrypted into the file**, so
+    that nothing is lost and nothing is generated again: a retained volume still needs the password it was created with. A secret
+    that `generate` creates, and a rotation, are encrypted into the file too, **before** the platform restarts: `up` decrypts the
+    file, so a rotation that stayed in the plaintext file alone would be undone by the next one. `generate` and `up` say when
+    they wrote the file: it is a change to commit. Both runtimes use it (Kubernetes with its own Secret of the company, `kubernetes.secret`,
+    reads none and ignores it).
+  - **`sops` and its keys are the person's.** plugbricks never reads or sets a key (`SOPS_AGE_KEY_FILE`, the KMS credentials of the
+    environment are `sops`'s). It runs `sops --decrypt` and `sops --encrypt --filename-override <file>`, so that the creation rules of
+    `.sops.yaml` apply to the path, with `--input-type dotenv --output-type dotenv`. A refusal says what `sops` said, from its start
+    (never a value: it prints none) and what to give it; a missing `sops`, one older than 3.9.0 and a timeout (60 s: a KMS out of reach) have
+    their own messages. The check of the version comes first, before a secret is generated that could not be encrypted.
+  - **The file is replaced only by an encrypted file**: `sops` must succeed and print its `sops_mac=` line, and the write is atomic.
+  - **`doctor`** checks `sops` (installed, 3.9.0 or later, `--disable-version-check`), that the file decrypts with this machine's key, and says how many
+    secrets it holds, never which values; a file that does not exist yet is not a problem. `plugbricks check` runs nothing: it only reads the setting.
+  - **Measured on the real `sops` (3.13.3, and 3.9.0 for the minimum).** `sops --version` asks GitHub for the latest version unless
+    given `--disable-version-check` (three connections, measured with strace): plugbricks sends nothing anywhere the platform did not name
+    (D9), so it always gives it. 3.8.1 has no `--filename-override`. `/dev/stdin` as the input of `--encrypt` fails ("no such device or
+    address") when the standard input is a socket, which is what a program gets when it starts `sops` with input, so the plaintext is
+    written to a file of `.secrets/` (mode 600, removed at once, also on a failure) for that one call.
+  - **Not done.** The Kubernetes Secret as an `ExternalSecret` is stage 2 (a vault); SOPS for it would be a `SopsSecret` operator
+    (not asked). A command that makes the file or edits it (`sops <file>` does it). The plaintext file is not removed by `down`.
+  - **Checked.** `test/sops.test.ts` (21 tests with a fake `sops`: the setting's refusals, the first generation, a second run that writes
+    nothing, a machine with no plaintext file, a platform that had its secrets before, the encrypted file winning, Kubernetes, a
+    failure to decrypt, to encrypt or a missing `sops` that change nothing, a rotation, `doctor`; ten mutations, each caught) and
+    `test/e2e-sops.test.ts` with the real `sops` and age keys and a real Compose: the file the real `sops` reads gives the generated
+    values back, a platform comes up from the encrypted file alone with the passwords its PostgreSQL volume was made with (a login with
+    each over the container's own address, where the image does not trust), a rotation changes the file and the old password stops working,
+    and a key that is not a recipient is refused with `sops`'s words and changes nothing. Run with 3.13.3 and with 3.9.0.
 - **Options considered.** `ExternalSecret` first, as proposed (tied to one operator and to its API version); both modes at once
   (a larger first stage).
 - **Checked.** `test/existing-secret.test.ts` (rendering, nothing written, the checks of `up` with a fake kubectl, the listing,

@@ -218,6 +218,12 @@
     "SERVICE_NOT_RUNNING",
     "SERVICE_REQUIRED",
     "SERVICE_UNKNOWN",
+    "SOPS_DECRYPT_FAILED",
+    "SOPS_ENCRYPT_FAILED",
+    "SOPS_FILE_INVALID",
+    "SOPS_NOT_FOUND",
+    "SOPS_TIMEOUT",
+    "SOPS_TOO_OLD",
     "SUBGRAPH_PORT_MISSING",
     "SUBGRAPH_SCHEMA_INVALID",
     "SUBGRAPH_SERVICE_OR_URL",
@@ -568,7 +574,10 @@
         "/router/port",
         "/router/tls",
         "/router/tls/certificate",
-        "/router/tls/key"
+        "/router/tls/key",
+        "/secrets",
+        "/secrets/sops",
+        "/secrets/sops/file"
       ],
       "required": [
         "/admin/roles/claim",
@@ -594,7 +603,8 @@
         "/router/gateway/name",
         "/router/ingress/hostname",
         "/router/tls/certificate",
-        "/router/tls/key"
+        "/router/tls/key",
+        "/secrets/sops/file"
       ],
       "enums": {
         "/kubernetes/externalSecret/storeKind": [

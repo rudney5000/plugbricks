@@ -17,6 +17,7 @@ import { checkNetworkSettings, type NetworkSettings } from "./network.js";
 import { checkAdminSettings, type AdminSettings } from "./admin-settings.js";
 import { checkExternalOidc, isExternalSetting, type ExternalSetting } from "./external-oidc.js";
 import { checkObservabilitySettings, type ObservabilitySettings } from "./observability.js";
+import { checkSopsSettings, type SopsSettings } from "./sops.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
 import { checkRouterNone, FIRST_SUBGRAPH_PORT, type RouterNoneSettings } from "./router-none.js";
@@ -83,6 +84,8 @@ export interface Platform {
   network?: NetworkSettings;
   /** Where the router and the services send their traces and the router its metrics (D58): a collector of the company's. */
   observability?: ObservabilitySettings;
+  /** Where the secrets are kept, besides .secrets/secrets.env (D54): an encrypted file that is committed. */
+  secrets?: { sops?: SopsSettings };
   /** Who may use the admin: the groups or roles of the identity provider's token that give each role (D64, stage 4). */
   admin?: AdminSettings;
   /** Where `plugbricks backup` writes (D59): a folder of this machine, relative to the project or absolute. */
@@ -459,6 +462,7 @@ export function readProject(root: string, environment: string | undefined = acti
     ...checkNetworkSettings(p),
     ...checkObservabilitySettings(p),
     ...checkAdminSettings(p),
+    ...checkSopsSettings(p),
     ...checkExternalOidc(p),
     ...checkRouterAccess(p),
     ...checkRouterNone(p),

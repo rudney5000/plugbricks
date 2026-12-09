@@ -50,6 +50,7 @@ import { imagesOf } from "./plan-images.js";
 import { verifyImages } from "./trust-check.js";
 import { judge, trustRefusal } from "./trust.js";
 import { ensureSecrets, SECRETS_DIR, SECRETS_FILE, writePrivateFile, type RestrictOptions } from "./secrets.js";
+import { pullSecrets, pushSecrets } from "./sops.js";
 
 export const RUNTIMES = ["compose", "k8s"] as const;
 export type Runtime = (typeof RUNTIMES)[number];
@@ -168,6 +169,8 @@ export interface GenerateResult {
   files: string[];
   /** Secret variables created by this run (values are never returned). */
   secretsCreated: string[];
+  /** SOPS (D54): the encrypted file the secrets were read from, and whether this run wrote it (a secret generated, or one it did not hold). */
+  sops?: { file: string; updated: boolean };
 }
 
 /** Files under dir, as posix paths relative to it. */
@@ -201,6 +204,8 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
 
   // A Secret that the company creates (D54): no value is generated, and none is written for Kubernetes.
   const external = runtime === "k8s" && plan.existingSecret !== undefined;
+  // SOPS (D54): the encrypted file is decrypted into .secrets/secrets.env first, so that nothing that exists is generated again.
+  const pulled = external ? undefined : pullSecrets(project, deps.exec ?? defaultExec, deps.restrict);
   const secrets = external
     ? undefined
     : ensureSecrets(
@@ -222,6 +227,8 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
       ]);
     }
   }
+  // What was generated goes into the encrypted file too: it is the one that is committed.
+  const pushed = pulled && secrets?.ok && secrets.result.created.length > 0 ? pushSecrets(project, deps.exec ?? defaultExec) : undefined;
   const out: string[] = secrets ? [COMPOSE_ENV_FILE] : [];
   if (runtime === "k8s") {
     // The credentials of the registries are read only here, where Kubernetes needs them (D51).
@@ -245,7 +252,13 @@ export function generate(root: string, runtime: Runtime, deps: RuntimeDeps = {})
   for (const stale of listFiles(join(project.root, dir))) {
     if (!files[`${dir}/${stale}`]) rmSync(join(project.root, dir, stale), { force: true });
   }
-  return { runtime, plan, files: [...Object.keys(files), ...out].sort(), secretsCreated: secrets?.ok ? secrets.result.created : [] };
+  return {
+    runtime,
+    plan,
+    files: [...Object.keys(files), ...out].sort(),
+    secretsCreated: secrets?.ok ? secrets.result.created : [],
+    ...(pulled ? { sops: { file: pulled.file, updated: pulled.gained > 0 || pushed !== undefined } } : {}),
+  };
 }
 
 // ---------- running tools ----------

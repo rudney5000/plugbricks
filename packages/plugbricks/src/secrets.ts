@@ -174,11 +174,10 @@ export function ensureSecretsDir(root: string, opts: RestrictOptions = {}): { ok
 // endpoint of a bucket) may hold more, but nothing that an env file, a shell or YAML would read as something else.
 const LINE = /^(PB_[A-Z0-9_]+)=([^\s"'`$\\]+)$/;
 
-/** Reads secrets.env. Blank lines and lines starting with # are ignored; anything else must be KEY=value. */
-export function readSecrets(file: string): { ok: true; values: Map<string, string> } | { ok: false; issue: Issue } {
+/** The values of secrets.env as text, or of what `sops --decrypt` printed. `file` names the source in the error. */
+export function parseSecrets(text: string, file: string): { ok: true; values: Map<string, string> } | { ok: false; issue: Issue } {
   const values = new Map<string, string>();
-  if (!existsSync(file)) return { ok: true, values };
-  const lines = readFileSync(file, "utf8").split(/\r?\n/);
+  const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line.trim() === "" || line.startsWith("#")) continue;
@@ -187,6 +186,12 @@ export function readSecrets(file: string): { ok: true; values: Map<string, strin
     values.set(m[1], m[2]);
   }
   return { ok: true, values };
+}
+
+/** Reads secrets.env. Blank lines and lines starting with # are ignored; anything else must be KEY=value. */
+export function readSecrets(file: string): { ok: true; values: Map<string, string> } | { ok: false; issue: Issue } {
+  if (!existsSync(file)) return { ok: true, values: new Map() };
+  return parseSecrets(readFileSync(file, "utf8"), file);
 }
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
