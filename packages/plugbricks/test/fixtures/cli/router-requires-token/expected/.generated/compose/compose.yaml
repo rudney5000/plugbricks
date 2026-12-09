@@ -303,7 +303,7 @@ services:
       PROMETHEUS_ENABLED: "false"
       TRACING_ENABLED: "false"
     labels:
-      plugbricks.router-config-sha256: "005385839208d44103972437751ad3e3b38cda2e5d489b58b5150e5dd8446dc7"
+      plugbricks.router-config-sha256: "55ea342ed1bad295fb6bb252195c22c76c4344873d7b44c19d4eed96e5e81285"
       plugbricks.router-auth-sha256: "47f3346e09b0d3ee12329a86ccd52bada15df44e8b357d14b3931be13bd57039"
     volumes:
       - type: bind

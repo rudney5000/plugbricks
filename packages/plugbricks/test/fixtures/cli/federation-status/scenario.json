@@ -18,7 +18,7 @@
       "run": [
         "status"
       ],
-      "stdout": "Federation: sales; composed with @wundergraph/composition 0.68.2"
+      "stdout": "Federation: sales; composed with @wundergraph/composition @COMPOSER@"
     },
     {
       "mutate": {
