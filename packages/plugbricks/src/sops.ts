@@ -112,8 +112,8 @@ export function decryptSecrets(exec: Exec, root: string, file: string): Map<stri
 export const secretsText = (values: Map<string, string>, header?: string): string =>
   [...(header !== undefined ? [header] : []), ...[...values.keys()].sort().map((k) => `${k}=${values.get(k)}`), ""].join("\n");
 
-/** Where the plaintext is written for the one call that encrypts it: in the folder that is restricted to the user, and removed at once. */
-const encryptInput = (root: string) => join(root, SECRETS_DIR, `.encrypting-${process.pid}.env`);
+/** The file the plaintext is written to for the one call that encrypts it: in the folder that is restricted to the user, and removed at once. */
+const ENCRYPT_INPUT = `.encrypting-${process.pid}.env`;
 
 /**
  * Encrypts the values into the file. The rules of the company's `.sops.yaml` apply to the path of the file (`--filename-override`: the
@@ -122,8 +122,9 @@ const encryptInput = (root: string) => join(root, SECRETS_DIR, `.encrypting-${pr
  * is replaced only when sops succeeded and printed an encrypted file.
  */
 export function encryptSecrets(exec: Exec, root: string, file: string, values: Map<string, string>): void {
-  const input = encryptInput(root);
-  const rel = `${SECRETS_DIR}/${input.slice(input.lastIndexOf("/") + 1)}`;
+  const input = join(root, SECRETS_DIR, ENCRYPT_INPUT);
+  // Written with "/" as sops is given every path, on Windows too.
+  const rel = `${SECRETS_DIR}/${ENCRYPT_INPUT}`;
   writePrivateFile(input, secretsText(values));
   let r: ExecResult;
   try {
