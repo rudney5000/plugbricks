@@ -42,7 +42,7 @@
   "federation": {
     "composer": {
       "name": "@wundergraph/composition",
-      "version": "0.68.2"
+      "version": "0.68.3"
     },
     "routerCompatibilityVersion": "1",
     "schemaSha256": "3a75b12acd10cc3e0c3789151d5f42a220ed9689eec18d1936d650848e789906",

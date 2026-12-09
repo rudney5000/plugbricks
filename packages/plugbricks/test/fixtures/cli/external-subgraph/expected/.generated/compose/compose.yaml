@@ -18,7 +18,7 @@ services:
       PROMETHEUS_ENABLED: "false"
       TRACING_ENABLED: "false"
     labels:
-      plugbricks.router-config-sha256: "7cd5f20c2b63464423819e56123905d181bf2fdbf24141ea317f006afbc67415"
+      plugbricks.router-config-sha256: "5d47453d6d682f49aa8e7b35b21ca7da6c905976bc598eb0dfff35da14633cb1"
     volumes:
       - type: bind
         source: "./router-config.json"
