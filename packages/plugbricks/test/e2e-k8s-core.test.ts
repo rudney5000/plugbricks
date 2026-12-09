@@ -9,7 +9,7 @@ import { schemaIssues, statusRuntimeSchema } from "../src/schemas.js";
 import { ensureSecretsDir } from "../src/secrets.js";
 import { get, through, until } from "./helpers/graphql.js";
 import { checkDataIsolation, readData, writeData, type DataExec } from "./helpers/data.js";
-import { checkIsolation, readStores, writeStores, type Exec } from "./helpers/stores.js";
+import { checkBucketBackup, checkIsolation, readStores, writeStores, type Exec } from "./helpers/stores.js";
 import {
   cleanUpAfterAll,
   cli,
@@ -538,6 +538,20 @@ describe("Kubernetes driver against a real k3d cluster: the platform, the router
       expect(address.status, address.stderr).toBe(0);
       expect(address.stdout).toMatch(/^\d+(\.\d+){3}$/);
       checkIsolation(exec, address.stdout);
+
+      // A backup of the buckets by `kubectl exec` into the SeaweedFS pod, and a restore (D59, stage 6).
+      checkBucketBackup(exec, {
+        backup: () => {
+          const saved = cli(work, ["backup"]);
+          expect(saved.code, `${saved.out}\n${saved.err}`).toBe(0);
+          return join(work, /Backup in (.+)$/m.exec(saved.out)![1]);
+        },
+        restore: (folder) => {
+          const restored = cli(work, ["restore", "store-a", folder]);
+          expect(restored.code, `${restored.out}\n${restored.err}`).toBe(0);
+        },
+      });
+      readStores(exec);
 
       // down keeps both volumes; up finds the data again.
       expect(cli(work, ["down"]).code).toBe(0);

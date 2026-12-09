@@ -29,13 +29,7 @@
         }
       ],
       "healthcheck": {
-        "exec": [
-          "curl",
-          "-fsS",
-          "-o",
-          "/dev/null",
-          "http://127.0.0.1:8333/healthz"
-        ],
+        "exec": ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8333/healthz"],
         "startPeriodSeconds": 10
       },
       "env": {
@@ -48,22 +42,11 @@
     "object-storage": {
       "service": "s3",
       "ready": {
-        "exec": [
-          "curl",
-          "-fsS",
-          "-m",
-          "2",
-          "-o",
-          "/dev/null",
-          "http://${provider.host}:${provider.port}/healthz"
-        ]
+        "exec": ["curl", "-fsS", "-m", "2", "-o", "/dev/null", "http://${provider.host}:${provider.port}/healthz"]
       },
       "provision": {
         "image": "chrislusf/seaweedfs:4.55",
-        "command": [
-          "/bin/sh",
-          "/provision/create-bucket.sh"
-        ],
+        "command": ["/bin/sh", "/provision/create-bucket.sh"],
         "scripts": "provision",
         "env": {
           "S3_ENDPOINT": "http://${provider.host}:${provider.port}",
@@ -80,6 +63,31 @@
         "AWS_ACCESS_KEY_ID": "${secrets.consumer_access_key}",
         "AWS_SECRET_ACCESS_KEY": "${secrets.consumer_secret_key}",
         "S3_BUCKET": "${consumer.name}"
+      },
+      "backup": {
+        "exec": [
+          "/bin/sh",
+          "-c",
+          "mode=backup\n# What a bucket's backup and restore share (D59, stage 6). Run inside the SeaweedFS image, with its own tools only: sh, curl, awk and\n# sed. $1 is the bucket (the consumer's name); the administrator's keys and the S3 address come from the environment, the service's\n# own, or the backup job's (backup.job.env). The keys go to curl in a private file, never on a command line.\nset -eu\numask 077\nexport LC_ALL=C\nB=$1\nEP=$(printenv AWS_ENDPOINT_URL_S3 || echo http://127.0.0.1:8333)\ndir=$(mktemp -d)\ntrap 'rm -rf \"$dir\"' EXIT\nprintf 'user = \"%s:%s\"\\naws-sigv4 = \"aws:amz:us-east-1:s3\"\\nheader = \"x-amz-content-sha256: UNSIGNED-PAYLOAD\"\\nsilent\\nshow-error\\nfail\\n' \"$AWS_ACCESS_KEY_ID\" \"$AWS_SECRET_ACCESS_KEY\" >\"$dir/curl\"\nc() { curl -K \"$dir/curl\" \"$@\"; }\ndie() { echo \"$mode: $1\" >&2; exit 1; }\n# A name as the listing writes it (XML text) as it goes in a URL: the entities read, then every byte but letters, digits and . _ ~ / -\n# written as %XX. Nothing at all when the name holds an entity above 127 (a character that was not valid UTF-8), which a backup cannot carry.\nenc() {\n  awk 'BEGIN{for(i=0;i<256;i++)o[sprintf(\"%c\",i)]=i; e[\"&lt;\"]=60;e[\"&gt;\"]=62;e[\"&quot;\"]=34;e[\"&apos;\"]=39;e[\"&amp;\"]=38}\n  {n=length($0);r=\"\";i=1\n   while(i<=n){ch=substr($0,i,1)\n     if(ch==\"&\"){j=index(substr($0,i),\";\");t=substr($0,i,j);v=-1\n       if(t in e)v=e[t]\n       else if(t~/^&#x[0-9A-Fa-f]+;$/){v=0;h=toupper(substr(t,4,length(t)-4));for(k=1;k<=length(h);k++)v=v*16+index(\"0123456789ABCDEF\",substr(h,k,1))-1}\n       else if(t~/^&#[0-9]+;$/)v=substr(t,3,length(t)-3)+0\n       if(v<0||v>127)exit 3\n       r=r sprintf(\"%%%02X\",v);i+=j;continue}\n     if(ch~/[A-Za-z0-9._~\\/-]/)r=r ch;else r=r sprintf(\"%%%02X\",o[ch])\n     i++}\n   print r}'\n}\nunxml() { sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/\"/g' -e \"s/&apos;/'/g\" -e 's/&amp;/\\&/g'; }\ntab=$(printf '\\t')\nn=0\n# Every object of the bucket, a page of the listing at a time: calls \"$1 <size> <encoded name>\" for each.\neach() {\n  tok=\n  while :; do\n    if [ -n \"$tok\" ]; then c -G \"$EP/$B\" --data-urlencode list-type=2 --data-urlencode \"continuation-token=$tok\" >\"$dir/page\"; else c -G \"$EP/$B\" --data-urlencode list-type=2 >\"$dir/page\"; fi\n    { tr -d '\\n' <\"$dir/page\"; echo; } | sed 's/<Contents>/\\n&/g' | sed -n 's|^<Contents>.*<Key>\\([^<]*\\)</Key>.*<Size>\\([0-9]*\\)</Size>.*|\\2\\t\\1|p' >\"$dir/keys\"\n    # Tab separates the size from the name: a name cannot hold one as it is, the listing writes it &#x9;, and read keeps a space at either end.\n    while IFS=$tab read -r size key; do\n      name=$(printf '%s' \"$key\" | enc)\n      [ -n \"$name\" ] || die \"an object name holds a character that a backup does not carry\"\n      \"$1\" \"$size\" \"$name\"\n    done <\"$dir/keys\"\n    grep -q '<IsTruncated>true</IsTruncated>' \"$dir/page\" || break\n    tok=$(sed -n 's|.*<NextContinuationToken>\\([^<]*\\)</NextContinuationToken>.*|\\1|p' \"$dir/page\" | sed -e 's/&#34;/\"/g' -e \"s/&#39;/'/g\" | unxml)\n    case $tok in *'&#'*) die \"a page of the listing ends on an object whose name holds a control character\" ;; esac\n    [ -n \"$tok\" ] || die \"the listing says there is more and gives no way to ask for it\"\n  done\n}\n# A bucket on the standard output: for each object a line \"<size> <name> <content type>\" (the name written as in a URL, the type \"-\"\n# when it has none), its bytes, a line feed; then \"end <number of objects>\".\nsend() {\n  type=$(c -I \"$EP/$B/$2\" | sed -n 's/^[Cc]ontent-[Tt]ype: *\\(.*\\)\\r$/\\1/p' | head -n 1)\n  printf '%s %s %s\\n' \"$1\" \"$2\" \"$type\" | sed 's/ $/ -/'\n  c \"$EP/$B/$2\"\n  printf '\\n'\n  n=$((n + 1))\n}\neach send\nprintf 'end %s\\n' \"$n\"\n",
+          "bucket-backup",
+          "${consumer.name}"
+        ],
+        "job": {
+          "env": {
+            "AWS_ENDPOINT_URL_S3": "http://${provider.host}:${provider.port}",
+            "AWS_ACCESS_KEY_ID": "${secrets.admin_access_key}",
+            "AWS_SECRET_ACCESS_KEY": "${secrets.admin_secret_key}"
+          }
+        }
+      },
+      "restore": {
+        "exec": [
+          "/bin/sh",
+          "-c",
+          "mode=restore\n# What a bucket's backup and restore share (D59, stage 6). Run inside the SeaweedFS image, with its own tools only: sh, curl, awk and\n# sed. $1 is the bucket (the consumer's name); the administrator's keys and the S3 address come from the environment, the service's\n# own, or the backup job's (backup.job.env). The keys go to curl in a private file, never on a command line.\nset -eu\numask 077\nexport LC_ALL=C\nB=$1\nEP=$(printenv AWS_ENDPOINT_URL_S3 || echo http://127.0.0.1:8333)\ndir=$(mktemp -d)\ntrap 'rm -rf \"$dir\"' EXIT\nprintf 'user = \"%s:%s\"\\naws-sigv4 = \"aws:amz:us-east-1:s3\"\\nheader = \"x-amz-content-sha256: UNSIGNED-PAYLOAD\"\\nsilent\\nshow-error\\nfail\\n' \"$AWS_ACCESS_KEY_ID\" \"$AWS_SECRET_ACCESS_KEY\" >\"$dir/curl\"\nc() { curl -K \"$dir/curl\" \"$@\"; }\ndie() { echo \"$mode: $1\" >&2; exit 1; }\n# A name as the listing writes it (XML text) as it goes in a URL: the entities read, then every byte but letters, digits and . _ ~ / -\n# written as %XX. Nothing at all when the name holds an entity above 127 (a character that was not valid UTF-8), which a backup cannot carry.\nenc() {\n  awk 'BEGIN{for(i=0;i<256;i++)o[sprintf(\"%c\",i)]=i; e[\"&lt;\"]=60;e[\"&gt;\"]=62;e[\"&quot;\"]=34;e[\"&apos;\"]=39;e[\"&amp;\"]=38}\n  {n=length($0);r=\"\";i=1\n   while(i<=n){ch=substr($0,i,1)\n     if(ch==\"&\"){j=index(substr($0,i),\";\");t=substr($0,i,j);v=-1\n       if(t in e)v=e[t]\n       else if(t~/^&#x[0-9A-Fa-f]+;$/){v=0;h=toupper(substr(t,4,length(t)-4));for(k=1;k<=length(h);k++)v=v*16+index(\"0123456789ABCDEF\",substr(h,k,1))-1}\n       else if(t~/^&#[0-9]+;$/)v=substr(t,3,length(t)-3)+0\n       if(v<0||v>127)exit 3\n       r=r sprintf(\"%%%02X\",v);i+=j;continue}\n     if(ch~/[A-Za-z0-9._~\\/-]/)r=r ch;else r=r sprintf(\"%%%02X\",o[ch])\n     i++}\n   print r}'\n}\nunxml() { sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/\"/g' -e \"s/&apos;/'/g\" -e 's/&amp;/\\&/g'; }\ntab=$(printf '\\t')\nn=0\n# Every object of the bucket, a page of the listing at a time: calls \"$1 <size> <encoded name>\" for each.\neach() {\n  tok=\n  while :; do\n    if [ -n \"$tok\" ]; then c -G \"$EP/$B\" --data-urlencode list-type=2 --data-urlencode \"continuation-token=$tok\" >\"$dir/page\"; else c -G \"$EP/$B\" --data-urlencode list-type=2 >\"$dir/page\"; fi\n    { tr -d '\\n' <\"$dir/page\"; echo; } | sed 's/<Contents>/\\n&/g' | sed -n 's|^<Contents>.*<Key>\\([^<]*\\)</Key>.*<Size>\\([0-9]*\\)</Size>.*|\\2\\t\\1|p' >\"$dir/keys\"\n    # Tab separates the size from the name: a name cannot hold one as it is, the listing writes it &#x9;, and read keeps a space at either end.\n    while IFS=$tab read -r size key; do\n      name=$(printf '%s' \"$key\" | enc)\n      [ -n \"$name\" ] || die \"an object name holds a character that a backup does not carry\"\n      \"$1\" \"$size\" \"$name\"\n    done <\"$dir/keys\"\n    grep -q '<IsTruncated>true</IsTruncated>' \"$dir/page\" || break\n    tok=$(sed -n 's|.*<NextContinuationToken>\\([^<]*\\)</NextContinuationToken>.*|\\1|p' \"$dir/page\" | sed -e 's/&#34;/\"/g' -e \"s/&#39;/'/g\" | unxml)\n    case $tok in *'&#'*) die \"a page of the listing ends on an object whose name holds a control character\" ;; esac\n    [ -n \"$tok\" ] || die \"the listing says there is more and gives no way to ask for it\"\n  done\n}\n# What backup wrote, put back: the bucket's objects are deleted first (the bucket is what the backup holds, no more), then each one is\n# written again. The backup is read to its \"end\" line, which must name as many objects as were read.\ndrop() { c -X DELETE \"$EP/$B/$2\" >/dev/null; }\neach drop\nn=0\nseen=\nwhile IFS=' ' read -r size name type; do\n  if [ \"$size\" = end ]; then\n    [ \"$name\" = \"$n\" ] || die \"the backup holds $n objects and says $name\"\n    seen=yes\n    break\n  fi\n  # Exactly $size bytes: a block of 1 MiB at a time, then the rest. (head -c would read ahead into the next object.)\n  { dd bs=1048576 count=$((size / 1048576)) iflag=fullblock 2>/dev/null; r=$((size % 1048576)); [ \"$r\" -eq 0 ] || dd bs=$r count=1 iflag=fullblock 2>/dev/null; } |\n    if [ \"$type\" = - ]; then c -T - \"$EP/$B/$name\" >/dev/null; else c -T - -H \"Content-Type: $type\" \"$EP/$B/$name\" >/dev/null; fi\n  IFS= read -r _\n  n=$((n + 1))\ndone\n[ -n \"$seen\" ] || die \"the backup stops before its end\"\n",
+          "bucket-restore",
+          "${consumer.name}"
+        ]
       }
     }
   },
@@ -89,7 +97,5 @@
     "consumer_access_key": "restart",
     "consumer_secret_key": "restart"
   },
-  "tags": [
-    "storage"
-  ]
+  "tags": ["storage"]
 }

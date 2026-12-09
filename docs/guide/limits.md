@@ -21,9 +21,9 @@ What plugbricks does not do today. The reasons are in the [decisions](../decisio
   only with `kubernetes.egress`, by address ranges, not host names. DNS is let out to any address on port 53. A cluster
   whose network plugin does not enforce NetworkPolicies ignores them.
 - `backup` writes to a folder of this machine, or to an S3 bucket (encrypted only), and only for the providers that say how
-  (the example `postgres`); the schedule is the machine's (cron, a timer), or on Kubernetes a CronJob that sends to the
+  (the example `postgres` and `seaweedfs`); the schedule is the machine's (cron, a timer), or on Kubernetes a CronJob that sends to the
   bucket, for the providers whose manifest has `backup.job`. Restoring is always done from a machine. The bucket is
-  addressed path-style (`<endpoint>/<bucket>`), and reached directly: `network.proxy` is not used for it. RabbitMQ, Redis, NATS, SeaweedFS and Keycloak have no backup.
+  addressed path-style (`<endpoint>/<bucket>`), and reached directly: `network.proxy` is not used for it. RabbitMQ, Redis, NATS and Keycloak have no backup (Keycloak's realms are in the PostgreSQL that `database` backs up). A bucket's backup carries the objects' names, bytes and content types, not their metadata, tags, ACLs or versions ([D59](../decisions.md)).
 - On Kubernetes a service runs restricted only when its brick declares `security`; the waits and provision tasks of its
   capabilities run as their images say.
   Replicas are fixed: there is no autoscaling. There are no metrics and no tracing.

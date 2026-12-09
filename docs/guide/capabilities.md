@@ -91,6 +91,9 @@ npx plugbricks add seaweedfs
 named like it and a key that reads, writes, lists and deletes objects in that bucket, and does nothing else: no other
 bucket, no bucket policy or ACL (so nothing can be made public), no new key.
 
+`plugbricks backup` and `restore` carry a consumer's bucket too ([backups](./running.md#backups)): the objects' names, bytes and content
+types.
+
 The variables are the ones the AWS SDKs and tools read. The address has no sub-domain per bucket, so ask for
 path-style addresses where the library does not choose them itself:
 
@@ -122,6 +125,9 @@ npx plugbricks up        # returns once the realm answers: about 2 minutes the f
 
 Its console is at `http://127.0.0.1:<webPort>/admin/` (user `admin`, password `PB_KEYCLOAK__ADMIN_PASSWORD` in
 `.secrets/secrets.env`).
+
+In a company the provider is usually its own (Keycloak, Entra ID, Okta...): [say where its tokens come from](./running.md#an-identity-provider-that-your-company-runs)
+and the brick runs nothing.
 
 Once a brick provides `oidc`:
 
