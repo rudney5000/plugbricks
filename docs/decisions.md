@@ -3904,7 +3904,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     action arrive with the attributes above, and match the file. Mutations of the matching, the claim path and the sending were caught.
   - **Not done, said.** A sign-in that is refused, and a viewer's attempt at an action, are not in the audit (the admin answers and writes nothing). A collector that asks for a header or a
     token (D58 left it too). The groups of Entra's overage (a call to Graph). A real Entra, Okta or Authelia: only Keycloak's shape and the claims of the others, written from their
-    documentation, were tried, against a provider that is a fake. The admin's own page does not show `sub` and `grant` yet.
+    documentation, were tried, against a provider that is a fake. ~~The admin's own page does not show `sub` and `grant`.~~ Done on 2026-12-09: the Audit page's "Who" column shows the role with `via <group>` and the provider's identifier (long values cut in the middle, the full text in the tooltip); older lines and `--dev` show the role alone (`packages/admin/src/lib.test.ts`).
 - **Context:** while plugbricks is 0.x the contract may change in a minor version (D24), one person maintains it, and
   the CLI needs Node 22 even for a team that writes only Go or Python. A company adopting it asks what it may rely on.
 - **Proposal.**

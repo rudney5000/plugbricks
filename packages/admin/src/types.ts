@@ -115,7 +115,11 @@ export interface ActionRecord {
 export interface AuditEntry {
   time: string;
   user: string;
+  /** The identity provider's identifier of the person: stable, where a name or an address may change (D64, stage 4). Absent in older entries. */
+  sub?: string;
   role: string;
+  /** The value of the token (a group, a role) that gave the role. Absent in older entries and with `--dev`. */
+  grant?: string;
   action: string;
   brick: string;
   result: "Accepted" | "Success" | "Refused" | "Failed";

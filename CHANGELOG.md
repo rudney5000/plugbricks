@@ -103,6 +103,7 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - Observability: `observability` in `platform.json` (or in an environment) sends the router's traces and metrics and the traces of
   every service to an OpenTelemetry collector that the company runs, over OTLP/HTTP; the router takes a `telemetry` section of
   its `router.yaml`, the services the variables of the OpenTelemetry SDKs. Nothing is sent without it (D58).
+- The admin's Audit page shows, for each entry, the group of the sign-in token that gave the role and the identity provider's identifier of the person (D64).
 - `backup` and `restore` for the buckets of the brick `seaweedfs` (`object-storage`): the objects' names, bytes and content types, streamed over
   S3 by a script that runs in the service, and by the scheduled backup of a cluster (D59).
 - `observability.logs` (Docker Compose): the logs of the router and of every service go to the collector too, by Docker's `fluentd` logging
