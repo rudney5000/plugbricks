@@ -18,7 +18,7 @@
     "@apollo/subgraph": "2.17.0",
     "graphql": "17.1.0",
     "graphql-yoga": "6.1.1",
-    "jose": "6.2.19",
+    "jose": "6.3.0",
     "pg": "8.23.1"
   },
   "devDependencies": {
