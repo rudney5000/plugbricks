@@ -89,6 +89,10 @@ describe("the brick", () => {
     const config = JSON.parse(m.services[1].env.OTEL_CONFIG.replace(/\$\{[^}]*\}/g, "x"));
     expect(Object.keys(config.service.pipelines)).toEqual(["traces", "metrics", "logs"]);
     expect(config.receivers.otlp.protocols.http.endpoint).toBe("0.0.0.0:4318");
+    // The logs (D58, stage 3): Docker's fluentd driver is received on the port the manifest names as the intake, into the logs pipeline.
+    expect(config.receivers.fluentforward.endpoint).toBe("0.0.0.0:24224");
+    expect(config.service.pipelines.logs.receivers).toEqual(["otlp", "fluentforward"]);
+    expect(m.services[1].extraPorts).toEqual([{ name: "fluentd", port: 24224 }]);
     expect(m.services[1].args).toEqual(["--config=env:OTEL_CONFIG"]);
   });
 

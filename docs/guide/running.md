@@ -253,7 +253,7 @@ replaced, a few seconds.
 
 ## Backups
 
-A provider that says how (`backup` and `restore` in its manifest, as the example `postgres` does) lets you save what each
+A provider that says how (`backup` and `restore` in its manifest, as the examples `postgres` and `seaweedfs` do) lets you save what each
 of its consumers stores, and put it back ([D59](../decisions.md)). The platform must be running.
 
 ```bash
@@ -263,13 +263,16 @@ npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
 ```
 
 - A backup is a dated folder in `.backups/`: one file per consumer and capability, written by the provider's own tool
-  (`pg_dump` for PostgreSQL), and `backup.json`, which holds the sha256 of each one. `.backups/` is restricted to you, like
+  (`pg_dump` for PostgreSQL; for a SeaweedFS bucket, a shell script that reads its objects over S3), and `backup.json`, which holds the sha256 of each one. `.backups/` is restricted to you, like
   `.secrets/`, and never committed: it holds the platform's data.
 - Elsewhere: `--to <folder>`, or `"backup": { "folder": "/mnt/backups/demo" }` in `platform.json` or in an environment.
   Copy the folders to another machine yourself: a backup kept on the disk it saves is lost with it.
 - `restore` checks every file against its sha256, **stops the brick's services**, has the provider put its data back (the
   example `postgres` replaces the database in one transaction), and starts them again, even when the restore fails. The
   provider must be the brick that made the backup.
+- A **bucket** (`seaweedfs`) is saved object by object, as a stream, with the names, the bytes and the content type of each: not the metadata,
+  tags, ACLs or versions. It is not a snapshot (stop the consumer for a consistent one), and `restore` makes the bucket what the backup
+  holds: it deletes the objects that are not in it first.
 - With `--runtime k8s` (and `--context`), the commands run in the provider's pod, and the brick is scaled to zero meanwhile.
 - **Encrypted**: name the [age](https://age-encryption.org) public keys that may read them, usually in the environment that
   holds the real data. `plugbricks backup-key <file>` makes a key (as `age-keygen` does) and prints its public key:
@@ -362,8 +365,8 @@ run, which forwards to OpenSearch or to whatever you use ([D58](../decisions.md)
   `network.proxy.noProxy` when it is inside your network.
 - **The admin's audit log** goes to the same collector, as log records to `/v1/logs` ([the admin](./admin.md#for-a-team)); `"audit": false`
   keeps it in its file only.
-- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. The logs of the services
-  stay the runtime's (`plugbricks logs`).
+- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. The logs of the containers
+  stay the runtime's (`plugbricks logs`) unless you ask for them [below](#the-logs-on-docker-compose).
 
 **On a laptop**, the brick `observability` runs the collector and OpenSearch with its dashboards, so that there is something to send to:
 
@@ -376,6 +379,30 @@ Add `"observability": { "otlp": { "endpoint": "http://observability-collector:43
 of the router are then in OpenSearch, and its dashboards are on `127.0.0.1:<webPort>` (`plugbricks status` says which). It needs about
 1.5 GB of memory and runs OpenSearch with **its security plugin off**, one node, reached from the platform's network only: it is for
 development and demonstrations. In production, give the address of your own collector.
+
+### The logs, on Docker Compose
+
+`"logs": true` in `observability` sends the logs of the router and of every service to the collector too ([D58](../decisions.md)), as
+log records in OpenSearch (the brick's collector keeps them with the traces):
+
+```json
+{ "observability": { "otlp": { "endpoint": "http://observability-collector:4318" }, "logs": true } }
+```
+
+- It uses **Docker's `fluentd` logging driver**, which the Docker daemon runs from this machine: it dials the collector's `fluentforward`
+  receiver itself, so the address is not `otlp.endpoint`. With the brick, the collector publishes that receiver on `127.0.0.1:24224` (the
+  loopback only, nothing else of the brick is published). With a collector of your own, give its address:
+  `"logs": { "address": "10.0.0.5:24224" }`, which the daemon of this machine reaches.
+- Each line is a record whose body is the line, tagged `<platform>.<service>` (`fluent.tag`), with the container's name and `stdout` or
+  `stderr`. The router's request lines carry the `trace_id` of the trace, so a log is found from its trace.
+- `plugbricks logs` and `docker logs` keep working: Docker keeps its own copy of every line.
+- Docker sends in the background (`fluentd-async`), so a container starts even when the collector is not up yet. **A line written
+  before the collector listens is not in OpenSearch**, and is in `plugbricks logs`: start the collector first, or restart a service to
+  see its start again.
+- If port 24224 is taken, `up` says so and names `observability.logs`: give another receiver's address. The tasks that run once
+  (provision, wait) keep the runtime's logs.
+- **Kubernetes** gets nothing from this setting: a cluster already has an agent that takes the logs of its pods (a `filelog` receiver, Fluent
+  Bit, the provider's own), and plugbricks does not ship another. `doctor` says so.
 
 ## A database that your company runs
 
