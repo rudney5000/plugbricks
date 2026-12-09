@@ -24,8 +24,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          # The check keeps its name, macos-latest (main requires it), and runs on macos-15: the macOS 26 image that macos-latest points to
+          # had no Apple silicon runner for fifteen minutes at a time, in several runs ("not acquired by Runner … capacity
+          # constraints"), while macos-15 got one at once. The executable of the job below is on the same label.
+          - { os: macos-latest, runner: macos-15 }
+          - { os: windows-latest, runner: windows-latest }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       # Actions pinned by commit SHA; the comment gives the release it was resolved from.
