@@ -3,6 +3,7 @@
 import { imagesOf as planImages } from "./plan-images.js";
 import { verifyImages } from "./trust-check.js";
 import { withoutTrailingSlashes } from "./observability.js";
+import { decryptSecrets, sopsFileOf, sopsVersion } from "./sops.js";
 import { dockerBuildArgs, dockerBuildText } from "./network.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -46,6 +47,7 @@ export interface Check {
     | "deprecations"
     | "schema"
     | "secrets"
+    | "sops"
     | "docker"
     | "compose"
     | "ports"
@@ -877,6 +879,37 @@ function observabilityCheck(project: Project): Check | undefined {
 }
 
 /**
+ * SOPS (D54): that `sops` is installed and recent enough, and that the encrypted file decrypts with the key this machine gives it. Nothing
+ * is printed of what it holds but how many secrets there are. A file that does not exist yet is not a problem: `generate` and `up` make it.
+ */
+function sopsCheck(project: Project, exec: Exec, root: string): Check | undefined {
+  const file = sopsFileOf(project);
+  if (file === undefined) return undefined;
+  const fail = (e: unknown): Check => {
+    if (!(e instanceof PlugbricksError)) throw e;
+    const i = e.issues[0];
+    return problem("sops", formatMessage(i.code, i.params), "fix it, then run doctor again");
+  };
+  let version: string;
+  try {
+    version = sopsVersion(exec, root);
+  } catch (e) {
+    return fail(e);
+  }
+  if (!existsSync(join(root, file)))
+    return ok(
+      "sops",
+      `sops ${version}: ${file} does not exist yet: generate and up make it, with the rules of your .sops.yaml (from .secrets/secrets.env when that exists)`,
+    );
+  try {
+    const n = decryptSecrets(exec, root, file).size;
+    return ok("sops", `sops ${version}: ${file} decrypts with the key of this machine (${n} secret${n === 1 ? "" : "s"})`);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
  * How clients reach the router (D56), as far as the project says, before anything runs: on Compose the certificate and key
  * of router.tls (readable, matching, not expired, the key private to its owner); on either runtime, a field the other
  * runtime only knows. Nothing when platform.json gives no router access.
@@ -1150,6 +1183,8 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
   if (network) checks.push(network);
   const telemetry = project && observabilityCheck(project);
   if (telemetry) checks.push(telemetry);
+  const decrypting = project && sopsCheck(project, exec, root);
+  if (decrypting) checks.push(decrypting);
   const trusted = project && trustCheck(project, runtime, exec, root, deps.k8s);
   if (trusted) checks.push(trusted);
   if (project) checks.push(...externalServerCheck(project, runtime, exec, root, deps.reach ?? defaultReach, deps.k8s));

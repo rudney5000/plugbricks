@@ -578,6 +578,26 @@
         }
       }
     },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where the platform's secrets are kept besides .secrets/secrets.env (D54).",
+      "properties": {
+        "sops": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "description": "SOPS: the secrets are kept in an encrypted file that you commit, and decrypted into .secrets/secrets.env by generate and up (and encrypted again when a secret is generated or rotated). The sops program, and its keys and rules (.sops.yaml: age, a KMS, Vault), are yours; plugbricks never reads a key. Put it in an environment (environments/production.json) to keep a plain .secrets/secrets.env for development.",
+          "properties": {
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The encrypted file, relative to the project and written with /: secrets/production.sops.env. SOPS's dotenv format: the names stay readable, the values are encrypted. Not in .secrets/ (never committed). A rule of your .sops.yaml must match its path."
+            }
+          }
+        }
+      }
+    },
     "bricks": {
       "type": "object",
       "description": "Installed bricks, keyed by the name in their plugin.json.",

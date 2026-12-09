@@ -61,7 +61,9 @@ describe("the compatibility matrix of the guide", () => {
   it("names the router pinned, and the systems the CLI is tested on", () => {
     expect(row("The router")[1]).toContain(`Cosmo router ${tools.images.router.tag}, pinned by digest`);
     expect(row("Systems (the CLI)")[1]).toBe("Linux, macOS and Windows");
-    expect(workflow).toMatch(/os: \[macos-latest, windows-latest\]/);
+    // macOS and Windows, one job: its check is named macos-latest and windows-latest, as main requires; macOS runs on macos-15.
+    expect(workflow).toMatch(/\{ os: macos-latest, runner: macos-15 \}/);
+    expect(workflow).toMatch(/\{ os: windows-latest, runner: windows-latest \}/);
   });
 
   it("says that the Docker versions tested are written in the summary of each end-to-end job", () => {

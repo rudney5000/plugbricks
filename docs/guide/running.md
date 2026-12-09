@@ -194,7 +194,40 @@ npx plugbricks up --runtime k8s --context my-cluster
   key, instead of leaving the pods in `CreateContainerConfigError`. `doctor --runtime k8s` makes the same check beforehand.
 - An export holds none of the platform's secrets: its README says which Secret to create.
 - An environment may name its own Secret (`environments/production.json`, [D53](../decisions.md)); Docker Compose keeps the
-  file in `.secrets/`. Left for later: SOPS.
+  file in `.secrets/`, or encrypted in git with SOPS ([below](#secrets-in-git-with-sops)).
+
+### Secrets in git with SOPS
+
+A team that runs Compose in production keeps its secrets in the repository, encrypted with [SOPS](https://github.com/getsops/sops) ([D54](../decisions.md)).
+Install `sops` (3.9.0 or later), give it the rule for the file in your `.sops.yaml` (age keys, or your KMS), and name the file in the
+environment:
+
+```yaml
+# .sops.yaml
+creation_rules:
+  - path_regex: secrets/.*\.sops\.env$
+    age: age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+```
+
+```json
+{ "secrets": { "sops": { "file": "secrets/production.sops.env" } } }
+```
+
+```bash
+npx plugbricks up --env production      # generates the secrets, encrypts them into secrets/production.sops.env
+git add secrets/production.sops.env     # commit it: the names are readable, the values are not
+```
+
+- On a machine that has the file and a key (a checkout, a CI), `up` decrypts it into `.secrets/secrets.env` and starts the platform with the
+  passwords its volumes were made with: nothing is generated again. `.secrets/secrets.env` is still what Compose reads: restricted to you, and
+  never committed.
+- The encrypted file wins over `.secrets/secrets.env` when both hold a variable. A variable only `.secrets/secrets.env` holds (a platform
+  that had its secrets before it chose SOPS, or a value you give by hand) is encrypted into the file, so nothing is lost or made again.
+- A secret `up` generates and a rotation (`plugbricks secrets rotate`) are encrypted into the file; `up` says when it wrote it: commit it. To change a
+  value yourself, `sops secrets/production.sops.env`.
+- Your keys are `sops`'s, never plugbricks's: `SOPS_AGE_KEY_FILE` for age, the credentials of your KMS otherwise. `doctor` checks that `sops` is
+  there and that the file decrypts with the key of this machine, and tells how many secrets it holds, never their values.
+- The same file feeds `--runtime k8s` (the Secret plugbricks applies is made from it), unless `kubernetes.secret` names the company's own.
 
 ### Filled from your vault by the External Secrets Operator
 

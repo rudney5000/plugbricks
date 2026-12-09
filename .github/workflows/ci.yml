@@ -24,8 +24,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          # The check keeps its name, macos-latest (main requires it), and runs on macos-15: the macOS 26 image that macos-latest points to
+          # had no Apple silicon runner for fifteen minutes at a time, in several runs ("not acquired by Runner … capacity
+          # constraints"), while macos-15 got one at once. The executable of the job below is on the same label.
+          - { os: macos-latest, runner: macos-15 }
+          - { os: windows-latest, runner: windows-latest }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       # Actions pinned by commit SHA; the comment gives the release it was resolved from.
@@ -163,7 +168,10 @@ jobs:
         include:
           - { target: linux-x64, runner: ubuntu-latest, file: plugbricks-linux-x64 }
           - { target: linux-arm64, runner: ubuntu-24.04-arm, file: plugbricks-linux-arm64 }
-          - { target: macos-arm64, runner: macos-latest, file: plugbricks-macos-arm64 }
+          # macos-15, not macos-latest (macOS 26 today): the 26 image of Apple silicon had no runner for this job for 15 minutes, three
+          # attempts in a row ("not acquired by Runner … capacity constraints"), while the unit tests above got one. The release builds on the
+          # same label (publish.yml), so that what is tested here is what is published.
+          - { target: macos-arm64, runner: macos-15, file: plugbricks-macos-arm64 }
           - { target: windows-x64, runner: windows-latest, file: plugbricks-windows-x64.exe }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -223,6 +231,7 @@ jobs:
             e2e-attestations,
             e2e-admin-audit,
             e2e-oidc-external,
+            e2e-sops,
           ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -253,6 +262,19 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/age/age" "$RUNNER_TEMP/age/age-keygen" "$RUNNER_TEMP/bin/"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/age" --version
+
+      # The secrets file with SOPS (D54): the sops program, from the release pinned in tools.json and checked against its sha256 before
+      # it is installed. A key for it is made by the test itself (plugbricks backup-key).
+      - name: Install sops (sha256 from tools.json, checked before it is installed)
+        if: matrix.file == 'e2e-sops'
+        run: |
+          pin() { node -p "require('./tools.json').tools.sops.platforms['linux-amd64'].$1"; }
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/sops" "$(pin url)"
+          echo "$(pin sha256)  $RUNNER_TEMP/sops" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 0755 "$RUNNER_TEMP/sops" "$RUNNER_TEMP/bin/sops"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/sops" --version --disable-version-check
 
       # The compatibility matrix (D64, stage 2): the Docker Engine and the Compose of the runner are the ones tested,
       # written in the summary of the job.

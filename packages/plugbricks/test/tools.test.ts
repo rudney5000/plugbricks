@@ -22,8 +22,8 @@ const PLATFORMS = ["linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64",
 const names = Object.keys(tools);
 
 describe("tools.json", () => {
-  it("pins k3d, kubectl, the kubectl of the oldest Kubernetes tested (D64) and age (backups, D59); Score is no longer used (decision D5)", () => {
-    expect([...names].sort()).toEqual(["age", "k3d", "kubectl", "kubectl-oldest"]);
+  it("pins k3d, kubectl, the kubectl of the oldest Kubernetes tested (D64), age (backups, D59) and sops (D54); Score is no longer used (decision D5)", () => {
+    expect([...names].sort()).toEqual(["age", "k3d", "kubectl", "kubectl-oldest", "sops"]);
   });
 
   it.each(names)("%s: one entry per OS and architecture, each with version and sha256 (or an explicit reason)", (name) => {
@@ -42,9 +42,14 @@ describe("tools.json", () => {
       expect(p.url, `${name} ${platform}`).toMatch(/^https:\/\//);
       expect(p.url, `${name} ${platform} url names the version`).toContain(t.version);
       const [os, arch] = platform.split("-");
-      expect(p.url, `${name} ${platform} url names the platform`).toMatch(new RegExp(`${os}[_/-]${arch}`));
+      // sops names its Windows assets by architecture only (sops-v3.13.3.amd64.exe), and separates the parts with dots.
+      expect(p.url, `${name} ${platform} url names the platform`).toMatch(new RegExp(`(${os}[._/-])?${arch}`));
       expect(p.binary.endsWith(".exe"), `${name} ${platform} binary`).toBe(os === "windows");
     }
+  });
+
+  it("sops: the linux-amd64 hash is the one of the binary downloaded and run on 2026-12-09", () => {
+    expect(tools["sops"].platforms["linux-amd64"].sha256).toBe("e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b");
   });
 
   it("no two entries share a sha256", () => {
