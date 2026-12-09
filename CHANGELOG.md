@@ -106,6 +106,7 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - `secrets.sops.file` in `platform.json` or an environment: the secrets are kept in a file that you commit, encrypted with `sops` (your keys and
   your `.sops.yaml`), decrypted into `.secrets/secrets.env` by `generate` and `up`, and encrypted again when a secret is generated or rotated;
   `doctor` checks `sops` (D54).
+- The admin's Audit page shows, for each entry, the group of the sign-in token that gave the role and the identity provider's identifier of the person (D64).
 - `backup` and `restore` for the buckets of the brick `seaweedfs` (`object-storage`): the objects' names, bytes and content types, streamed over
   S3 by a script that runs in the service, and by the scheduled backup of a cluster (D59).
 - `observability.logs` (Docker Compose): the logs of the router and of every service go to the collector too, by Docker's `fluentd` logging

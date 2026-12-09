@@ -5,11 +5,13 @@ import {
   describeAuthorization,
   filterByTag,
   hostsOf,
+  middleCut,
   needsDeploy,
   reachability,
   requiredBy,
   summary,
   tone,
+  whoLines,
 } from "./lib.js";
 import type { AdminBrick, AdminDependency, RouterView } from "./types.js";
 
@@ -191,5 +193,31 @@ describe("describeAuthorization", () => {
     expect(describeAuthorization({ ...base, state: "roles", mutations: "orders:write" })).toBe(
       "queries: any valid token; mutations: orders:write",
     );
+  });
+});
+
+describe("the person behind an audit entry", () => {
+  it("keeps a short text as it is, and cuts a long one in the middle so that both ends stay", () => {
+    expect(middleCut("/platform/admins")).toBe("/platform/admins");
+    expect(middleCut("a".repeat(28))).toBe("a".repeat(28));
+    const long = "/corp/engineering/platform/team-a/admins-of-the-platform";
+    // 28 characters: the first 14, the cut, the last 13.
+    expect(middleCut(long)).toBe("/corp/engineer…-the-platform");
+    expect(middleCut(long)).toHaveLength(28);
+    expect(middleCut("abcdefghij", 5)).toBe("ab…ij");
+  });
+
+  it("says the role and where it came from, with the full value in the title, and the provider's identifier", () => {
+    const sub = "00u8f3k2lXyZ0123456789abcdef-the-stable-identifier";
+    const who = whoLines({ role: "admin", grant: "/platform/admins", sub });
+    expect(who.role).toBe("admin");
+    expect(who.grant).toEqual({ text: "/platform/admins", title: 'The role comes from "/platform/admins" in the sign-in token' });
+    expect(who.sub?.text).toHaveLength(20);
+    expect(who.sub?.title).toBe(`Identifier at the identity provider: ${sub}`);
+  });
+
+  it("says only the role for an entry written before the identifier and the group were kept, or with --dev", () => {
+    expect(whoLines({ role: "viewer" })).toEqual({ role: "viewer" });
+    expect(whoLines({ role: "admin", grant: "", sub: "" })).toEqual({ role: "admin" });
   });
 });

@@ -1,4 +1,4 @@
-import type { AdminAuthorization, AdminBrick, AdminDependency, BricksResponse, LiveState, RouterView } from "./types";
+import type { AdminAuthorization, AdminBrick, AdminDependency, AuditEntry, BricksResponse, LiveState, RouterView } from "./types";
 
 export function summary(bricks: AdminBrick[]): BricksResponse["summary"] {
   return {
@@ -179,4 +179,25 @@ export function describeAuthorization(a: AdminAuthorization): string {
   if (a.state === "open") return "open: any valid token may call it";
   const any = "any valid token";
   return `queries: ${a.queries ?? any}; mutations: ${a.mutations ?? any}`;
+}
+
+/** A long text cut in the middle, so that both ends stay readable: an identifier or a group path in a narrow column. */
+export function middleCut(text: string, max = 28): string {
+  if (text.length <= max) return text;
+  const keep = max - 1;
+  const head = Math.ceil(keep / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - (keep - head))}`;
+}
+
+/** What the Audit page says of the person behind an entry: the role, where the right came from, and the provider's identifier. */
+export function whoLines(e: Pick<AuditEntry, "role" | "grant" | "sub">): {
+  role: string;
+  grant?: { text: string; title: string };
+  sub?: { text: string; title: string };
+} {
+  return {
+    role: e.role,
+    ...(e.grant ? { grant: { text: middleCut(e.grant), title: `The role comes from "${e.grant}" in the sign-in token` } } : {}),
+    ...(e.sub ? { sub: { text: middleCut(e.sub, 20), title: `Identifier at the identity provider: ${e.sub}` } } : {}),
+  };
 }
