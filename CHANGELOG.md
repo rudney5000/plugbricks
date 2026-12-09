@@ -103,6 +103,11 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
 - Observability: `observability` in `platform.json` (or in an environment) sends the router's traces and metrics and the traces of
   every service to an OpenTelemetry collector that the company runs, over OTLP/HTTP; the router takes a `telemetry` section of
   its `router.yaml`, the services the variables of the OpenTelemetry SDKs. Nothing is sent without it (D58).
+- `backup` and `restore` for the buckets of the brick `seaweedfs` (`object-storage`): the objects' names, bytes and content types, streamed over
+  S3 by a script that runs in the service, and by the scheduled backup of a cluster (D59).
+- `observability.logs` (Docker Compose): the logs of the router and of every service go to the collector too, by Docker's `fluentd` logging
+  driver, to the brick's `fluentforward` receiver (published on `127.0.0.1:24224`) or to an address you give; `plugbricks logs` keeps
+  working. On Kubernetes the cluster's own agent takes them (D58).
 - The brick `observability`, shipped in new projects: an OpenTelemetry collector and OpenSearch with its dashboards, for a laptop (no
   security, about 1.5 GB). A manifest can name another service of its brick, `${service.<name>.host}` and `.port`, and carry a
   `notice` that `add` prints (D58).
@@ -132,6 +137,9 @@ The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md)
   (D55).
   On Docker Compose those consumers are given `host.docker.internal`, for a server on the machine itself, and `doctor` checks
   each address given (a `localhost` refused; the server tried from this machine, by host and port only) (D55).
+- An identity provider that the company runs (Keycloak, Entra ID, Okta, any OpenID Connect one): `bricks.keycloak.external.oidc` gives its issuer, keys, audience and token address,
+  and the brick runs nothing. The router checks its tokens, each service gets those addresses and its own client (a secret you give), and `generate` and `doctor` say what the provider
+  must hold and whether it answers and names the issuer you wrote (D55).
 - The router in front of clients: on Kubernetes, `router.gateway` attaches it to the company's Gateway with an `HTTPRoute`
   (`/graphql` only, for one host name), applied and taken away by `up`, deleted by `down`, checked by `doctor`; on Docker
   Compose, `router.tls` makes it serve HTTPS only with a certificate and key of the project (read in place, the router running

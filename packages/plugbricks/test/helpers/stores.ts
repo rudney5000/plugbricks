@@ -1,6 +1,8 @@
 // What the consumers of the cache and object-storage capabilities (D41) can and cannot do, checked from inside their
 // containers, the same way on Docker Compose and on Kubernetes. The scripts use the variables the providers inject and
 // never print a secret: only statuses, replies and the data the test itself wrote.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect } from "vitest";
 
 export type Consumer = "store-a" | "store-b";
@@ -68,4 +70,54 @@ export function checkIsolation(exec: Exec, server: string): void {
     exec("store-a", "curl", `curl -sS -m 5 -o /dev/null http://${server}:${port}/healthz 2>/dev/null; echo $?`);
   expect(connect(8333), "the S3 port, to prove the address is the server's").toBe("0");
   for (const port of [9333, 19333, 8080, 18080, 8888, 18888]) expect(connect(port), `${port}`).toBe("7");
+}
+
+/**
+ * The backup and the restore of a bucket (D59, stage 6), checked from inside store-a's container with what a listing of 1000 hides and a URL
+ * needs escaped: more than a page of objects, a name with a space, a plus, an ampersand and an accent, a name that starts and ends with a space, holds quotes and angle brackets, a 3 MB object with a content type,
+ * an empty one. `backup` makes the backup of the platform and says where it is; `restore` restores store-a from it. Run after writeStores.
+ */
+export function checkBucketBackup(exec: Exec, run: { backup: () => string; restore: (folder: string) => void }): void {
+  const sign =
+    '--aws-sigv4 "aws:amz:$AWS_REGION:s3" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" -H "x-amz-content-sha256: UNSIGNED-PAYLOAD"';
+  const s3 = (script: string) =>
+    exec("store-a", "curl", `put() { curl -sS --fail -m 30 -o /dev/null ${sign} "$@"; }; B="$AWS_ENDPOINT_URL_S3/$S3_BUCKET"; ${script}`);
+  const picture = '"$B/pic%20ture%2B%26%C3%A9.png"';
+  const odd = '"$B/%20lead%20%22quoted%22%20%26%20%3Cx%3E%20"';
+  s3(
+    'for i in $(seq 1 1010); do echo "n$i" | put -X PUT --data-binary @- "$B/many/o$i"; done; ' +
+      `head -c 3000000 /dev/urandom > /tmp/big; put -X PUT -T /tmp/big -H "Content-Type: image/png" ${picture}; ` +
+      `: > /tmp/empty; put -X PUT -T /tmp/empty "$B/empty"; echo odd | put -X PUT --data-binary @- ${odd}; echo ok`,
+  );
+  // What the bucket holds that matters here: the picture's type and bytes, an object past the first page, and the one writeStores made.
+  const fingerprint = () =>
+    s3(
+      `curl -sS -o /tmp/pic -w "%{content_type}" ${sign} ${picture}; echo; sha256sum < /tmp/pic; ` +
+        `curl -sS ${sign} "$B/many/o777"; echo; curl -sS ${sign} "$B/hello.txt"; echo; curl -sS ${sign} ${odd}`,
+    );
+  const before = fingerprint();
+  expect(before).toContain("image/png");
+  expect(before).toContain("n777");
+  expect(before).toContain("object of store-a");
+  expect(before.endsWith("\nodd"), "the name with spaces and quotes").toBe(true);
+
+  const folder = run.backup();
+  for (const c of ["store-a", "store-b"]) expect(existsSync(join(folder, `${c}.object-storage.backup`)), c).toBe(true);
+  // The file is what the script says it is: a line per object, its bytes, and the end with the number of objects.
+  const file = readFileSync(join(folder, "store-a.object-storage.backup"));
+  expect(file.subarray(file.length - 9).toString()).toBe("end 1014\n");
+  expect(file.includes("3000000 pic%20ture%2B%26%C3%A9.png image/png\n")).toBe(true);
+  expect(file.includes("0 empty ")).toBe(true);
+
+  // After the backup: an object gone, a stray one, one changed, the picture replaced.
+  s3(
+    'put -X DELETE "$B/many/o777"; echo stray | put -X PUT --data-binary @- "$B/stray"; echo changed | put -X PUT --data-binary @- "$B/hello.txt"; ' +
+      `echo other | put -X PUT --data-binary @- -H "Content-Type: text/plain" ${picture}; echo ok`,
+  );
+  expect(fingerprint()).not.toBe(before);
+  run.restore(folder);
+  expect(fingerprint(), "the bucket is as it was").toBe(before);
+  expect(s3(`curl -sS -o /dev/null -w "%{http_code}" ${sign} "$B/stray"`), "the stray object is gone").toBe("404");
+  // store-b's bucket was not touched.
+  expect(exec("store-b", "curl", `curl -sS ${sign} "$AWS_ENDPOINT_URL_S3/store-b/hello.txt"`)).toBe("object of store-b");
 }

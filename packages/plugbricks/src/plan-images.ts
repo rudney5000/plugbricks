@@ -10,7 +10,7 @@ export function imagesOf(plan: Plan): string[] {
   }
   if (plan.router) {
     images.add(plan.router.image);
-    if (plan.router.auth) images.add(plan.router.auth.wait.image);
+    if (plan.router.auth?.wait) images.add(plan.router.auth.wait.image);
   }
   return [...images].sort();
 }
