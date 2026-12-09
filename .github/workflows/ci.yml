@@ -163,7 +163,10 @@ jobs:
         include:
           - { target: linux-x64, runner: ubuntu-latest, file: plugbricks-linux-x64 }
           - { target: linux-arm64, runner: ubuntu-24.04-arm, file: plugbricks-linux-arm64 }
-          - { target: macos-arm64, runner: macos-latest, file: plugbricks-macos-arm64 }
+          # macos-15, not macos-latest (macOS 26 today): the 26 image of Apple silicon had no runner for this job for 15 minutes, three
+          # attempts in a row ("not acquired by Runner … capacity constraints"), while the unit tests above got one. The release builds on the
+          # same label (publish.yml), so that what is tested here is what is published.
+          - { target: macos-arm64, runner: macos-15, file: plugbricks-macos-arm64 }
           - { target: windows-x64, runner: windows-latest, file: plugbricks-windows-x64.exe }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
