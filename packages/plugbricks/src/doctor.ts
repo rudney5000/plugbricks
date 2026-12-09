@@ -866,9 +866,13 @@ function observabilityCheck(project: Project): Check | undefined {
     o.traces !== false ? "traces (the router and every service)" : "",
     o.metrics !== false ? "metrics (the router)" : "",
   ].filter(Boolean);
+  const logs =
+    o.logs === true || typeof o.logs === "object"
+      ? `; on Docker Compose the logs of the router and the services go to ${typeof o.logs === "object" ? (o.logs.address ?? "") : "the brick that receives them"} by Docker's fluentd driver (on Kubernetes the cluster's own agent takes them)`
+      : "";
   return ok(
     "observability",
-    `${signals.join(" and ")} go to ${withoutTrailingSlashes(endpoint)} over OTLP/HTTP; nothing else leaves, and what the collector forwards is yours`,
+    `${signals.join(" and ")} go to ${withoutTrailingSlashes(endpoint)} over OTLP/HTTP${logs}; nothing else leaves, and what the collector forwards is yours`,
   );
 }
 

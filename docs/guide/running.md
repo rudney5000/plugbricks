@@ -362,8 +362,8 @@ run, which forwards to OpenSearch or to whatever you use ([D58](../decisions.md)
   `network.proxy.noProxy` when it is inside your network.
 - **The admin's audit log** goes to the same collector, as log records to `/v1/logs` ([the admin](./admin.md#for-a-team)); `"audit": false`
   keeps it in its file only.
-- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. The logs of the services
-  stay the runtime's (`plugbricks logs`).
+- Nothing is sent without the field, and nothing goes anywhere but that address. `doctor` says where it goes. The logs of the containers
+  stay the runtime's (`plugbricks logs`) unless you ask for them [below](#the-logs-on-docker-compose).
 
 **On a laptop**, the brick `observability` runs the collector and OpenSearch with its dashboards, so that there is something to send to:
 
@@ -376,6 +376,30 @@ Add `"observability": { "otlp": { "endpoint": "http://observability-collector:43
 of the router are then in OpenSearch, and its dashboards are on `127.0.0.1:<webPort>` (`plugbricks status` says which). It needs about
 1.5 GB of memory and runs OpenSearch with **its security plugin off**, one node, reached from the platform's network only: it is for
 development and demonstrations. In production, give the address of your own collector.
+
+### The logs, on Docker Compose
+
+`"logs": true` in `observability` sends the logs of the router and of every service to the collector too ([D58](../decisions.md)), as
+log records in OpenSearch (the brick's collector keeps them with the traces):
+
+```json
+{ "observability": { "otlp": { "endpoint": "http://observability-collector:4318" }, "logs": true } }
+```
+
+- It uses **Docker's `fluentd` logging driver**, which the Docker daemon runs from this machine: it dials the collector's `fluentforward`
+  receiver itself, so the address is not `otlp.endpoint`. With the brick, the collector publishes that receiver on `127.0.0.1:24224` (the
+  loopback only, nothing else of the brick is published). With a collector of your own, give its address:
+  `"logs": { "address": "10.0.0.5:24224" }`, which the daemon of this machine reaches.
+- Each line is a record whose body is the line, tagged `<platform>.<service>` (`fluent.tag`), with the container's name and `stdout` or
+  `stderr`. The router's request lines carry the `trace_id` of the trace, so a log is found from its trace.
+- `plugbricks logs` and `docker logs` keep working: Docker keeps its own copy of every line.
+- Docker sends in the background (`fluentd-async`), so a container starts even when the collector is not up yet. **A line written
+  before the collector listens is not in OpenSearch**, and is in `plugbricks logs`: start the collector first, or restart a service to
+  see its start again.
+- If port 24224 is taken, `up` says so and names `observability.logs`: give another receiver's address. The tasks that run once
+  (provision, wait) keep the runtime's logs.
+- **Kubernetes** gets nothing from this setting: a cluster already has an agent that takes the logs of its pods (a `filelog` receiver, Fluent
+  Bit, the provider's own), and plugbricks does not ship another. `doctor` says so.
 
 ## A database that your company runs
 

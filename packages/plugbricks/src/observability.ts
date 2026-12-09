@@ -8,10 +8,15 @@
 //   metrics, each to `<endpoint>/v1/traces` and `<endpoint>/v1/metrics`. Prometheus stays off (PROMETHEUS_ENABLED=false);
 // - every service: OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_PROTOCOL, OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES,
 //   the variables of the OpenTelemetry SDKs. A service whose code has no SDK ignores them; a brick's own environment wins.
-// Logs stay the runtime's (D32). The collector, and where it sends what it gets, are the company's.
+// - the logs (stage 3), on Docker Compose only: every container the platform runs for the router and the services gets Docker's
+//   `fluentd` logging driver, which sends each line to the collector's fluentforward receiver. The Docker daemon dials that address
+//   from the machine, not from the container, so it is not `otlp.endpoint`. `docker logs` (and `plugbricks logs`) keep working: Docker
+//   keeps its own copy. On Kubernetes the cluster's own agent takes the logs of the pods, and nothing is rendered.
+// The collector, and where it sends what it gets, are the company's.
 import { createHash } from "node:crypto";
 import { issue, type Issue } from "./issues.js";
 import type { Plan, Value } from "./plan.js";
+import { PlugbricksError } from "./platform.js";
 import { toYaml } from "./yaml.js";
 
 export interface ObservabilitySettings {
@@ -24,6 +29,12 @@ export interface ObservabilitySettings {
   audit?: boolean;
   /** The share of requests whose trace is kept, from 0 to 1 (default 1). */
   samplingRate?: number;
+  /**
+   * Docker Compose: send the logs of the router and the services over Docker's fluentd driver (D58, stage 3). `true`: to the brick that
+   * receives them (a service with the extra port `fluentd`), published on this machine's loopback; `{ address }`: to a fluentforward
+   * receiver at `host:port`, which the Docker daemon (on this machine, not in a container) must reach.
+   */
+  logs?: boolean | { address?: string };
 }
 
 /** What the plan carries once the settings are applied. */
@@ -37,7 +48,17 @@ export interface PlanObservability {
   environment?: string;
   /** sha256 of the settings: on the router, so that a change recreates it. */
   sha256: string;
+  /** Docker Compose: where the logs of the containers go (the fluentd driver), absent when they stay the runtime's. */
+  logs?: {
+    address: string;
+    /** The service of a brick that receives them, published at `port` on 127.0.0.1; absent for an address that is given. */
+    intake?: { service: string; port: number };
+  };
 }
+
+/** The extra port that says a service receives Docker's fluentd driver (the name is the brick's way of saying it). */
+export const LOG_INTAKE_PORT_NAME = "fluentd";
+const LOGS_ADDRESS = /^([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\]):([0-9]{1,5})$/;
 
 const where = (path: string) => `platform.json#/observability/${path}`;
 const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i;
@@ -76,9 +97,22 @@ export function checkObservabilitySettings(settings: { observability?: Observabi
       out.push(issue("OBSERVABILITY_ENDPOINT_LOOPBACK", where("otlp/endpoint"), { host: url.hostname }));
     }
   }
-  if (o.traces === false && o.metrics === false && o.audit === false) out.push(issue("OBSERVABILITY_NOTHING", where("")));
+  if (o.traces === false && o.metrics === false && o.audit === false && !logsOn(o)) out.push(issue("OBSERVABILITY_NOTHING", where("")));
+  if (typeof o.logs === "object" && o.logs !== null) {
+    const m = o.logs.address === undefined ? null : LOGS_ADDRESS.exec(o.logs.address);
+    if (m === null || Number(m[3]) < 1 || Number(m[3]) > 65535) {
+      out.push(
+        issue("OBSERVABILITY_LOGS_INVALID", where("logs/address"), {
+          reason: 'write the address the Docker daemon sends to as host:port, such as "127.0.0.1:24224" (no scheme, no path)',
+        }),
+      );
+    }
+  }
   return out;
 }
+
+/** Whether the settings send the logs: `true`, or an address. */
+const logsOn = (o: ObservabilitySettings): boolean => o.logs === true || (typeof o.logs === "object" && o.logs !== null);
 
 /** The text without the slashes at its end: a loop, since a regular expression on an address of any length can be slow. */
 export function withoutTrailingSlashes(text: string): string {
@@ -106,13 +140,18 @@ export function applyObservabilitySettings(plan: Plan, settings: { observability
   const traces = o.traces !== false;
   const metrics = o.metrics !== false;
   const samplingRate = o.samplingRate ?? 1;
+  const logs = logsOf(plan, o);
   const observability: PlanObservability = {
     endpoint,
     traces,
     metrics,
     samplingRate,
     ...(environment !== undefined ? { environment } : {}),
-    sha256: createHash("sha256").update(JSON.stringify({ endpoint, traces, metrics, samplingRate, environment })).digest("hex"),
+    ...(logs ? { logs } : {}),
+    // `logs` joins the hash only when there is one, so that a platform without them keeps the hash it had.
+    sha256: createHash("sha256")
+      .update(JSON.stringify({ endpoint, traces, metrics, samplingRate, environment, ...(logs ? { logs } : {}) }))
+      .digest("hex"),
   };
   if (!plan.router) return { ...plan, observability };
 
@@ -138,6 +177,36 @@ export function applyObservabilitySettings(plan: Plan, settings: { observability
     ...plan,
     observability,
     router: { ...plan.router, file: { yaml, sha256: createHash("sha256").update(yaml).digest("hex") } },
+  };
+}
+
+/** Where the logs go: an address that is given, or the service of a brick that says it receives them (an extra port named fluentd). */
+function logsOf(plan: Plan, o: ObservabilitySettings): PlanObservability["logs"] {
+  if (!logsOn(o)) return undefined;
+  if (typeof o.logs === "object" && o.logs?.address !== undefined) return { address: o.logs.address };
+  const intake = plan.services
+    .map((s) => ({ service: s.name, port: s.extraPorts.find((p) => p.name === LOG_INTAKE_PORT_NAME)?.port }))
+    .find((s): s is { service: string; port: number } => s.port !== undefined);
+  if (intake === undefined) throw new PlugbricksError([issue("OBSERVABILITY_LOGS_NO_INTAKE", where("logs"), {})]);
+  return { address: `127.0.0.1:${intake.port}`, intake };
+}
+
+/**
+ * Docker Compose: the logging of one container (the router, or a service by its runtime name), or undefined without logs. The driver
+ * is Docker's `fluentd`: the daemon dials the address itself, in the background (`fluentd-async`), so a container starts even when the
+ * collector, which may be one of the platform's own, is not up yet, and Docker keeps its own copy for `docker logs`.
+ */
+export function logsDriver(plan: Plan, name: string): { driver: string; options: Record<string, string> } | undefined {
+  const logs = plan.observability?.logs;
+  if (!logs) return undefined;
+  return {
+    driver: "fluentd",
+    options: {
+      "fluentd-address": logs.address,
+      "fluentd-async": "true",
+      "fluentd-sub-second-precision": "true",
+      tag: `${plan.platform}.${name}`,
+    },
   };
 }
 

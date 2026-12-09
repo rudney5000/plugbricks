@@ -3,7 +3,7 @@
   "name": "observability",
   "version": "0.1.0",
   "description": "Base brick for a laptop: an OpenTelemetry collector (OTLP/HTTP on 4318) that stores the traces, the metrics and the logs it receives in OpenSearch, and OpenSearch Dashboards to look at them (its pages are published on 127.0.0.1:<webPort>). One OpenSearch node with its security plugin off, reachable only from the platform's network: it is made for development and demonstrations, not for production (point observability.otlp.endpoint at your company's collector there, D58). It needs about 1.5 GB of memory. The router and the services send to it once platform.json says so: see the notice printed by add.",
-  "notice": "To send the router's and the services' traces and metrics here, add to platform.json: \"observability\": { \"otlp\": { \"endpoint\": \"http://observability-collector:4318\" } } (in a namespace that is given, the name starts with the platform's: <platform>-observability-collector). The pages of OpenSearch Dashboards are on 127.0.0.1:<webPort>, as plugbricks status says. This brick is for a laptop: OpenSearch runs with its security plugin off.",
+  "notice": "To send the router's and the services' traces and metrics here, add to platform.json: \"observability\": { \"otlp\": { \"endpoint\": \"http://observability-collector:4318\" } } (in a namespace that is given, the name starts with the platform's: <platform>-observability-collector). On Docker Compose, add \"logs\": true to it to send the logs of the router and the services too (Docker's fluentd driver, to 127.0.0.1:24224, which this brick publishes on the loopback). The pages of OpenSearch Dashboards are on 127.0.0.1:<webPort>, as plugbricks status says. This brick is for a laptop: OpenSearch runs with its security plugin off.",
   "tags": ["observability"],
   "services": [
     {
@@ -33,9 +33,10 @@
       "name": "collector",
       "image": "otel/opentelemetry-collector-contrib:0.166.0",
       "port": 4318,
+      "extraPorts": [{ "name": "fluentd", "port": 24224 }],
       "args": ["--config=env:OTEL_CONFIG"],
       "env": {
-        "OTEL_CONFIG": "{\"receivers\":{\"otlp\":{\"protocols\":{\"http\":{\"endpoint\":\"0.0.0.0:4318\"}}}},\"exporters\":{\"opensearch\":{\"http\":{\"endpoint\":\"http://${service.opensearch.host}:${service.opensearch.port}\"},\"mapping\":{\"mode\":\"ss4o\"}}},\"service\":{\"pipelines\":{\"traces\":{\"receivers\":[\"otlp\"],\"exporters\":[\"opensearch\"]},\"metrics\":{\"receivers\":[\"otlp\"],\"exporters\":[\"opensearch\"]},\"logs\":{\"receivers\":[\"otlp\"],\"exporters\":[\"opensearch\"]}}}}"
+        "OTEL_CONFIG": "{\"receivers\":{\"otlp\":{\"protocols\":{\"http\":{\"endpoint\":\"0.0.0.0:4318\"}}},\"fluentforward\":{\"endpoint\":\"0.0.0.0:24224\"}},\"exporters\":{\"opensearch\":{\"http\":{\"endpoint\":\"http://${service.opensearch.host}:${service.opensearch.port}\"},\"mapping\":{\"mode\":\"ss4o\"}}},\"service\":{\"pipelines\":{\"traces\":{\"receivers\":[\"otlp\"],\"exporters\":[\"opensearch\"]},\"metrics\":{\"receivers\":[\"otlp\"],\"exporters\":[\"opensearch\"]},\"logs\":{\"receivers\":[\"otlp\",\"fluentforward\"],\"exporters\":[\"opensearch\"]}}}}"
       }
     },
     {
