@@ -110,7 +110,27 @@ describe("a Secret of the company's on Kubernetes (D54)", () => {
       expect(kc(["--namespace", dbns, "rollout", "status", "deployment/corp-db", "--timeout=240s"]).status).toBe(0);
       const psql = (...args: string[]) =>
         kc(["--namespace", dbns, "exec", "deployment/corp-db", "--", "psql", "-U", "postgres", "-tA", ...args]);
-      await until("the company's database to accept connections", async () => psql("-c", "select 1").status === 0, 120_000);
+      // Over TCP, with the password: the image starts a first server that listens on its socket only, runs its init and stops, so a
+      // "select 1" on the socket can succeed just before that server goes away (the CREATE ROLE after it then finds no socket: seen in CI).
+      const overTcp = () =>
+        kc([
+          "--namespace",
+          dbns,
+          "exec",
+          "deployment/corp-db",
+          "--",
+          "env",
+          "PGPASSWORD=admin-pw",
+          "psql",
+          "-h",
+          "127.0.0.1",
+          "-U",
+          "postgres",
+          "-tA",
+          "-c",
+          "select 1",
+        ]).status === 0;
+      await until("the company's database to accept connections", async () => overTcp(), 120_000);
       for (const sql of ["CREATE ROLE orders LOGIN PASSWORD 'orders-pw'", "CREATE DATABASE orders OWNER orders"]) {
         const r = psql("-c", sql);
         expect(r.status, r.stderr).toBe(0);
