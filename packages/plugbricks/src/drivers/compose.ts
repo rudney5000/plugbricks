@@ -1,4 +1,4 @@
-import { observabilityEnvValues } from "../observability.js";
+import { logsDriver, observabilityEnvValues } from "../observability.js";
 import { COMPOSE_NETWORK_CA, NETWORK_CA_DIR, NETWORK_CA_LABEL, NETWORK_CA_MOUNT, networkEnv, networkEnvValues } from "../network.js";
 import type { Plan, PlanRequirement, PlanRouter, PlanService, Value } from "../plan.js";
 import { toYaml, type Yaml } from "../yaml.js";
@@ -79,6 +79,17 @@ function ports(s: PlanService, plan: Plan): Yaml[] | undefined {
   const published = plan.published?.find((p) => p.service === s.name);
   const all: Yaml[] = [
     ...(s.web ? [{ target: s.port, published: String(s.web.port), host_ip: "127.0.0.1", protocol: "tcp" }] : []),
+    // The brick that receives the logs (D58, stage 3): Docker's daemon dials it from this machine, on the loopback only.
+    ...(plan.observability?.logs?.intake?.service === s.name
+      ? [
+          {
+            target: plan.observability.logs.intake.port,
+            published: String(plan.observability.logs.intake.port),
+            host_ip: "127.0.0.1",
+            protocol: "tcp",
+          },
+        ]
+      : []),
     ...(published ? [{ target: s.port, published: String(published.hostPort), host_ip: "127.0.0.1", protocol: "tcp" }] : []),
   ];
   return all.length ? all : undefined;
@@ -120,6 +131,7 @@ function service(s: PlanService, plan: Plan, o: RenderOptions): Yaml {
     ports: ports(s, plan),
     // A system of the company's (D55) on this machine: Docker Desktop knows host.docker.internal, a Linux engine needs it given.
     extra_hosts: s.hostGateway ? ["host.docker.internal:host-gateway"] : undefined,
+    logging: logsDriver(plan, s.name),
     restart: "unless-stopped",
   };
 }
@@ -226,10 +238,14 @@ function routerService(r: PlanRouter, plan: Plan): Yaml {
     // subgraph (D33) is neither started nor waited for: a router with only those waits for nothing.
     ...dependsOn([
       ...r.subgraphs.map((s): [string, Yaml] => [s.service, { condition: s.healthy ? "service_healthy" : "service_started" }]),
-      ...(r.auth ? [[r.auth.service, { condition: r.auth.healthy ? "service_healthy" : "service_started" }] as [string, Yaml]] : []),
+      // An identity provider of the company's (D55) is neither started nor waited for.
+      ...(r.auth?.service !== undefined
+        ? [[r.auth.service, { condition: r.auth.healthy ? "service_healthy" : "service_started" }] as [string, Yaml]]
+        : []),
     ]),
     // A subgraph of this machine (D33): Docker Desktop knows host.docker.internal, a Linux engine needs it given.
     ...(r.hostGateway ? { extra_hosts: ["host.docker.internal:host-gateway"] } : {}),
+    logging: logsDriver(plan, r.name),
     restart: "unless-stopped",
   };
 }

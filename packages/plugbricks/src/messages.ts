@@ -88,7 +88,13 @@ export const MESSAGES = {
     "observability.otlp.endpoint names {host}, which inside a container is the container itself and no collector: name the address your collector has on the platform's network (a service name, a host name), or host.docker.internal for one on this machine",
   OBSERVABILITY_NOTHING:
     "observability: traces, metrics and audit are all false, so nothing would be sent; remove the field, or leave one of them on",
+  OBSERVABILITY_LOGS_INVALID: "observability.logs.address is not usable: {reason}",
+  OBSERVABILITY_LOGS_NO_INTAKE:
+    'observability.logs is true, but no brick receives the logs: add the brick "observability" (its collector does), or give the address of a fluentforward receiver that the Docker daemon on this machine reaches: "logs": { "address": "127.0.0.1:24224" }',
   ADMIN_ROLES_INVALID: "admin.roles: {reason}",
+  EXTERNAL_OIDC_INVALID: "bricks.{brick}.external.oidc: {reason}",
+  EXTERNAL_OIDC_MISSING:
+    'the brick "{brick}" provides "oidc" and is served elsewhere (D55): give where its tokens come from in bricks.{brick}.external.oidc (issuer, jwksUrl, audience, tokenUrl) in platform.json',
   UPGRADE_VERSION_NOT_NEWER:
     'the brick "{name}" at {version} is not newer than the installed {installed}: an upgrade raises "version" (semver) in its plugin.json',
   UPGRADE_CAPABILITY_DROPPED:

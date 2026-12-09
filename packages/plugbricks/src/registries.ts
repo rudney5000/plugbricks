@@ -130,7 +130,7 @@ export function planImages(plan: Plan): { image: string; where: string }[] {
   }
   if (plan.router) {
     out.push({ image: plan.router.image, where: "the router" });
-    if (plan.router.auth) out.push({ image: plan.router.auth.wait.image, where: "the router's wait for oidc" });
+    if (plan.router.auth?.wait) out.push({ image: plan.router.auth.wait.image, where: "the router's wait for oidc" });
   }
   return out;
 }
@@ -154,7 +154,7 @@ export function applyImageSettings(plan: Plan, settings: ImageSettings): Plan {
           router: {
             ...plan.router,
             image: routerImage(settings),
-            ...(plan.router.auth
+            ...(plan.router.auth?.wait
               ? { auth: { ...plan.router.auth, wait: { ...plan.router.auth.wait, image: m(plan.router.auth.wait.image) } } }
               : {}),
           },

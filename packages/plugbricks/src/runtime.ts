@@ -315,11 +315,27 @@ export function composeBusyPorts(plan: Plan, failure: string): Issue[] {
     .sort((a, b) => a - b)
     .map((port) => {
       const web = plan.services.find((s) => s.web?.port === port);
-      const field = web ? `bricks.${web.brick}.webPort` : plan.router?.port === port ? "router.port" : undefined;
+      // The intake of the logs (D58, stage 3) is at the same port on the machine as in its container: another receiver is the way out.
+      const intake = plan.observability?.logs?.intake?.port === port;
+      const field = web
+        ? `bricks.${web.brick}.webPort`
+        : plan.router?.port === port
+          ? "router.port"
+          : intake
+            ? "observability.logs"
+            : undefined;
       return issue("HOST_PORT_BUSY", field ? `platform.json#/${field.replaceAll(".", "/")}` : "", {
         port: String(port),
-        what: web ? `the pages of "${web.brick}"` : plan.router?.port === port ? "the router" : "a service of this platform",
-        field: field ?? "the port in platform.json",
+        what: web
+          ? `the pages of "${web.brick}"`
+          : plan.router?.port === port
+            ? "the router"
+            : intake
+              ? "the logs of the containers (the address Docker's daemon sends them to)"
+              : "a service of this platform",
+        field: intake
+          ? 'observability.logs (an address of your own: "logs": { "address": "host:port" })'
+          : (field ?? "the port in platform.json"),
       });
     });
 }
@@ -329,6 +345,9 @@ function servicesPublishing(plan: Plan, ports: number[]): string[] {
   return [
     ...(plan.router && ports.includes(plan.router.port) ? [plan.router.name] : []),
     ...plan.services.filter((s) => s.web && ports.includes(s.web.port)).map((s) => s.name),
+    ...(plan.observability?.logs?.intake && ports.includes(plan.observability.logs.intake.port)
+      ? [plan.observability.logs.intake.service]
+      : []),
   ];
 }
 
@@ -343,6 +362,16 @@ export function composeUnpublished(plan: Plan, rows: ComposeRow[]): { service: s
     ...plan.services.flatMap((s) =>
       s.web ? [{ service: s.name, port: s.web.port, what: `the pages of "${s.brick}"`, field: `bricks.${s.brick}.webPort` }] : [],
     ),
+    ...(plan.observability?.logs?.intake
+      ? [
+          {
+            service: plan.observability.logs.intake.service,
+            port: plan.observability.logs.intake.port,
+            what: "the logs of the containers (the address Docker's daemon sends them to)",
+            field: "observability.logs",
+          },
+        ]
+      : []),
   ];
   return expected.flatMap((e) => {
     const row = rows.find((r) => r.Service === e.service);
@@ -439,7 +468,7 @@ function k8sWaits(
 ): { init: string; consumer: string; capability: string; provider: string; timeoutSeconds: number }[] {
   if (plan.router?.name === name) {
     const auth = plan.router.auth;
-    return auth
+    return auth?.wait
       ? [
           {
             init: initContainerName("wait", "oidc"),
@@ -697,7 +726,8 @@ function composeWaitTimeout(plan: Plan): number {
   const services = plan.services.map((s) => rolloutTimeout(plan, s.name));
   // The router starts only once its oidc provider is healthy (D19): its chain is the provider's, then its own start.
   const auth = plan.router?.auth;
-  const provider = auth && plan.services.some((s) => s.name === auth.service) ? rolloutTimeout(plan, auth.service) : 0;
+  const provider =
+    auth?.service !== undefined && plan.services.some((s) => s.name === auth.service) ? rolloutTimeout(plan, auth.service) : 0;
   const router = plan.router ? provider + 300 : 0;
   return Math.max(0, router, ...services);
 }
@@ -705,7 +735,7 @@ function composeWaitTimeout(plan: Plan): number {
 /** How long `up` waits for one Deployment: its own wait timeouts, plus time to pull images and start. */
 function rolloutTimeout(plan: Plan, service: string): number {
   // The router: time to pull its image and start, plus its wait for the oidc provider when it checks tokens (D19).
-  if (plan.router?.name === service) return 300 + (plan.router.auth?.wait.timeoutSeconds ?? 0);
+  if (plan.router?.name === service) return 300 + (plan.router.auth?.wait?.timeoutSeconds ?? 0);
   const s = plan.services.find((x) => x.name === service)!;
   const waits = plan.requirements.filter((r) => r.consumer === s.brick && r.wait).reduce((n, r) => n + r.wait!.timeoutSeconds, 0);
   return waits + 300;

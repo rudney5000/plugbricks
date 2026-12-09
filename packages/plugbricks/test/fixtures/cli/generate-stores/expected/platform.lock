@@ -40,7 +40,7 @@
       ]
     },
     "seaweedfs": {
-      "integrity": "sha256-982df121ba21abab4ec9522cc363c41d23da76308f255373f44036582e055f77",
+      "integrity": "sha256-2857f7287582d458a389fda61b010fa5ea781debed0fe78dfa614cff3a3dcc00",
       "provides": [
         "object-storage"
       ],

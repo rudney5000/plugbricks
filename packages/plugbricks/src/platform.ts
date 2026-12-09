@@ -15,6 +15,7 @@ import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { applyEnvironment, activeEnvironment } from "./environment.js";
 import { checkNetworkSettings, type NetworkSettings } from "./network.js";
 import { checkAdminSettings, type AdminSettings } from "./admin-settings.js";
+import { checkExternalOidc, isExternalSetting, type ExternalSetting } from "./external-oidc.js";
 import { checkObservabilitySettings, type ObservabilitySettings } from "./observability.js";
 import { checkImageSettings, mirrored, routerImage, unlistedImages } from "./registries.js";
 import { checkRouterAccess, type RouterAccessSettings } from "./router-access.js";
@@ -98,7 +99,14 @@ export interface Platform {
   /** kubernetes: the replicas, resources and volumes of its services on Kubernetes (D57). */
   bricks: Record<
     string,
-    { source: string; enabled?: boolean; webPort?: number; subgraphPort?: number; external?: boolean; kubernetes?: BrickKubernetesSettings }
+    {
+      source: string;
+      enabled?: boolean;
+      webPort?: number;
+      subgraphPort?: number;
+      external?: ExternalSetting;
+      kubernetes?: BrickKubernetesSettings;
+    }
   >;
 }
 
@@ -115,7 +123,7 @@ export interface ExternalSecretSettings {
 
 /** Whether a brick's capabilities are served by a system of the company's, not run here (D55). Only an own key is read. */
 export function isBrickExternal(platform: Platform, name: string): boolean {
-  return Object.hasOwn(platform.bricks, name) && platform.bricks[name].external === true;
+  return Object.hasOwn(platform.bricks, name) && isExternalSetting(platform.bricks[name].external);
 }
 
 /** A brick is deployed unless platform.json says otherwise; absent means enabled. Only an own key is read. */
@@ -451,6 +459,7 @@ export function readProject(root: string, environment: string | undefined = acti
     ...checkNetworkSettings(p),
     ...checkObservabilitySettings(p),
     ...checkAdminSettings(p),
+    ...checkExternalOidc(p),
     ...checkRouterAccess(p),
     ...checkRouterNone(p),
     ...checkTrustSettings(p),
