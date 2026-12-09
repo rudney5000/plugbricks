@@ -2955,8 +2955,9 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 ## D55. External providers: a company's own database, object storage, cache or identity provider
 
-- **Status:** accepted and implemented (2026-12-04), stage 1: the mode where the company gives everything. Left: the mode where
-  plugbricks creates the role and the database on the external server (provision), the `oidc` capability, and a `doctor`
+- **Status:** accepted and implemented (2026-12-04), stage 1: the mode where the company gives everything; stage 2 (2026-12-08): the `oidc`
+  capability, an identity provider of the company's. Left: the mode where
+  plugbricks creates the role and the database on the external server (provision), and a `doctor`
   check that the server answers. Proposed on 2026-11-28. Phase E2.
 - **Context:** a brick that provides a capability must run a service (`provides.<cap>.service` is required). A company
   already has its PostgreSQL (a managed database), its S3, its Redis, its Keycloak or another OIDC provider, and wants
@@ -2983,11 +2984,39 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     (`servedElsewhere` on the brick, a key added to version 1 of its schema, with no service and never degraded). `doctor`
     leaves its images out: nothing of it is pulled. Behind a proxy (D63), the company's server goes in `network.noProxy`:
     its address is in a secret, which plugbricks does not read to build `NO_PROXY`.
+- **Stage 2, the `oidc` capability (2026-12-08).** The owner's answers: the recommendations.
+  - **Where the router's values go.** `bricks.<name>.external` is `true`, or an object `{ "oidc": { issuer, jwksUrl, audience, tokenUrl } }` (the schema takes both). They are
+    addresses and a name, not secrets: the router reads them when its `router.yaml` is written (D19), a step that reads no secret, which is why they could not be given as secrets
+    as a database's address is. `issuer` is the `iss` of the tokens, **compared as it is** (a trailing `/` counts, Auth0 writes one, Keycloak does not); `jwksUrl` and `tokenUrl` are fetched
+    from containers, so a loopback address is refused as D33's rule says (`host.docker.internal` for a provider on this machine; the router then gets that name too); `issuer` may be
+    a loopback address, since nothing fetches it. A brick that provides `oidc` and is external without them is refused (`EXTERNAL_OIDC_MISSING`); settings on a brick that provides none
+    too (`EXTERNAL_OIDC_INVALID`); an address with a user or a password never has its value repeated. A brick that provides `oidc` may serve web pages (a console): they are the company's.
+  - **What a service gets.** `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` and `OIDC_TOKEN_URL`, as written in `platform.json`; every other variable the capability injects (`OIDC_CLIENT_ID`,
+    `OIDC_CLIENT_SECRET`) is **given whole by the company** as any variable of a brick served elsewhere (`PB_KEYCLOAK__ORDERS_API__OIDC_CLIENT_ID`). The client id is therefore the company's
+    name for it, and the example API, which reads its roles under `resource_access.<OIDC_CLIENT_ID>` (D22), works with any.
+  - **What the router does.** It checks the tokens of that issuer at those keys for that audience, as D19, and passes the token on as D20. **It waits for nothing**: no service of ours, no
+    init container, no ready command (`PlanRouterAuth` has no `service` and no `wait` then). It fetches the keys at start and stops if it cannot; Compose and Kubernetes start it again. `doctor` says it before.
+  - **Nothing is created in the provider.** Same reason as D55's provision mode: an administrator's account of the company's must not pass through plugbricks, and Keycloak's admin API is
+    nothing for Entra or Okta. `generate` prints, from the plan, what the provider must hold for each service that is a client (the roles of its `authorization`, the grants `<brick>/<role>` of
+    its account, the scopes of D44); `plan.identity` carries it. With Keycloak the brick's own `provision/create-client.sh` makes it (the test does).
+  - **`doctor` (`identity`).** On Docker Compose, from this machine (with `host.docker.internal` as the bridge's gateway): the keys must be readable and hold a key, a problem otherwise; the
+    discovery document must say the issuer platform.json gives, **a problem when it does not** (every token would be refused: the most common mistake, a slash, a realm), a warning when the
+    document is out of this machine's reach (the issuer is a name; the keys are what a container fetches). On Kubernetes nothing is tried. `plugbricks admin` signs in at the given issuer.
+  - **Tested.** `test/external-oidc.test.ts` (16: the validation, the refusals, the router's file line by line, the services' variables, the gateway, Kubernetes, the lines of `generate`, the admin's
+    issuer, `secrets list`, `doctor` with a probe) and **`test/e2e-oidc-external.test.ts`, real**: a Keycloak and its PostgreSQL started by hand outside the platform, published on the bridge's
+    gateway, its clients made by the brick's own provision script (an API client named `corp-orders-api`, a reader and a writer); a platform whose `keycloak` brick is external, with the example
+    API and the real router. Nothing of the brick runs; the services have the addresses and their client; **no token and a token of another realm of the same Keycloak are 401, the reader reads and
+    is refused a mutation (403, the role read under the client the company named), the writer creates an order recorded under its account**; `doctor` finds the provider and, with the issuer
+    written with a slash, says that every token would be refused. A router audience changed by mutation fails it; 11 mutations of the plan, the checks and `doctor` were caught.
+  - **Not done, said.** A provider other than Keycloak was not tried (Entra ID, Okta): the claims `resource_access.<client>.roles` and `scope` are what the example APIs read, and another provider
+    writes roles and scopes elsewhere (Entra: `roles`, `scp`); a claims mapping in the provider brings them to these, and reading the others natively is a stage of its own. No account
+    of the company is created by plugbricks (a client, a role, a grant). A provider whose keys are behind a certificate that Node does not know needs `network.caCertificates` (D63) for
+    the services, not for the router's own fetch of the keys, which was not tried. A provider outside the platform for the **admin's** sign-in is tried by D64's tests with a fake, not a real one.
 - **Why the provision mode is left.** Creating a role and a database on a managed server asks an administrator's credentials
   that a company seldom gives a tool, and that would have to reach the machine that runs `up` (or a task in the cluster: the
   open question of the proposal). The mode where the DBA prepares them needs none, so no administrator credential passes
   through plugbricks. One bucket per consumer or a shared one is the DBA's choice here, and only matters if provision comes.
-- **Left.** Provision against an external server; `oidc` (the roles and the tokens of D22 are set up in the provider itself).
+- **Left.** Provision against an external server. (`oidc` is stage 2, below.)
   ~~`doctor` checking that the server answers~~: done on 2026-12-05, below.
 - **`doctor` and a server on this machine (2026-12-05).** Writing the check found a gap: on Docker Compose a consumer could not
   reach a server of this machine, since a Linux engine knows `host.docker.internal` only when it is given (checked:
@@ -3186,7 +3215,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 
 - **Status:** accepted and implemented (2026-12-07), stage 1: the settings that send what the router and the services produce to
   an OpenTelemetry collector that the company runs; stage 2 (2026-12-07): the brick `observability`, a collector and OpenSearch
-  with its dashboards for a laptop. Left: the logs, and headers or credentials for a collector that asks for them.
+  with its dashboards for a laptop; stage 3 (2026-12-08): the logs of the router and the services, on Docker Compose. Left: headers or
+  credentials for a collector that asks for them.
   Proposed on 2026-11-28. Phase E3. Item 1 of section 6 of the roadmap.
 - **Context:** the router starts with its metrics and tracing off and its usage tracking disabled (D9, after a capture
   showed it reaching a third-party host). There is no metric, no trace and no log collection; `logs` reads one
@@ -3236,8 +3266,30 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     (one document per data point): usable, and young. A real router sends its traces and metrics through it into OpenSearch (checked).
   - **Not for production.** Security off, one node, no retention policy: a company points `observability.otlp.endpoint` at its own
     collector.
+- **Stage 3: the logs** (owner's answers: Docker's fluentd driver; nothing on Kubernetes, the cluster's agent; the router and the services).
+  - **`observability.logs`**: `true`, or `{ "address": "host:port" }`; off when absent (on by default once an endpoint is given was
+    considered and dropped: the address is not the OTLP endpoint, so there is no value that is right for a company's collector).
+  - **Why the address is another one.** The `fluentd` driver is run by the Docker daemon, which dials from the machine and not from the
+    container: `otlp.endpoint` (a name on the platform's network) means nothing to it, and the loopback, refused for the endpoint, is what
+    it needs. `true` points it at `127.0.0.1:<port>` where the brick that receives the logs publishes it; an address is the company's
+    own receiver, and nothing is published for it.
+  - **The brick says it receives them** with an extra port named `fluentd` (no new manifest field; the name is the convention). Only
+    with `logs: true` does Compose publish that port, on 127.0.0.1 and at the same number (D9: the only other port published is the
+    router's and a web brick's). `logs: true` with no such brick is refused (`OBSERVABILITY_LOGS_NO_INTAKE`), saying how to give an address.
+    The brick `observability`'s collector gets a `fluentforward` receiver on 24224, in its logs pipeline.
+  - **What the containers get**: the router and every service (the brick's own services too, the collector's included) get `logging:
+    driver: fluentd`, with `fluentd-async` (a container starts when the collector is not up, which it may be the one of the same
+    platform), `fluentd-sub-second-precision`, and the tag `<platform>.<runtime name>`. The provision and wait tasks keep Docker's default.
+    Docker keeps its own copy of the lines, so `logs` (D32) and `docker logs` still work. A change of the address recreates the container,
+    as it changes its configuration; the router's label (`plugbricks.observability-sha256`) carries it too.
+  - **Measured limit**: a line written before the first connection to the collector is lost to it (checked with Docker 29.10: the start of
+    the router and of the API, which come up with the collector or before it), and the following ones arrive once it listens. It is
+    said in the guide; the lines are still in `logs`.
+  - **The port is held** (HOST_PORT_BUSY, and the check of a container that runs without its port, Docker 28) names `observability.logs`
+    and says to give an address of one's own.
+  - **Kubernetes**: nothing is rendered, and `doctor` says that the cluster's own agent takes the logs. A DaemonSet that reads
+    `/var/log/pods` was the other option: a `hostPath`, rights and a security surface for something a cluster already has.
 - **Left.**
-  - **Logs**: they stay the runtime's, read with `logs` (D32); a collector can take them from the cluster's own agent.
   - Headers and credentials for a collector that asks for them, and the `grpc` protocol: the address of a service without a
     secret is what is supported.
 - **Options considered.** The brick first, with Prometheus, Grafana and a trace viewer (heavy, and useless to those who have
@@ -3245,6 +3297,11 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Checked.**
   - `test/observability.test.ts`: the address, the router's file on both runtimes (with and without the token check), the
     variables of the services, each signal off, a rate, an environment, `doctor`; a mutation of the services' variables fails it.
+  - Stage 3: `test/observability-logs.test.ts` (the address, the driver and its options on the router and on every service and on none of the
+    tasks, the port of the brick published on the loopback only, the refusal without a brick, the hash, Kubernetes, `doctor`, the busy port;
+    seven mutations, each caught) and, with the real images and Docker's daemon, `test/e2e-compose-observability.test.ts`: the router's
+    request lines and the API's start are in OpenSearch (`ss4o_logs`), tagged with the platform and the service, and `plugbricks logs`
+    still reads the router; only the collector's port 24224 is published, on the loopback.
   - `test/e2e-compose-observability.test.ts` **with the router that plugbricks pins**: a receiver of OTLP/HTTP stands for the
     collector; the router accepts the `telemetry` section, and after a request through it the receiver gets, over protobuf, a
     trace at `/v1/traces` and metrics at `/v1/metrics` that name the router and the platform; a service is given the variables.
@@ -3259,8 +3316,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Status:** accepted (2026-12-05), with the owner's answers below. Stage 1 implemented on 2026-12-06: `backup` and
   `restore` into a folder of the machine, with the provider's own commands (see "Stage 1" below). Stage 2 on 2026-12-06:
   age encryption (see "Stage 2" below). Stage 3 on 2026-12-06: the number of backups kept, for a backup run on a schedule
-  (see "Stage 3" below). Stage 4 on 2026-12-06: an S3 bucket (see "Stage 4" below). Left: a CronJob in the cluster (the
-  owner's answer: after the object storage, below), and SeaweedFS. Proposed on 2026-11-28. Phase E2.
+  (see "Stage 3" below). Stage 4 on 2026-12-06: an S3 bucket (see "Stage 4" below). Stage 5 on 2026-12-07: a CronJob in the
+  cluster. Stage 6 on 2026-12-08: the buckets of SeaweedFS (see "Stage 6" below). Proposed on 2026-11-28. Phase E2.
 - **Context:** the volumes are kept across `down` and `remove` (D3) and deleted only on request, but there is no backup:
   a disk lost, a wrong migration or a deleted volume loses the data of PostgreSQL, RabbitMQ, Redis or SeaweedFS.
 - **Proposal.** `provides.<cap>.backup` and `restore` in the manifest, tasks in the model of `provision`: the brick knows
@@ -3319,8 +3376,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - **What the other example providers keep.** Keycloak keeps its realms in PostgreSQL: the `database` backup of its
     consumer `keycloak` holds them. Redis is a cache, NATS keeps nothing (no JetStream), RabbitMQ's queues hold messages in
     transit whose definitions the provision task recreates: none declares a backup. SeaweedFS holds real data (a bucket
-    per consumer) but its image offers no command that writes a bucket on its standard output; it waits for a way that a
-    test proves.
+    per consumer) but its image offers no command that writes a bucket on its standard output; it waited for a way that a
+    test proves (stage 6, below).
   - **The owner's question: a CronJob in the cluster.** The proposal said "a Kubernetes CronJob rendered from the same
     task". Stage 1 made a backup a command run *in* the provider's pod from outside (`kubectl exec`), which a CronJob cannot
     do without an image holding plugbricks (or kubectl) and the rights to exec into the platform's pods: a powerful
@@ -3398,6 +3455,50 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     the keys never on a command line, `--keep` in the bucket, a restore by name), by the module against a real SeaweedFS
     (a 3 MB file sent and fetched back unchanged, a key with a space, a wrong key refused), and in `e2e-compose-core` in CI:
     an encrypted backup sent to a SeaweedFS bucket, the data changed, then restored from the bucket by its name.
+
+- **Stage 6: the buckets of SeaweedFS (2026-12-08, the recommendation).** The image has no command that writes a bucket on its
+  standard output (`weed` has `filer.copy`, to put files in, but nothing that takes a directory out, and `fs.meta.save` saves the
+  names and the references to the volumes, not the data, which the volumes share between buckets). What it has is its S3 port and
+  `curl`, `sh`, `awk` and `sed`: **the brick's backup and restore are shell scripts over the S3 API**, run in the service like the
+  commands of the other providers, with nothing added to plugbricks, to the image or to the manifest's schema.
+  - **The commands.** `provides.object-storage.backup.exec` and `restore.exec` are `/bin/sh -c <script> bucket-backup
+    ${consumer.name}`: the bucket is the consumer's name. The administrator's keys and the address are read from the environment of the
+    service (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `127.0.0.1:8333` by default), and `backup.job.env` gives a pod of the
+    image the same three variables over the network (`AWS_ENDPOINT_URL_S3` from `${provider.host}` and the two keys from the secrets),
+    so the scheduled backup of stage 5 dumps a bucket like a database. The keys reach `curl` in a private file (`-K`), never on a
+    command line.
+  - **The scripts are files**, `scripts/seaweedfs-backup/{common,backup,restore}.sh`, which `scripts/embed-seaweedfs-backup.mjs`
+    puts into the two copies of the manifest (a command is an array of strings); `test/seaweedfs-backup.test.ts` fails when they
+    differ, when a script holds `${` (a manifest template) or is not valid shell. A script holds no `${`: the manifest refuses a
+    template other than `${consumer.name}` in a command.
+  - **The format** of the file `<consumer>.object-storage.backup`: for each object a line `<size> <name> <content type>` (the name
+    written as in a URL, `%XX` for every byte but letters, digits and `. _ ~ / -`; the type `-` when there is none), its bytes, a line
+    feed; then `end <number of objects>`. It is read with `read` and `dd`, so a person can take an object out with a few lines of
+    shell. It is streamed: no object and no listing sits in memory or on the disk of the container. `restore` deletes every object of
+    the bucket first, so that the bucket is what the backup holds, then writes each one, and fails when the stream stops before the
+    `end` line or when the count is wrong (plugbricks has already checked the file's sha256: a cut file never gets there).
+  - **What is carried**: the names, the bytes and the content type of each object. **Not** the metadata of an object (`x-amz-meta-*`),
+    its tags, its ACL, its versions, empty "folders", the bucket's own settings and the consumer's key (the provision task makes
+    them again). A backup is not a snapshot: an object written while it runs may or may not be in it, and one deleted between the
+    listing and its download fails the backup (nothing is kept), so the consumer should be idle, as for any backup of files.
+  - **Names.** The listing is XML: the five entities and the numeric references are read (a quote is `&#34;`, a newline `&#xA;`), a name is
+    split from its size by a tab (a name never holds one as it is), so a space at either end of a name is kept. A name that
+    holds a character beyond 127 written as an entity (what Go writes for an invalid UTF-8 sequence) is refused, and so is a page of
+    the listing that ends on a control character (the continuation token would be wrong): the backup fails and says so. SeaweedFS
+    itself normalises `a/../b` to `b` and refuses `a//b`: no object has those names.
+  - **Bugs the real image found, and the tests that keep them out**: the last line of a page of the listing has no line feed, and
+    `read` drops it, so one object per page was missing from a backup (found with 2300 objects; the test makes 1010, which is
+    more than a page); `head -c` reads ahead and loses the next object (so `dd`); a header named `Content-Length` makes the signature
+    of curl 8.23 wrong for a streamed PUT (the body is sent chunked); `--path-as-is` cannot be used with a signature.
+  - **Not done.** Multipart uploads (one object is one PUT, which SeaweedFS takes at any size we measured: 20 MB, but 5 GB is AWS's
+    limit); a metadata-complete copy (`filer.sync` to another SeaweedFS, which is a copy and not a backup file); the proxy of D63.
+  - **Checked.** `test/seaweedfs-backup.test.ts` (the manifests and the scripts agree, valid shell, the CronJob's init container:
+    the image, the arguments, the address, the keys from the Secret); with the real image, on Docker Compose
+    (`e2e-compose-capabilities`) and on k3d (`e2e-k8s-core`): 1010 objects and a 3 MB one with a content type, an empty one, names with
+    a space, a plus, an ampersand, an accent, quotes and angle brackets, a space at each end; a backup, then a deleted object, a
+    stray one, a changed one and a replaced picture, then `restore`: the bucket is as it was (same bytes, same type), the stray one is
+    gone and the other consumer's bucket was not touched. **Not run on k3d here**: the local cluster does not start on this machine
+    (containerd: "too many open files", `fs.inotify.max_user_instances` is 128 and 100 are taken), so the Kubernetes run is CI's.
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 

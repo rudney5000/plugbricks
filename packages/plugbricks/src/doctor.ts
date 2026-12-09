@@ -11,6 +11,7 @@ import { PlugbricksError, readProject, BRICKS_DIR, isBrickEnabled, isBrickExtern
 import { defaultExec, existingSecretState, k8sPlacement, k8sTargetFlags, type Exec, type K8sTarget, type Runtime } from "./runtime.js";
 import { planProject, type Plan } from "./plan.js";
 import { isRestrictedToCurrentUser, readSecrets, SECRETS_DIR, SECRETS_FILE, type RestrictOptions } from "./secrets.js";
+import { externalOidcOf } from "./external-oidc.js";
 import { hostAddress } from "./schemacheck.js";
 import { formatMessage } from "./messages.js";
 import { caCertificates, readCaBundle } from "./network.js";
@@ -59,6 +60,7 @@ export interface Check {
     | "existing-secret"
     | "external-secret"
     | "external-server"
+    | "identity"
     | "egress"
     | "router-access"
     | "kubectl"
@@ -76,6 +78,8 @@ export interface DoctorDeps {
   portFree?: (port: number) => boolean;
   /** Whether a TCP connection to host:port opens from this machine (D55); tests pass their own. */
   reach?: Reach;
+  /** One GET of an address, for the identity provider of the company's (D55); tests pass their own. */
+  probe?: Probe;
   /** The Node version to check; tests pass their own. */
   nodeVersion?: string;
   k8s?: K8sTarget;
@@ -95,6 +99,28 @@ function defaultPortFree(port: number): boolean {
   const script = `require("net").createServer().once("error", () => process.exit(1)).listen(${port}, "127.0.0.1", () => process.exit(0));`;
   const run = nodeEval(script);
   return spawnSync(run.cmd, run.args, { timeout: 5000 }).status === 0;
+}
+
+/** What a GET of an address answered: its body (the first megabyte), or why it did not answer. */
+export type Probe = (url: string) => { ok: true; status: number; body: string } | { ok: false; error: string };
+
+/** In a child process, the CLI being synchronous: 5 s, no redirect followed, the body cut at a megabyte. */
+function defaultProbe(url: string): ReturnType<Probe> {
+  const script = `
+    const [url] = process.argv.slice(1);
+    fetch(url, { signal: AbortSignal.timeout(5000), redirect: "error", headers: { accept: "application/json" } })
+      .then(async (r) => { const t = (await r.text()).slice(0, 1048576); process.stdout.write(JSON.stringify({ status: r.status, body: t })); })
+      .catch((e) => process.stdout.write(JSON.stringify({ error: String(e.cause?.code ?? e.cause?.message ?? e.message) })));`;
+  const run = nodeEval(script, url);
+  const r = spawnSync(run.cmd, run.args, { encoding: "utf8", timeout: 10_000 });
+  try {
+    const answer = JSON.parse(r.stdout) as { status?: number; body?: string; error?: string };
+    return answer.error !== undefined || answer.status === undefined
+      ? { ok: false, error: answer.error ?? "no answer" }
+      : { ok: true, status: answer.status, body: answer.body ?? "" };
+  } catch {
+    return { ok: false, error: r.error ? r.error.message : "no answer" };
+  }
 }
 
 /** A TCP connection to host:port, opened or refused with the system's code (ECONNREFUSED, ENOTFOUND, ETIMEDOUT). */
@@ -276,6 +302,91 @@ function buildCommand(project: Project, brick: string, image: string): string | 
     if (e instanceof PlugbricksError) return `docker build -t ${image} -f ${dockerfile} .`;
     throw e;
   }
+}
+
+/**
+ * The identity provider of the company's (D55): its keys must be readable and its discovery document must say the issuer that platform.json
+ * gives, or every token is refused. Asked from this machine on Docker Compose (host.docker.internal being the gateway of Docker's bridge); on
+ * Kubernetes the cluster's names are not this machine's, and nothing is tried. An issuer that this machine cannot reach is a warning only: the
+ * issuer is a name in the tokens, and it is the keys that a container fetches.
+ */
+function identityChecks(project: Project, runtime: Runtime, exec: Exec, root: string, probe: Probe): Check[] {
+  const out: Check[] = [];
+  for (const [brick, entry] of Object.entries(project.platform.bricks)) {
+    const given = externalOidcOf(entry.external);
+    if (given === undefined || !isBrickEnabled(project.platform, brick)) continue;
+    if (runtime === "k8s") {
+      out.push(ok("identity", `${brick}: the keys are read at ${given.jwksUrl} from the cluster: not tried from here`));
+      continue;
+    }
+    const host = (url: string) => {
+      const u = new URL(url);
+      if (u.hostname === "host.docker.internal") u.hostname = hostAddress(exec, root);
+      return u.toString();
+    };
+    const keys = probe(host(given.jwksUrl));
+    if (!keys.ok || keys.status !== 200) {
+      out.push(
+        problem(
+          "identity",
+          `${brick}: the keys at ${given.jwksUrl} are not readable (${keys.ok ? `HTTP ${keys.status}` : keys.error}): the router cannot check a token`,
+          "check the address, and that the platform's containers reach it (a proxy: network.noProxy)",
+        ),
+      );
+      continue;
+    }
+    let count = 0;
+    try {
+      const parsed = JSON.parse(keys.body) as { keys?: unknown };
+      count = Array.isArray(parsed.keys) ? parsed.keys.length : 0;
+    } catch {
+      // Said below.
+    }
+    if (count === 0) {
+      out.push(
+        problem(
+          "identity",
+          `${brick}: ${given.jwksUrl} answers, and holds no key (a JWKS has a "keys" list)`,
+          "give the address of the provider's JWKS",
+        ),
+      );
+      continue;
+    }
+    const discovery = probe(host(`${given.issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`));
+    if (!discovery.ok || discovery.status !== 200) {
+      out.push(
+        warning(
+          "identity",
+          `${brick}: ${count} key(s) are readable, and the discovery document of ${given.issuer} is not (${discovery.ok ? `HTTP ${discovery.status}` : discovery.error}): the issuer was not compared`,
+          "the issuer is the iss of the tokens: check it against a token of the provider",
+        ),
+      );
+      continue;
+    }
+    let said: string | undefined;
+    try {
+      said = (JSON.parse(discovery.body) as { issuer?: unknown }).issuer as string | undefined;
+    } catch {
+      said = undefined;
+    }
+    if (said !== given.issuer) {
+      out.push(
+        problem(
+          "identity",
+          `${brick}: the provider says its issuer is ${typeof said === "string" ? said : "(nothing)"}, and platform.json says ${given.issuer}: every token would be refused`,
+          `write the issuer as the provider does in bricks.${brick}.external.oidc.issuer`,
+        ),
+      );
+      continue;
+    }
+    out.push(
+      ok(
+        "identity",
+        `${brick}: the provider answers, says the issuer platform.json gives, and ${count} key(s) are readable at ${given.jwksUrl}`,
+      ),
+    );
+  }
+  return out;
 }
 
 function composeChecks(
@@ -755,9 +866,13 @@ function observabilityCheck(project: Project): Check | undefined {
     o.traces !== false ? "traces (the router and every service)" : "",
     o.metrics !== false ? "metrics (the router)" : "",
   ].filter(Boolean);
+  const logs =
+    o.logs === true || typeof o.logs === "object"
+      ? `; on Docker Compose the logs of the router and the services go to ${typeof o.logs === "object" ? (o.logs.address ?? "") : "the brick that receives them"} by Docker's fluentd driver (on Kubernetes the cluster's own agent takes them)`
+      : "";
   return ok(
     "observability",
-    `${signals.join(" and ")} go to ${withoutTrailingSlashes(endpoint)} over OTLP/HTTP; nothing else leaves, and what the collector forwards is yours`,
+    `${signals.join(" and ")} go to ${withoutTrailingSlashes(endpoint)} over OTLP/HTTP${logs}; nothing else leaves, and what the collector forwards is yours`,
   );
 }
 
@@ -1038,6 +1153,7 @@ export function doctor(root: string, runtime: Runtime, deps: DoctorDeps = {}): C
   const trusted = project && trustCheck(project, runtime, exec, root, deps.k8s);
   if (trusted) checks.push(trusted);
   if (project) checks.push(...externalServerCheck(project, runtime, exec, root, deps.reach ?? defaultReach, deps.k8s));
+  if (project) checks.push(...identityChecks(project, runtime, exec, root, deps.probe ?? defaultProbe));
   const access = project && routerAccessCheck(project, runtime, (deps.now ?? (() => new Date()))());
   if (access) checks.push(access);
 
