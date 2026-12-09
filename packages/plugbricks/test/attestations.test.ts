@@ -293,7 +293,9 @@ describe("the attestations in a registry", () => {
 
   it("wants an attestation for each platform of the index", async () => {
     const both = await pushIndex("acme/two", { platforms: ["amd64", "arm64"] });
-    expect(check("acme/two", both.index, { sbom: true, provenance: true }).ok).toBe(true);
+    // The verdict is the message of the assertion: a failure says why (the detail), and not only "expected false to be true".
+    const verdict = check("acme/two", both.index, { sbom: true, provenance: true });
+    expect(verdict.ok, JSON.stringify(verdict)).toBe(true);
     const lacking = await pushIndex("acme/lacking", { platforms: ["amd64", "arm64"], withoutAttestation: ["arm64"] });
     expect(check("acme/lacking", lacking.index, { sbom: true })).toEqual({
       ok: false,
@@ -332,7 +334,8 @@ describe("the attestations in a registry", () => {
       error: false,
       detail: expect.stringContaining("SLSA v1"),
     });
-    expect(check("acme/old", old.index, { sbom: true }).ok).toBe(true);
+    const oldVerdict = check("acme/old", old.index, { sbom: true });
+    expect(oldVerdict.ok, JSON.stringify(oldVerdict)).toBe(true);
   });
 
   it("says that a single image has no attestations", async () => {
