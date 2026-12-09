@@ -253,7 +253,7 @@ replaced, a few seconds.
 
 ## Backups
 
-A provider that says how (`backup` and `restore` in its manifest, as the example `postgres` does) lets you save what each
+A provider that says how (`backup` and `restore` in its manifest, as the examples `postgres` and `seaweedfs` do) lets you save what each
 of its consumers stores, and put it back ([D59](../decisions.md)). The platform must be running.
 
 ```bash
@@ -263,13 +263,16 @@ npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
 ```
 
 - A backup is a dated folder in `.backups/`: one file per consumer and capability, written by the provider's own tool
-  (`pg_dump` for PostgreSQL), and `backup.json`, which holds the sha256 of each one. `.backups/` is restricted to you, like
+  (`pg_dump` for PostgreSQL; for a SeaweedFS bucket, a shell script that reads its objects over S3), and `backup.json`, which holds the sha256 of each one. `.backups/` is restricted to you, like
   `.secrets/`, and never committed: it holds the platform's data.
 - Elsewhere: `--to <folder>`, or `"backup": { "folder": "/mnt/backups/demo" }` in `platform.json` or in an environment.
   Copy the folders to another machine yourself: a backup kept on the disk it saves is lost with it.
 - `restore` checks every file against its sha256, **stops the brick's services**, has the provider put its data back (the
   example `postgres` replaces the database in one transaction), and starts them again, even when the restore fails. The
   provider must be the brick that made the backup.
+- A **bucket** (`seaweedfs`) is saved object by object, as a stream, with the names, the bytes and the content type of each: not the metadata,
+  tags, ACLs or versions. It is not a snapshot (stop the consumer for a consistent one), and `restore` makes the bucket what the backup
+  holds: it deletes the objects that are not in it first.
 - With `--runtime k8s` (and `--context`), the commands run in the provider's pod, and the brick is scaled to zero meanwhile.
 - **Encrypted**: name the [age](https://age-encryption.org) public keys that may read them, usually in the environment that
   holds the real data. `plugbricks backup-key <file>` makes a key (as `age-keygen` does) and prints its public key:

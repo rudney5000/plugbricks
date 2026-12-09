@@ -3316,8 +3316,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
 - **Status:** accepted (2026-12-05), with the owner's answers below. Stage 1 implemented on 2026-12-06: `backup` and
   `restore` into a folder of the machine, with the provider's own commands (see "Stage 1" below). Stage 2 on 2026-12-06:
   age encryption (see "Stage 2" below). Stage 3 on 2026-12-06: the number of backups kept, for a backup run on a schedule
-  (see "Stage 3" below). Stage 4 on 2026-12-06: an S3 bucket (see "Stage 4" below). Left: a CronJob in the cluster (the
-  owner's answer: after the object storage, below), and SeaweedFS. Proposed on 2026-11-28. Phase E2.
+  (see "Stage 3" below). Stage 4 on 2026-12-06: an S3 bucket (see "Stage 4" below). Stage 5 on 2026-12-07: a CronJob in the
+  cluster. Stage 6 on 2026-12-08: the buckets of SeaweedFS (see "Stage 6" below). Proposed on 2026-11-28. Phase E2.
 - **Context:** the volumes are kept across `down` and `remove` (D3) and deleted only on request, but there is no backup:
   a disk lost, a wrong migration or a deleted volume loses the data of PostgreSQL, RabbitMQ, Redis or SeaweedFS.
 - **Proposal.** `provides.<cap>.backup` and `restore` in the manifest, tasks in the model of `provision`: the brick knows
@@ -3376,8 +3376,8 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
   - **What the other example providers keep.** Keycloak keeps its realms in PostgreSQL: the `database` backup of its
     consumer `keycloak` holds them. Redis is a cache, NATS keeps nothing (no JetStream), RabbitMQ's queues hold messages in
     transit whose definitions the provision task recreates: none declares a backup. SeaweedFS holds real data (a bucket
-    per consumer) but its image offers no command that writes a bucket on its standard output; it waits for a way that a
-    test proves.
+    per consumer) but its image offers no command that writes a bucket on its standard output; it waited for a way that a
+    test proves (stage 6, below).
   - **The owner's question: a CronJob in the cluster.** The proposal said "a Kubernetes CronJob rendered from the same
     task". Stage 1 made a backup a command run *in* the provider's pod from outside (`kubectl exec`), which a CronJob cannot
     do without an image holding plugbricks (or kubectl) and the rights to exec into the platform's pods: a powerful
@@ -3455,6 +3455,50 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     the keys never on a command line, `--keep` in the bucket, a restore by name), by the module against a real SeaweedFS
     (a 3 MB file sent and fetched back unchanged, a key with a space, a wrong key refused), and in `e2e-compose-core` in CI:
     an encrypted backup sent to a SeaweedFS bucket, the data changed, then restored from the bucket by its name.
+
+- **Stage 6: the buckets of SeaweedFS (2026-12-08, the recommendation).** The image has no command that writes a bucket on its
+  standard output (`weed` has `filer.copy`, to put files in, but nothing that takes a directory out, and `fs.meta.save` saves the
+  names and the references to the volumes, not the data, which the volumes share between buckets). What it has is its S3 port and
+  `curl`, `sh`, `awk` and `sed`: **the brick's backup and restore are shell scripts over the S3 API**, run in the service like the
+  commands of the other providers, with nothing added to plugbricks, to the image or to the manifest's schema.
+  - **The commands.** `provides.object-storage.backup.exec` and `restore.exec` are `/bin/sh -c <script> bucket-backup
+    ${consumer.name}`: the bucket is the consumer's name. The administrator's keys and the address are read from the environment of the
+    service (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `127.0.0.1:8333` by default), and `backup.job.env` gives a pod of the
+    image the same three variables over the network (`AWS_ENDPOINT_URL_S3` from `${provider.host}` and the two keys from the secrets),
+    so the scheduled backup of stage 5 dumps a bucket like a database. The keys reach `curl` in a private file (`-K`), never on a
+    command line.
+  - **The scripts are files**, `scripts/seaweedfs-backup/{common,backup,restore}.sh`, which `scripts/embed-seaweedfs-backup.mjs`
+    puts into the two copies of the manifest (a command is an array of strings); `test/seaweedfs-backup.test.ts` fails when they
+    differ, when a script holds `${` (a manifest template) or is not valid shell. A script holds no `${`: the manifest refuses a
+    template other than `${consumer.name}` in a command.
+  - **The format** of the file `<consumer>.object-storage.backup`: for each object a line `<size> <name> <content type>` (the name
+    written as in a URL, `%XX` for every byte but letters, digits and `. _ ~ / -`; the type `-` when there is none), its bytes, a line
+    feed; then `end <number of objects>`. It is read with `read` and `dd`, so a person can take an object out with a few lines of
+    shell. It is streamed: no object and no listing sits in memory or on the disk of the container. `restore` deletes every object of
+    the bucket first, so that the bucket is what the backup holds, then writes each one, and fails when the stream stops before the
+    `end` line or when the count is wrong (plugbricks has already checked the file's sha256: a cut file never gets there).
+  - **What is carried**: the names, the bytes and the content type of each object. **Not** the metadata of an object (`x-amz-meta-*`),
+    its tags, its ACL, its versions, empty "folders", the bucket's own settings and the consumer's key (the provision task makes
+    them again). A backup is not a snapshot: an object written while it runs may or may not be in it, and one deleted between the
+    listing and its download fails the backup (nothing is kept), so the consumer should be idle, as for any backup of files.
+  - **Names.** The listing is XML: the five entities and the numeric references are read (a quote is `&#34;`, a newline `&#xA;`), a name is
+    split from its size by a tab (a name never holds one as it is), so a space at either end of a name is kept. A name that
+    holds a character beyond 127 written as an entity (what Go writes for an invalid UTF-8 sequence) is refused, and so is a page of
+    the listing that ends on a control character (the continuation token would be wrong): the backup fails and says so. SeaweedFS
+    itself normalises `a/../b` to `b` and refuses `a//b`: no object has those names.
+  - **Bugs the real image found, and the tests that keep them out**: the last line of a page of the listing has no line feed, and
+    `read` drops it, so one object per page was missing from a backup (found with 2300 objects; the test makes 1010, which is
+    more than a page); `head -c` reads ahead and loses the next object (so `dd`); a header named `Content-Length` makes the signature
+    of curl 8.23 wrong for a streamed PUT (the body is sent chunked); `--path-as-is` cannot be used with a signature.
+  - **Not done.** Multipart uploads (one object is one PUT, which SeaweedFS takes at any size we measured: 20 MB, but 5 GB is AWS's
+    limit); a metadata-complete copy (`filer.sync` to another SeaweedFS, which is a copy and not a backup file); the proxy of D63.
+  - **Checked.** `test/seaweedfs-backup.test.ts` (the manifests and the scripts agree, valid shell, the CronJob's init container:
+    the image, the arguments, the address, the keys from the Secret); with the real image, on Docker Compose
+    (`e2e-compose-capabilities`) and on k3d (`e2e-k8s-core`): 1010 objects and a 3 MB one with a content type, an empty one, names with
+    a space, a plus, an ampersand, an accent, quotes and angle brackets, a space at each end; a backup, then a deleted object, a
+    stray one, a changed one and a replaced picture, then `restore`: the bucket is as it was (same bytes, same type), the stray one is
+    gone and the other consumer's bucket was not touched. **Not run on k3d here**: the local cluster does not start on this machine
+    (containerd: "too many open files", `fs.inotify.max_user_instances` is 128 and 100 are taken), so the Kubernetes run is CI's.
 
 ## D60. Schema evolution: breaking changes, brick versions, upgrades, and a check for CI
 
