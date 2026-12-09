@@ -6,7 +6,7 @@ import type { LiveStatus } from "../src/live.js";
 import { schemaIssues, statusRuntimeSchema } from "../src/schemas.js";
 import { until } from "./helpers/graphql.js";
 import { checkDataIsolation, readData, sql, writeData, type DataExec } from "./helpers/data.js";
-import { checkIsolation, readStores, writeStores, type Exec } from "./helpers/stores.js";
+import { checkBucketBackup, checkIsolation, readStores, writeStores, type Exec } from "./helpers/stores.js";
 import {
   buildExampleApis,
   buildQueueConsumer,
@@ -415,6 +415,20 @@ describe("the cache and object-storage capabilities (D41)", () => {
 
       // A second up runs the provision tasks again.
       up();
+      readStores(exec);
+
+      // A backup of the buckets and a restore (D59, stage 6).
+      checkBucketBackup(exec, {
+        backup: () => {
+          const saved = cli(work, ["backup"]);
+          expect(saved.code, `${saved.out}\n${saved.err}`).toBe(0);
+          return join(work, /Backup in (.+)$/m.exec(saved.out)![1]);
+        },
+        restore: (folder) => {
+          const restored = cli(work, ["restore", "store-a", folder]);
+          expect(restored.code, `${restored.out}\n${restored.err}`).toBe(0);
+        },
+      });
       readStores(exec);
 
       // The users are written on Redis's volume: they are there after a restart of the server alone, without any
