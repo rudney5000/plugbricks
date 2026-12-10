@@ -60,7 +60,8 @@ describe("the release workflow (D64, stage 3)", () => {
     expect(job(publish, "release")).toContain("needs: [executables]");
     // The release is of a tag that was checked to be on main, by the publish job it follows.
     expect(job(publish, "release")).toContain("--verify-tag");
-    expect(job(publish, "release")).toContain("--prerelease");
+    // A normal release, which GitHub shows as the latest one: 0.x says what it is in its version number, not in a label.
+    expect(job(publish, "release")).not.toContain("--prerelease");
   });
 
   it("builds the platforms that the CI tests, with the same steps", () => {
