@@ -1,8 +1,7 @@
 # Changelog
 
 What changes from one published version of `plugbricks` and `create-plugbricks` to the next. Both packages are
-published together, at the same version. The reasons behind each change are in
-[`docs/decisions.md`](docs/decisions.md) (the `D` numbers below).
+published together, at the same version. The `D` numbers below point to the maintainer's private design notes.
 
 While the version is 0.x, a minor version may change the manifest, the CLI or the lock (D24): this file says when.
 

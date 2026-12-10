@@ -11,8 +11,6 @@ export default defineConfig({
   lang: "en-US",
   // The address of a project page on GitHub Pages: https://<owner>.github.io/plugbricks/
   base: "/plugbricks/",
-  // The owner's own checklist is not for the readers of the site.
-  srcExclude: ["pre-publication-checklist.md"],
   markdown: {
     // The documents write <name> and <brick> in plain text: they are words, not HTML.
     html: false,

@@ -2,8 +2,8 @@
 
 How plugbricks works, from the files a user writes to the containers that answer a GraphQL request.
 This document grows with the project: each section says whether it describes what is **built** or
-what is **planned**. The reasons behind each choice are in `docs/decisions.md` (D1, D2, …); this
-document links to them instead of repeating them.
+what is **planned**. The reasons behind each choice are in the maintainer's design notes, which are not
+published; the `D` numbers below point to them.
 
 ## 1. Vocabulary
 
@@ -356,4 +356,4 @@ flowchart LR
    (D22, step A). A rule on one field (`@authenticated`, `@requiresScopes`, enforced by the router and by each API)
    is the later step B (studied in D42: the router already applies the directives); a role removed in Keycloak stays
    valid in the tokens already issued until they expire (300 s by default).
-2. **Kafka**, as a third `queue` provider (deferred, see the [roadmap](roadmap.md)).
+2. **Kafka**, as a third `queue` provider (deferred).

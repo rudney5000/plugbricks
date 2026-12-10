@@ -5,7 +5,7 @@ import type { Issue } from "./issues.js";
 
 /**
  * `plugbricks status --runtime`: what the runtime really runs, next to what platform.json declares.
- * Read-only by design (docs/decisions.md, D10): it lists containers, Deployments, Pods and Services
+ * Read-only by design (D10): it lists containers, Deployments, Pods and Services
  * and reads their state. It never execs into a container, never reads logs, Secrets or environment
  * variables, and never sends a request to a service: the health it reports is the runtime's own.
  *

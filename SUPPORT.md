@@ -1,7 +1,7 @@
 # Support
 
 plugbricks is a community project, maintained by one person, with no paid offer. What may be relied on is written in
-[the contract](docs/guide/contract.md) ([D64](docs/decisions.md)).
+[the contract](docs/guide/contract.md).
 
 ## Which versions get fixes
 
