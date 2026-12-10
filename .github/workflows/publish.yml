@@ -54,13 +54,17 @@ jobs:
       # Packs the package as npm will publish it, unpacks it and runs it (what the whole test run does not check).
       - run: npm exec -w plugbricks -- vitest run test/dist.test.ts
 
-      # plugbricks first: create-plugbricks depends on it at this exact version.
-      - name: Publish
+      # plugbricks first: create-plugbricks depends on it at this exact version. A version that is already on npm is
+      # skipped, so running the workflow again after a failure finishes the job (scripts/publish-if-new.sh).
+      - name: Publish plugbricks
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          npm publish -w plugbricks --tag next
-          npm publish -w create-plugbricks --tag next
+        run: bash scripts/publish-if-new.sh plugbricks
+
+      - name: Publish create-plugbricks
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bash scripts/publish-if-new.sh create-plugbricks
 
   # The single executable (D64, stage 3), once the packages are out: built on each platform it is published for (Node is not
   # cross-built), and started with no PATH before it is kept. The same steps as the CI's job of the same name.

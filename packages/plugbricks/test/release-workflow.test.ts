@@ -2,8 +2,9 @@
 // it: these are the things that must not drift without anyone noticing, read from the files. A signature is only worth what its identity
 // is worth, so the identity people verify against (the guide) is the one the workflow signs with; the right to sign and to write a release
 // is the release job's alone; every action is pinned; and the platforms the CI tests are the ones the release makes.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -94,5 +95,76 @@ describe("the release workflow (D64, stage 3)", () => {
       }
     }
     expect(job(publish, "release")).toContain("cosign-release: v3.1.6");
+  });
+});
+
+describe("the publication of the packages is safe to run again", () => {
+  it("publishes plugbricks, then create-plugbricks, each through the script that skips a version already on npm", () => {
+    const steps = job(publish, "publish");
+    const first = steps.indexOf("run: bash scripts/publish-if-new.sh plugbricks\n");
+    const second = steps.indexOf("run: bash scripts/publish-if-new.sh create-plugbricks\n");
+    expect(first).toBeGreaterThan(-1);
+    expect(second, "create-plugbricks needs plugbricks at this exact version: it goes second").toBeGreaterThan(first);
+    expect(steps).not.toMatch(/^\s*(run: )?npm publish/m);
+    // Each publish step carries the token and nothing else does.
+    expect(steps.match(/NODE_AUTH_TOKEN: \$\{\{ secrets\.NPM_TOKEN \}\}/g)).toHaveLength(2);
+  });
+
+  // The script itself, run with an npm that answers as the registry would. Bash is not on every Windows runner's PATH.
+  describe.skipIf(process.platform === "win32")("scripts/publish-if-new.sh", () => {
+    const work = join(repo, "packages/plugbricks/.test-work/publish-script");
+    const fakeBin = join(work, "bin");
+    const log = join(work, "calls.log");
+
+    /** Runs the script with a fake npm: `view` answers `viewAnswer` with `viewExit`, `publish` is recorded. */
+    function run(viewExit: number, viewAnswer: string, name = "plugbricks") {
+      rmSync(work, { recursive: true, force: true });
+      mkdirSync(fakeBin, { recursive: true });
+      mkdirSync(join(work, "packages", name), { recursive: true });
+      writeFileSync(join(work, "packages", name, "package.json"), JSON.stringify({ name, version: "0.1.0" }));
+      writeFileSync(
+        join(fakeBin, "npm"),
+        `#!/usr/bin/env bash\necho "npm $*" >> "${log}"\nif [ "$1" = view ]; then echo "${viewAnswer}"; exit ${viewExit}; fi\n`,
+      );
+      chmodSync(join(fakeBin, "npm"), 0o755);
+      const r = spawnSync("bash", [join(repo, "scripts/publish-if-new.sh"), name], {
+        cwd: work,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${fakeBin}${delimiter}${process.env.PATH}` },
+      });
+      const calls = (() => {
+        try {
+          return readFileSync(log, "utf8").trim().split("\n");
+        } catch {
+          return [];
+        }
+      })();
+      return { status: r.status, out: r.stdout + r.stderr, calls };
+    }
+
+    it("publishes under next a version the registry does not have (E404)", () => {
+      const r = run(1, "npm error code E404");
+      expect(r.status, r.out).toBe(0);
+      expect(r.calls).toEqual(["npm view plugbricks@0.1.0 version", "npm publish -w plugbricks --tag next"]);
+    });
+
+    it("publishes nothing, and succeeds, when that version is already there", () => {
+      const r = run(0, "0.1.0");
+      expect(r.status, r.out).toBe(0);
+      expect(r.calls).toEqual(["npm view plugbricks@0.1.0 version"]);
+      expect(r.out).toContain("already on npm");
+    });
+
+    it("stops, publishing nothing, when it cannot tell (a registry that does not answer is not a free version)", () => {
+      const r = run(1, "npm error code ETIMEDOUT");
+      expect(r.status).toBe(1);
+      expect(r.calls).toEqual(["npm view plugbricks@0.1.0 version"]);
+      expect(r.out).toContain("ETIMEDOUT");
+    });
+
+    it("takes the folder of the package from the name it is given", () => {
+      const r = run(1, "npm error code E404", "create-plugbricks");
+      expect(r.calls).toEqual(["npm view create-plugbricks@0.1.0 version", "npm publish -w create-plugbricks --tag next"]);
+    });
   });
 });
