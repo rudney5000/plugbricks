@@ -3912,7 +3912,7 @@ status } }` answers `{"data":{"shipment":{"carrier":"ups","status":"SHIPPED"}}}`
     name that is no file inside the bundle, so that a module that asks "was I started as a program?" answers no.
   - **Held by tests.** `test/standalone.test.ts` (in every run): the commands in both modes, the internal programs, the packages the entry hands over
     against those the sources ask for, and that no source starts `process.execPath` or reads a file beside the code outside the places that know about
-    the executable. `test/standalone-binary.test.ts`, on each platform in CI (`standalone`, and the job `executables` to require): the executable is
+    the executable. `test/standalone-binary.test.ts`, on each platform in CI (`standalone`, and the job `executables` to require; **Apple silicon is built and run on every push to `main` and by the release, not for a pull request** (2026-12-10): GitHub's macOS arm64 runners were short of capacity, a pull request waited fifteen minutes for one and failed without running anything, three times in a row, so the job `standalone (macos-arm64)` has its own job that a pull request skips, and `executables` accepts its "skipped" for a pull request only; the release makes the four before it publishes): the executable is
     started **with no PATH**, and does what the package does: the same files from the same commands (a project, its composition and the router
     configuration, a created service: compared byte for byte with the package's own CLI), the diff of two schemas in its own child (a field taken out
     is breaking), a schema served elsewhere read by its one-line script, `doctor`'s port check, `brick push` and `add oci://` through its own registry

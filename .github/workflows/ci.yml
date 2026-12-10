@@ -158,6 +158,10 @@ jobs:
   # The single executable (D64, stage 3): built on each platform it is published for, and started with no PATH, so that nothing
   # it needs can be found on the machine. Node is not cross-built, so each platform builds its own. The job "executables" below
   # is the one to require.
+  #
+  # macOS is the job after this one, and runs only on main: GitHub's Apple silicon runners are often short of capacity, and a pull
+  # request waited fifteen minutes for one, then failed without having run anything, three times in a row. The release builds and
+  # runs the executable on the four platforms before it publishes anything (publish.yml), and so does every push to main.
   standalone:
     name: standalone (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
@@ -168,10 +172,6 @@ jobs:
         include:
           - { target: linux-x64, runner: ubuntu-latest, file: plugbricks-linux-x64 }
           - { target: linux-arm64, runner: ubuntu-24.04-arm, file: plugbricks-linux-arm64 }
-          # macos-15, not macos-latest (macOS 26 today): the 26 image of Apple silicon had no runner for this job for 15 minutes, three
-          # attempts in a row ("not acquired by Runner … capacity constraints"), while the unit tests above got one. The release builds on the
-          # same label (publish.yml), so that what is tested here is what is published.
-          - { target: macos-arm64, runner: macos-15, file: plugbricks-macos-arm64 }
           - { target: windows-x64, runner: windows-latest, file: plugbricks-windows-x64.exe }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -196,9 +196,38 @@ jobs:
           path: packages/plugbricks/dist-standalone/
           retention-days: 7
 
+  # The same steps for Apple silicon, on main only (see above). macos-15, not macos-latest (macOS 26 today), which was shorter of runners.
+  standalone-macos:
+    name: standalone (macos-arm64)
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+
+      - uses: ./.github/actions/build-executable
+        with:
+          file: plugbricks-macos-arm64
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugbricks-macos-arm64
+          path: packages/plugbricks/dist-standalone/
+          retention-days: 7
+
   executables:
     name: executables
-    needs: [standalone]
+    needs: [standalone, standalone-macos]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -206,9 +235,11 @@ jobs:
       - name: Every executable was built and run
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
         run: |
           echo "$NEEDS"
-          node -e 'const bad = Object.entries(JSON.parse(process.env.NEEDS)).filter(([, n]) => n.result !== "success"); if (bad.length) { console.error("Not successful: " + bad.map(([name, n]) => name + " (" + n.result + ")").join(", ")); process.exit(1); }'
+          # Every job must have succeeded. The one exception: macOS is not run for a pull request (see standalone), and says "skipped".
+          node -e 'const pr = process.env.EVENT === "pull_request"; const bad = Object.entries(JSON.parse(process.env.NEEDS)).filter(([name, n]) => n.result !== "success" && !(pr && name === "standalone-macos" && n.result === "skipped")); if (bad.length) { console.error("Not successful: " + bad.map(([name, n]) => name + " (" + n.result + ")").join(", ")); process.exit(1); }'
 
   # Linux, the end-to-end tests on a real Docker engine, one file per job: the files are about the same length, so the
   # slowest of them is the time of the whole.

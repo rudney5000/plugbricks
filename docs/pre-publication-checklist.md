@@ -44,7 +44,8 @@ is added. Each item says what to check and why.
 - [ ] **Development-dependency vulnerabilities.** `npm audit` of the whole tree lists open advisories in the vitest 2
       chain (vite, esbuild, tinypool); the fix is a major upgrade (D7). The production audit is clean. Settle this, and
       the tree of `tools/wgc-crosscheck`, before depending on the test run for anything beyond this repository.
-- [ ] **The CI is green on Linux, macOS and Windows, and the Kubernetes job passed.**
+- [ ] **The CI is green on Linux, macOS and Windows, and the Kubernetes job passed.** The macOS executable (`standalone (macos-arm64)`) is not built
+      for a pull request: look at the run of `main` that holds the commit to tag, where it is.
 - [ ] **The documentation site** (D40), the owner's choice, before or after the first publication: in the repository's
       settings, Pages, source "GitHub Actions"; then in Settings, Secrets and variables, Actions, Variables, add
       `PAGES_ENABLED` with the value `true`, and run the "Documentation" workflow. The page is public as soon as it is
