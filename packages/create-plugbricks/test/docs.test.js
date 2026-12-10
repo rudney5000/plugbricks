@@ -76,7 +76,7 @@ describe("Getting started", () => {
       for (const line of commands(block.code)) {
         ran.push(line);
         const words = line.split(/\s+/);
-        if (line.startsWith("npm create plugbricks@next ")) {
+        if (line.startsWith("npm create plugbricks ")) {
           cwd = work;
           const args = words.slice(3).filter((w) => w !== "--");
           const out = [];

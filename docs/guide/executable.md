@@ -4,8 +4,8 @@ plugbricks is also published as **one file per platform that needs no Node**: a 
 services in Go or Python does not have to install Node to run the platform. npm stays the main channel
 (`npm create plugbricks`, `npx plugbricks`); the executable is the same program.
 
-::: warning Not published yet
-The first release has not been made. Until then, build it yourself: `npm ci`, then
+::: tip Build it yourself
+From a clone of the repository: `npm ci`, then
 `npm run build -w plugbricks-admin`, `npm run build -w plugbricks`, `node packages/plugbricks/scripts/copy-admin-ui.mjs`, and
 `node packages/plugbricks/scripts/build-standalone.mjs` (it makes the executable for your own machine, in
 `packages/plugbricks/dist-standalone/`).
