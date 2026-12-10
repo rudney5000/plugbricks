@@ -4,7 +4,6 @@ What plugbricks does not do today.
 
 ## Publication
 
-- The packages are not published on npm yet.
 - The images of the application examples are built for `amd64` only.
 - While the version is 0.x, a minor version may change the manifest, the command line or the lock.
 

@@ -2,19 +2,12 @@
 
 From nothing to a GraphQL API behind a router, running on your machine.
 
-::: warning Not published yet
-The packages are not on npm yet, so `npm create plugbricks` does not work today. Until the first publication, clone the
-[repository](https://github.com/rudney5000/plugbricks), run `npm ci` and `npm run build`, then run
-`node <clone>/packages/create-plugbricks/bin/create-plugbricks.js` where this page says `npm create plugbricks@next`,
-and `node <clone>/packages/plugbricks/dist/bin.js` where it says `npx plugbricks`.
-:::
-
 You need Node 22.12 or newer, and Docker with Compose v2. (Without Node: [the executable](./executable.md).)
 
 ## 1. Create a project
 
 ```bash
-npm create plugbricks@next my-shop
+npm create plugbricks my-shop
 cd my-shop
 npm install
 ```
@@ -100,7 +93,7 @@ The volumes and the secrets are kept.
 ## Or start from the example shop
 
 ```bash
-npm create plugbricks@next shop -- --starter demo
+npm create plugbricks shop -- --starter demo
 cd shop
 npm install
 npx plugbricks up

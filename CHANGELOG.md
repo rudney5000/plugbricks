@@ -5,9 +5,9 @@ published together, at the same version. The `D` numbers below point to the main
 
 While the version is 0.x, a minor version may change the manifest, the CLI or the lock (D24): this file says when.
 
-## 0.1.0 (not published yet)
+## 0.1.0 (2026-12-10)
 
-The first version. It will be published under the `next` dist-tag: `npm create plugbricks@next <name>`.
+The first version: `npm create plugbricks <name>`.
 
 The documentation is the guide in [`docs/guide/`](docs/guide/getting-started.md), also built as a site (D40).
 

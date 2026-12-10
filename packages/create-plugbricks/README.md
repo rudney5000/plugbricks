@@ -4,8 +4,8 @@ Creates a [plugbricks](https://github.com/rudney5000/plugbricks) project: a fede
 bricks, that runs on Docker Compose or Kubernetes from one `platform.json`.
 
 ```bash
-npm create plugbricks@next my-shop                     # an empty project, with the ready-made bricks in bricks/
-npm create plugbricks@next my-shop -- --starter demo   # the example shop: PostgreSQL, two subgraphs and a web page
+npm create plugbricks my-shop                          # an empty project, with the ready-made bricks in bricks/
+npm create plugbricks my-shop -- --starter demo   # the example shop: PostgreSQL, two subgraphs and a web page
 cd my-shop
 npm install
 npx plugbricks up      # the router answers at http://127.0.0.1:4000/graphql

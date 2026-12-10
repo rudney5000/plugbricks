@@ -19,15 +19,12 @@ GraphQL schemas of the APIs, and starts them behind one [Cosmo](https://cosmo-do
 You need Node 22.12 or newer, and Docker with Compose v2.
 
 ```bash
-npm create plugbricks@next my-shop -- --starter demo   # the example shop; without --starter, an empty project
+npm create plugbricks my-shop -- --starter demo   # the example shop; without --starter, an empty project
 cd my-shop
 npm install
 npx plugbricks up      # the router answers at http://127.0.0.1:4000/graphql
 npx plugbricks down    # stops everything; volumes and secrets are kept
 ```
-
-> **Not published yet.** Until the first release, run these from a clone: see
-> [Getting started](docs/guide/getting-started.md).
 
 Without Node, a [single executable](docs/guide/executable.md) is published for Linux, macOS and Windows.
 
