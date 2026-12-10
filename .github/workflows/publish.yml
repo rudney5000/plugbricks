@@ -170,5 +170,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" release/* --verify-tag --prerelease --title "$TAG" \
+          gh release create "$TAG" release/* --verify-tag --title "$TAG" \
             --notes "The single executable of plugbricks, which needs no Node. Check it before you run it: see \"The executable\" in docs/guide/getting-started.md. The changes are in CHANGELOG.md."
