@@ -47,7 +47,7 @@ and from `disable` while the declaring brick is enabled; `add` warns when the de
 
 **Audit log**: two lines per action, accepted then its outcome, refusals included. With a team's sign-in ([below](#for-a-team)) the *Who* column also says which group of the token gave the role (`admin via /platform/admins`) and shows the provider's identifier of the person, which stays when a name or an address changes.
 
-![The Audit log page with accepted, successful and refused actions](../screenshots/admin-audit.png)
+![The Audit log page: who acted, through which group of the sign-in token, the provider's identifier, and what happened](../screenshots/admin-audit.png)
 
 ## For a team
 
