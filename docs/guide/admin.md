@@ -52,7 +52,7 @@ and from `disable` while the declaring brick is enabled; `add` warns when the de
 ## For a team
 
 A company has its own identity provider (Keycloak, Entra ID, Okta, Authelia...) and its own collector. Two fields of `platform.json`
-tell the admin about them ([D64](../decisions.md)):
+tell the admin about them:
 
 ```json
 {

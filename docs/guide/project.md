@@ -30,7 +30,7 @@ A brick may also declare `tags` (`api`, `graphql`, `database`, `queue`, …) in 
 ## Bricks from a registry: a company's catalogue
 
 A platform team publishes its validated bricks once, with versions, to the OCI registry the company already runs (Harbor,
-GitLab, GitHub, Artifactory, the CNCF registry), and every team adds them by name (D62):
+GitLab, GitHub, Artifactory, the CNCF registry), and every team adds them by name:
 
 ```bash
 # The platform team: the brick of ./postgres, tagged with the version of its plugin.json
@@ -58,7 +58,7 @@ npx plugbricks add postgres@1.2.0
   neither holds it is it looked for under each catalogue, at `<catalogue>/<name>`. The highest version that is not a
   pre-release is taken, or the one of `<name>@<version>`. A name that two catalogues hold is refused
   (`CATALOGUE_AMBIGUOUS`): add it by its reference. What a brick needs is still proposed from `bricks/` only.
-- **The credentials.** Those of `registries` for the registry's host (D51, `.secrets/registries/<secret>.env`), or the
+- **The credentials.** Those of `registries` for the registry's host (`.secrets/registries/<secret>.env`), or the
   machine's `docker login`: its `config.json`, or the credential helper it names. The registry's token is asked for as
   Harbor, GitLab and Docker Hub expect it. `https` everywhere, `http` on this machine only (a registry for tests).
 - **Signatures.** The rules of `images.trust` ([running](./running.md#checking-the-images-before-they-run)) apply
@@ -79,7 +79,7 @@ registry with a password.
 `plugbricks` keeps these in a project:
 
 - `platform.json` — what you want: installed bricks and where each came from, and `router.port` (default 4000, 1024 to 65535): the port the router is published on, on `127.0.0.1` unless `router.address` says otherwise, with Docker Compose, and the port of its ClusterIP Service on Kubernetes. `router.tls`, `router.address`, `router.gateway`, `router.ingress` and `router.allowedOrigins` open it to clients ([running](./running.md#clients-outside-this-machine-tls-and-an-entry-point)).
-- `platform.lock` — what was resolved: versions, an integrity hash per brick, which brick provides each capability, wait settings with their defaults made explicit, the volumes kept after a removal (`retainedVolumes`) and the volumes marked for deletion (`pendingDeletion`). A driver deletes only the volumes in `pendingDeletion`, and only with `up --prune-volumes` (milestone 3); see the [decisions](../decisions.md). Deterministic: the same `add` twice leaves identical files.
+- `platform.lock` — what was resolved: versions, an integrity hash per brick, which brick provides each capability, wait settings with their defaults made explicit, the volumes kept after a removal (`retainedVolumes`) and the volumes marked for deletion (`pendingDeletion`). A driver deletes only the volumes in `pendingDeletion`, and only with `up --prune-volumes` (milestone 3). Deterministic: the same `add` twice leaves identical files.
 - `.platform/bricks/<name>/` — a copy of each installed brick; `status` reports a copy that was edited.
 - `.generated/<runtime>/` — what `generate` (and `up`) writes from the lock and the copies: `compose/compose.yaml`, or `k8s/namespace.yaml` and `k8s/resources.yaml`, and `router-config.json` beside them when an installed brick serves a subgraph. Never edited, never committed (the folder ignores itself).
 - `.secrets/` — generated passwords (`secrets.env`, and `k8s-secret.yaml` for Kubernetes). Restricted to your user and checked before every write; never committed. Removing a brick keeps its secrets.

@@ -1,7 +1,7 @@
 # Signing in to the admin with Keycloak
 
 The admin is a **host process** (`plugbricks admin`). Its identity provider is either the platform's
-own **Keycloak brick** (`examples/keycloak`, D18, see [the admin](guide/admin.md)) or an **external issuer**: a Keycloak you
+own **Keycloak brick** (`examples/keycloak`, see [the admin](guide/admin.md)) or an **external issuer**: a Keycloak you
 run on the host (or anywhere reachable from it). This page walks through the second: a local Keycloak, a
 public client (PKCE, no secret) and the `plugbricks-admin` / `plugbricks-viewer` realm roles.
 
@@ -55,19 +55,18 @@ Two things make the admin work:
   sees a signed-in account with no role and answers 403.
 
 The browser, the issuer URL and the redirect URI must agree on the host: the admin answers only on
-`127.0.0.1` / `localhost` (D15), and Keycloak must issue the same host in the issuer and accept the
+`127.0.0.1` / `localhost`, and Keycloak must issue the same host in the issuer and accept the
 callback.
 
 ## The Keycloak brick
 
-Since D17 a brick can publish its pages on its own loopback port, and since D18 there is a Keycloak brick:
+A brick can publish its pages on its own loopback port, and there is a Keycloak brick:
 the same realm, roles and client, built into its image (`apis/keycloak`) **without any user**, its
 console at `http://127.0.0.1:<webPort>/admin/`, its administrator's password generated in
-`.secrets/secrets.env`. With it, `plugbricks admin --client-id plugbricks-admin` finds the issuer by itself
-(D19); `--issuer` is for an external Keycloak, as on this page. [The admin](guide/admin.md#signing-in-with-the-keycloak-brick) shows the
+`.secrets/secrets.env`. With it, `plugbricks admin --client-id plugbricks-admin` finds the issuer by itself; `--issuer` is for an external Keycloak, as on this page. [The admin](guide/admin.md#signing-in-with-the-keycloak-brick) shows the
 commands.
 
-### Roles of the APIs (D22)
+### Roles of the APIs
 
 The brick's provision task also gives the platform's APIs their roles. A brick whose manifest has an
 `authorization` block (`orders-api`: `orders:read`, `orders:write`; `shipping-api`: `shipping:read`, `shipping:write`)

@@ -41,10 +41,7 @@ export default defineConfig({
     },
   },
   themeConfig: {
-    nav: [
-      { text: "Guide", link: "/guide/getting-started" },
-      { text: "Decisions", link: "/decisions" },
-    ],
+    nav: [{ text: "Guide", link: "/guide/getting-started" }],
     sidebar: [
       {
         text: "Guide",
@@ -68,8 +65,6 @@ export default defineConfig({
         items: [
           { text: "Architecture", link: "/architecture" },
           { text: "Keycloak with the admin", link: "/keycloak" },
-          { text: "Decisions", link: "/decisions" },
-          { text: "Roadmap", link: "/roadmap" },
         ],
       },
     ],

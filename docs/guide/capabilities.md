@@ -147,28 +147,27 @@ Without an identity provider, nothing is asked.
 
 A generated service (`create`, in Node, Python or Go) asks for `oidc` as an option and checks the token itself: with an
 identity provider in the platform it answers `401` to a request without a valid token, even one that goes past the router
-(`/health` stays open), and without one it answers as before (D46). It receives the verified caller in its resolvers
+(`/health` stays open), and without one it answers as before. It receives the verified caller in its resolvers
 (`context.caller` in Node, `info.context["caller"]` in Python, `CallerFrom(ctx)` in Go): who it is, its scopes and its client
-roles. It also applies the roles above (D48): the manifest `create` writes has no `authorization` block, so any valid token
+roles. It also applies the roles above: the manifest `create` writes has no `authorization` block, so any valid token
 passes until you add one, for example `"authorization": { "queries": "items:read", "mutations": "items:write" }`; the service
 then answers `403` with `FORBIDDEN` to an operation whose class the token has no role for, before any resolver runs. It also
-applies the rules of its schema (D49): import `@authenticated` and `@requiresScopes` in the `@link` of `schema.graphql`
+applies the rules of its schema: import `@authenticated` and `@requiresScopes` in the `@link` of `schema.graphql`
 (`import: ["@key", "@authenticated", "@requiresScopes"]`), write them where you want them, and a field is resolved only
 for a token with the scopes it asks for, whether the request comes through the router or not.
 
 ### A rule on one field
 
 plugbricks builds nothing for this yet, but the directives of Apollo Federation in a brick's schema (`@authenticated`,
-`@requiresScopes`) already reach the router, which applies them
-([what was tried](../decisions.md#d42-study-a-rule-per-field-d22-step-b-with-the-pinned-router)). If you use them:
+`@requiresScopes`) already reach the router, which applies them. If you use them:
 
 - **A rule is repeated where it could be gone around.** The router applies the rule of the field it is asked for, so
   plugbricks refuses (`AUTHORIZATION_BYPASS`) a schema where protected data has another way out: the same field on an
   interface, a field that returns a union or an interface which can be a protected type, a type that implements a
   protected interface, a field computed from a protected one (`@requires`). The message says which rule to write, and
-  where (D43).
+  where.
 - **Your API should apply the rule too**, or a call that goes to it directly past the router gets the field. `orders-api` and
-  `shipping-api` do (`apis/orders-api/src/auth.ts`, `enforceFieldRules`, D45); the services `create` writes check the token, not yet these rules.
+  `shipping-api` do (`apis/orders-api/src/auth.ts`, `enforceFieldRules`); the services `create` writes check the token, not yet these rules.
 - **A consumer says which scopes it needs**, and the `keycloak` brick creates them and gives them to its client:
 
   ```jsonc

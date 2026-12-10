@@ -1,11 +1,11 @@
 # Versions, compatibility and support
 
-What a project, a brick, a script or a CI may rely on from one version of plugbricks to the next ([D64](../decisions.md)).
+What a project, a brick, a script or a CI may rely on from one version of plugbricks to the next.
 
 ## When the contract applies
 
-plugbricks is in **0.x**: a minor version may still change what is below (D24), and the changelog says so. The
-contract applies from **1.0**, which comes once the phase E4 of the [roadmap](../roadmap.md) is built and a 0.x version
+plugbricks is in **0.x**: a minor version may still change what is below, and the changelog says so. The
+contract applies from **1.0**, which comes once what 1.0 needs is built and a 0.x version
 has been published on npm and tried. Until then, the rules below are already followed, and tested; only their promise
 waits for 1.0.
 
