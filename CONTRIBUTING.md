@@ -33,6 +33,11 @@ npm ci
 npm run hooks:install   # git hooks: staged-file checks before a commit, typecheck and unit tests before a push
 ```
 
+## Dev container
+
+Open the repository in a dev container ("Dev Containers: Reopen in Container" in VS Code): it has Node 22, runs `npm ci`
+on creation, and reaches the host's Docker, so `npm test` runs the Compose end-to-end tests too.
+
 ## Checks
 
 ```bash
@@ -56,6 +61,16 @@ npm run format          # Prettier writes the formatting it checks
   `PLUGBRICKS_UPDATE_CONTRACT=1 npx vitest run test/contract.test.ts`. A removal, or a field made required, is a breaking
   change: it is recorded only on purpose (`PLUGBRICKS_UPDATE_CONTRACT=breaking`), and from 1.0 only in a major version,
   after a deprecation (`src/deprecations.ts`) one minor version ahead.
+- **What the commands do.** `npm run lint` (ESLint), `npm run typecheck` (`tsc --noEmit` in each package), `npm test` (every
+  test, Docker ones included), `npm run coverage` (V8 report, no threshold). `npm run quality` runs exactly what the CI
+  `quality` job runs. Test inputs, golden files, the example bricks and the project template are never formatted or linted:
+  they are hashed or compared byte for byte.
+- **Node and systems.** plugbricks runs on Linux, macOS and Windows with Node 22.12 or newer (`engines`); CI and the dev
+  container use the exact version of `.node-version`. The router configuration loads `@wundergraph/cosmo-shared`, an ES
+  module, with `require()`, which Node supports without a flag from 22.12. `tools.json` pins k3d and kubectl per system
+  and architecture, for the Kubernetes end-to-end tests.
+- **Dependencies** are pinned to exact versions (`.npmrc` sets `save-exact`) and `package-lock.json` is committed: install
+  with `npm ci`.
 - **The example APIs** are tested in their own folder: `cd apis/orders-api && npm ci && npm test`.
 
 ## What a change needs
