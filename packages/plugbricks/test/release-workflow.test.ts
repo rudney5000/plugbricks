@@ -118,11 +118,11 @@ describe("the publication of the packages is safe to run again", () => {
     const log = join(work, "calls.log");
 
     /** Runs the script with a fake npm: `view` answers `viewAnswer` with `viewExit`, `publish` is recorded. */
-    function run(viewExit: number, viewAnswer: string, name = "plugbricks") {
+    function run(viewExit: number, viewAnswer: string, name = "plugbricks", version = "0.1.0") {
       rmSync(work, { recursive: true, force: true });
       mkdirSync(fakeBin, { recursive: true });
       mkdirSync(join(work, "packages", name), { recursive: true });
-      writeFileSync(join(work, "packages", name, "package.json"), JSON.stringify({ name, version: "0.1.0" }));
+      writeFileSync(join(work, "packages", name, "package.json"), JSON.stringify({ name, version }));
       writeFileSync(
         join(fakeBin, "npm"),
         `#!/usr/bin/env bash\necho "npm $*" >> "${log}"\nif [ "$1" = view ]; then echo "${viewAnswer}"; exit ${viewExit}; fi\n`,
@@ -143,10 +143,10 @@ describe("the publication of the packages is safe to run again", () => {
       return { status: r.status, out: r.stdout + r.stderr, calls };
     }
 
-    it("publishes under next a version the registry does not have (E404)", () => {
+    it("publishes under latest a version the registry does not have (E404)", () => {
       const r = run(1, "npm error code E404");
       expect(r.status, r.out).toBe(0);
-      expect(r.calls).toEqual(["npm view plugbricks@0.1.0 version", "npm publish -w plugbricks --tag next"]);
+      expect(r.calls).toEqual(["npm view plugbricks@0.1.0 version", "npm publish -w plugbricks --tag latest"]);
     });
 
     it("publishes nothing, and succeeds, when that version is already there", () => {
@@ -163,9 +163,15 @@ describe("the publication of the packages is safe to run again", () => {
       expect(r.out).toContain("ETIMEDOUT");
     });
 
+    it("publishes a pre-release version under next, never under latest", () => {
+      const r = run(1, "npm error code E404", "plugbricks", "0.2.0-rc.1");
+      expect(r.status, r.out).toBe(0);
+      expect(r.calls).toEqual(["npm view plugbricks@0.2.0-rc.1 version", "npm publish -w plugbricks --tag next"]);
+    });
+
     it("takes the folder of the package from the name it is given", () => {
       const r = run(1, "npm error code E404", "create-plugbricks");
-      expect(r.calls).toEqual(["npm view create-plugbricks@0.1.0 version", "npm publish -w create-plugbricks --tag next"]);
+      expect(r.calls).toEqual(["npm view create-plugbricks@0.1.0 version", "npm publish -w create-plugbricks --tag latest"]);
     });
   });
 });

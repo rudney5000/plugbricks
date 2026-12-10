@@ -1,7 +1,7 @@
 name: Publish
 
 # Publishes plugbricks and create-plugbricks to npm when a version tag is pushed (v0.1.0). The packages go out under the
-# "next" dist-tag, with provenance; `npm dist-tag add plugbricks@<version> latest` promotes one by hand (D24).
+# "latest" dist-tag (a pre-release version, 0.2.0-rc.1, under "next"), with provenance.
 on:
   push:
     tags: ["v*"]

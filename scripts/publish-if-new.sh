@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Publishes one workspace package to npm under the "next" dist-tag, unless that exact version is already there.
+# Publishes one workspace package to npm, unless that exact version is already there. A release goes out under the
+# "latest" dist-tag, which is what `npm create plugbricks` and `npm install plugbricks` read; a pre-release version
+# (0.2.0-rc.1) goes out under "next", so that nobody gets it without asking.
 #
 # The release workflow publishes two packages one after the other. If the second publish fails (the network, a rate
 # limit), running the workflow again must finish the job instead of failing on the package that is already out:
@@ -22,5 +24,10 @@ if ! grep -q "E404" <<<"$found"; then
   exit 1
 fi
 
-echo "publishing $name@$version"
-npm publish -w "$name" --tag next
+case "$version" in
+  *-*) tag=next ;;
+  *) tag=latest ;;
+esac
+
+echo "publishing $name@$version under $tag"
+npm publish -w "$name" --tag "$tag"
