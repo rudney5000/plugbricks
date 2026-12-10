@@ -5,8 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        plugbricks records its decisions in docs/decisions.md and its plan in docs/roadmap.md: a look at them first
-        may show that it is planned, or why it was left out.
+        Search the existing issues first: it may be planned already, or have been left out for a reason.
   - type: textarea
     id: need
     attributes:

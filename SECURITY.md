@@ -43,6 +43,5 @@ one the security fixes for 6 months after the next is published ([`SUPPORT.md`](
   from them could be harmed: for instance an API that accepts a request it should refuse.
 
 Out of scope: the third-party software the bricks run (PostgreSQL, RabbitMQ, NATS, Keycloak, the Cosmo
-router) unless plugbricks configures it insecurely; report the rest to their own projects. The decisions
-in [`docs/decisions.md`](docs/decisions.md) say what each mechanism is meant to protect, and their known
-limits.
+router) unless plugbricks configures it insecurely; report the rest to their own projects. The guide
+([Known limits](docs/guide/limits.md)) says what plugbricks does not protect against.

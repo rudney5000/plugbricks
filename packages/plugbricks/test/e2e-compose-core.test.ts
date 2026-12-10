@@ -375,7 +375,7 @@ describe("the router in front of orders and shipping", () => {
       expect(unknown.body.errors[0].message).toContain('Cannot query field "nope" on type "Order"');
       expect(await get(port, "/health/ready")).toBe(200);
 
-      // Known limits (docs/decisions.md, D8), asserted so that the day one is fixed, this test says so: shipping
+      // Known limits (D8), asserted so that the day one is fixed, this test says so: shipping
       // cannot know which orders exist (it has its own database), so it ships an order id that orders never created,
       // and that shipment is visible through the graph only by asking shipping directly, never through an Order.
       const ghost = await ask(
