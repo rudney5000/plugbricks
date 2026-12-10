@@ -64,9 +64,18 @@ describe("the release workflow (D64, stage 3)", () => {
 
   it("builds the platforms that the CI tests, with the same steps", () => {
     expect(platforms(job(publish, "executables")).length).toBe(4);
-    expect(platforms(job(publish, "executables"))).toEqual(platforms(job(ci, "standalone")));
-    for (const text of [job(publish, "executables"), job(ci, "standalone")])
+    // The CI builds three in a matrix, and Apple silicon in a job of its own that does not run for a pull request (its runners are scarce).
+    const macos = job(ci, "standalone-macos");
+    const macosPlatform = `macos-arm64 ${/runs-on: (\S+)/.exec(macos)![1]} ${/file: (plugbricks-macos-arm64)$/m.exec(macos)![1]}`;
+    expect(platforms(job(publish, "executables")).sort()).toEqual([...platforms(job(ci, "standalone")), macosPlatform].sort());
+    for (const text of [job(publish, "executables"), job(ci, "standalone"), macos])
       expect(text).toContain("uses: ./.github/actions/build-executable");
+    // Apple silicon is left out of a pull request and nothing else is: the aggregate accepts its "skipped" for a pull request only.
+    expect(macos).toContain("if: ${{ github.event_name != 'pull_request' }}");
+    const executables = job(ci, "executables");
+    expect(executables).toContain("needs: [standalone, standalone-macos]");
+    expect(executables).toContain('pr && name === "standalone-macos" && n.result === "skipped"');
+    expect(platforms(job(ci, "standalone")).filter((p) => p.startsWith("macos"))).toEqual([]);
     // What the guide lists is what is made.
     for (const [target] of platforms(job(publish, "executables")).map((p) => p.split(" "))) {
       expect(guide.replace(/\s+/g, " "), target).toContain(target);
