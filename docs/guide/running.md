@@ -10,7 +10,7 @@ npx plugbricks up --prune-volumes                       # deletes only the volum
 
 ## `up`
 
-`up` returns once every service runs and passes its healthcheck (Compose `--wait`, Kubernetes `rollout status`). It starts, for each consumer and capability, a wait step (the provider's `ready` command, up to `timeoutSeconds`), then the provider's provision task, then the consumer. A wait that gives up is reported as `WAIT_TIMEOUT`. When at least one brick serves a subgraph, plugbricks also starts the Cosmo router in front of them (`generate` builds its configuration from the subgraphs; it is not a brick). It is the only thing published on the host: with Compose on `127.0.0.1:<router.port>`, with Kubernetes as a ClusterIP Service (no Ingress, no NodePort), unless you open it to [clients outside this machine](#clients-outside-this-machine-tls-and-an-entry-point). `status` shows its port and its image, pinned by digest. See the [decisions](../decisions.md).
+`up` returns once every service runs and passes its healthcheck (Compose `--wait`, Kubernetes `rollout status`). It starts, for each consumer and capability, a wait step (the provider's `ready` command, up to `timeoutSeconds`), then the provider's provision task, then the consumer. A wait that gives up is reported as `WAIT_TIMEOUT`. When at least one brick serves a subgraph, plugbricks also starts the Cosmo router in front of them (`generate` builds its configuration from the subgraphs; it is not a brick). It is the only thing published on the host: with Compose on `127.0.0.1:<router.port>`, with Kubernetes as a ClusterIP Service (no Ingress, no NodePort), unless you open it to [clients outside this machine](#clients-outside-this-machine-tls-and-an-entry-point). `status` shows its port and its image, pinned by digest.
 
 `doctor` checks, without changing anything, what `up` needs: Node, Docker and Compose or kubectl and the cluster, the
 ports, another platform of the same name, the images to build, the logins to your registries.
@@ -26,7 +26,7 @@ built into a local cluster (`k3d image import`, `kind load docker-image`), or pu
 
 By default `up` creates a namespace named after the platform, which needs the right to create namespaces. In a
 company you are usually given one namespace instead: name it in `platform.json`, or with `--namespace` for one run
-([D52](../decisions.md)).
+.
 
 ```json
 { "kubernetes": { "namespace": "team-a" } }
@@ -40,7 +40,7 @@ namespace. The namespace may be shared, so every object gets the platform's name
 ### Sizes for production
 
 What a brick needs comes from its manifest (`resources`, `scalable`, a volume's `size`); how much of it runs where is yours,
-usually in an environment ([D57](../decisions.md)). In `environments/production.json`:
+usually in an environment. In `environments/production.json`:
 
 ```json
 {
@@ -67,13 +67,13 @@ usually in an environment ([D57](../decisions.md)). In `environments/production.
 ### Network rules
 
 `"kubernetes": { "networkPolicies": true }` gives every pod of the platform a `NetworkPolicy` drawn from the plan
-([D57](../decisions.md)): plugbricks knows which brick talks to which, so you do not write them.
+: plugbricks knows which brick talks to which, so you do not write them.
 
 - A service takes in the pods of its own brick, the pods of the bricks that require one of its capabilities (their
   provision tasks and waits run there), and the router when it is a subgraph or the identity provider whose keys it reads.
   Nothing else, from this namespace or another: a database answers only its consumers.
 - The router takes in everyone, on its port only: the services call it, and so does the company's Gateway.
-- **What goes out is left alone**, unless you ask (below): DNS, the servers of the company (D55), its proxy (D63), the
+- **What goes out is left alone**, unless you ask (below): DNS, the servers of the company, its proxy, the
   internet.
 - **`kubernetes.egress` restricts what goes out too.** A pod then reaches DNS, what the plan connects it to (its own brick,
   the providers of what it requires, the router; the router its subgraphs and the identity provider), and the address
@@ -98,12 +98,12 @@ usually in an environment ([D57](../decisions.md)). In `environments/production.
 
 A brick whose manifest gives a service `security` (its user, and whether its root filesystem may be read-only, see
 [Writing a brick](bricks.md)) runs that service on Kubernetes as the router runs: never as root, with no capability and
-no privilege escalation ([D57](../decisions.md)). Nothing to set in `platform.json`: only the brick's author knows how its
+no privilege escalation. Nothing to set in `platform.json`: only the brick's author knows how its
 image runs. The waits and provision tasks in its pod run as their own images say.
 
 ## Your own registry: Harbor, GitLab, Artifactory
 
-Three optional fields of `platform.json` ([D51](../decisions.md)); without them, nothing changes.
+Three optional fields of `platform.json`; without them, nothing changes.
 
 ```json
 {
@@ -137,7 +137,7 @@ Three optional fields of `platform.json` ([D51](../decisions.md)); without them,
 
 ## Behind a company proxy
 
-Two optional fields of `platform.json` ([D63](../decisions.md)); without them, nothing changes.
+Two optional fields of `platform.json`; without them, nothing changes.
 
 ```json
 {
@@ -176,7 +176,7 @@ Dockerfile: copy the `RUN` lines of a new one.
 ## Secrets that your company creates
 
 By default plugbricks generates the passwords into `.secrets/` and, on Kubernetes, applies a Secret of its own. In production
-the Secret is usually created by the company's tools, from a vault ([D54](../decisions.md)):
+the Secret is usually created by the company's tools, from a vault:
 
 ```json
 { "kubernetes": { "namespace": "shop", "secret": "shop-secrets" } }
@@ -193,12 +193,12 @@ npx plugbricks up --runtime k8s --context my-cluster
 - `up` looks at the names of the keys first (never a value) and **refuses to start** while the Secret does not exist or lacks a
   key, instead of leaving the pods in `CreateContainerConfigError`. `doctor --runtime k8s` makes the same check beforehand.
 - An export holds none of the platform's secrets: its README says which Secret to create.
-- An environment may name its own Secret (`environments/production.json`, [D53](../decisions.md)); Docker Compose keeps the
+- An environment may name its own Secret (`environments/production.json`); Docker Compose keeps the
   file in `.secrets/`, or encrypted in git with SOPS ([below](#secrets-in-git-with-sops)).
 
 ### Secrets in git with SOPS
 
-A team that runs Compose in production keeps its secrets in the repository, encrypted with [SOPS](https://github.com/getsops/sops) ([D54](../decisions.md)).
+A team that runs Compose in production keeps its secrets in the repository, encrypted with [SOPS](https://github.com/getsops/sops).
 Install `sops` (3.9.0 or later), give it the rule for the file in your `.sops.yaml` (age keys, or your KMS), and name the file in the
 environment:
 
@@ -279,7 +279,7 @@ npx plugbricks secrets rotate postgres/superuser_password --runtime k8s --contex
 - With [the Secret your company creates](#secrets-that-your-company-creates) the value is the company's: change it in the vault
   (and, for a superuser, in the database), then `secrets rotate <secret> --restart-only --runtime k8s ...` restarts what reads
   it. With an `ExternalSecret`, wait for its `refreshInterval` first, or ask the operator to read the vault again.
-- A value that you give for an external brick ([D55](../decisions.md)) is changed in your system and in `secrets.env`, then `up`.
+- A value that you give for an external brick is changed in your system and in `secrets.env`, then `up`.
 
 A restart closes the connections of what restarts; the old pods of a Deployment may fail to open new ones until they are
 replaced, a few seconds.
@@ -287,7 +287,7 @@ replaced, a few seconds.
 ## Backups
 
 A provider that says how (`backup` and `restore` in its manifest, as the examples `postgres` and `seaweedfs` do) lets you save what each
-of its consumers stores, and put it back ([D59](../decisions.md)). The platform must be running.
+of its consumers stores, and put it back. The platform must be running.
 
 ```bash
 npx plugbricks backup                                  # every consumer's data
@@ -382,7 +382,7 @@ npx plugbricks restore orders-api .backups/demo-2026-12-06T10-20-30Z
 ## Traces and metrics to your collector
 
 The router starts with its telemetry off. To see what it and the services do, give the address of an OpenTelemetry collector that you
-run, which forwards to OpenSearch or to whatever you use ([D58](../decisions.md)):
+run, which forwards to OpenSearch or to whatever you use:
 
 ```json
 { "observability": { "otlp": { "endpoint": "http://otel-collector:4318" }, "samplingRate": 0.25 } }
@@ -415,7 +415,7 @@ development and demonstrations. In production, give the address of your own coll
 
 ### The logs, on Docker Compose
 
-`"logs": true` in `observability` sends the logs of the router and of every service to the collector too ([D58](../decisions.md)), as
+`"logs": true` in `observability` sends the logs of the router and of every service to the collector too, as
 log records in OpenSearch (the brick's collector keeps them with the traces):
 
 ```json
@@ -440,7 +440,7 @@ log records in OpenSearch (the brick's collector keeps them with the traces):
 ## A database that your company runs
 
 The bricks `postgres`, `redis` or `seaweedfs` run a container, which suits a laptop. In production a company has its own managed
-PostgreSQL, Redis or S3 ([D55](../decisions.md)). Say that a brick is served elsewhere, in `platform.json` or, better, in an
+PostgreSQL, Redis or S3. Say that a brick is served elsewhere, in `platform.json` or, better, in an
 environment, so that development keeps its container:
 
 In `environments/production.json`:
@@ -477,7 +477,7 @@ npx plugbricks up --runtime k8s --context my-cluster --env production
 ## An identity provider that your company runs
 
 The `keycloak` brick runs a Keycloak for a laptop. In a company, the identity provider is already there (Keycloak, Entra ID, Okta, or any
-OpenID Connect provider), and the tokens come from it ([D55](../decisions.md)). Keep the brick installed, say it is served elsewhere, and
+OpenID Connect provider), and the tokens come from it. Keep the brick installed, say it is served elsewhere, and
 say where its tokens come from (in an [environment](#one-platform-several-environments), so that development keeps its container):
 
 ```json
@@ -506,7 +506,7 @@ say where its tokens come from (in an [environment](#one-platform-several-enviro
   under it.
 - **Nothing is created in your provider**: no administrator account of yours passes through plugbricks. `generate` and `doctor` say what it
   must hold: for each service, a client, the roles its API asks of a token, the roles of the APIs it calls that its account must hold, and
-  the scopes of the protected fields it reads ([D22](../decisions.md)). Create them with your own tools. With Keycloak, the brick's
+  the scopes of the protected fields it reads. Create them with your own tools. With Keycloak, the brick's
   script `provision/create-client.sh` does it (it is what `up` runs for the brick); the test of this feature uses it that way.
 - **The router waits for nothing of yours**: it fetches the keys when it starts and stops if it cannot, and the platform starts it
   again. `doctor` reads the keys and the provider's discovery document from this machine on Docker Compose and refuses an issuer that is
@@ -518,7 +518,7 @@ say where its tokens come from (in an [environment](#one-platform-several-enviro
 ## Clients outside this machine: TLS and an entry point
 
 By default the router is reachable from this machine only: `127.0.0.1` with Docker Compose, a `ClusterIP` Service on
-Kubernetes ([D56](../decisions.md)). Each runtime opens it its own way, usually from an environment.
+Kubernetes. Each runtime opens it its own way, usually from an environment.
 
 **Kubernetes: your Gateway.** In `environments/production.json`:
 
@@ -592,7 +592,7 @@ still talk in plain text: mutual TLS between them is a service mesh's job.
 ## One platform, several environments
 
 The same platform runs on a laptop, in a test cluster and in production, with other ports, registries, namespaces or proxies
-([D53](../decisions.md)). `environments/<name>.json` is an overlay of `platform.json`: only what differs.
+. `environments/<name>.json` is an overlay of `platform.json`: only what differs.
 
 ```json
 {
@@ -620,7 +620,7 @@ npx plugbricks status --env staging                                     # says w
 ## Checking the images before they run
 
 Who built this image? `images.trust` says who must have signed which one, and `plugbricks verify` checks it with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), which you install
-([D61](../decisions.md)):
+:
 
 ```json
 {
@@ -655,9 +655,9 @@ npx plugbricks doctor            # the same check, among the others
   that image and says the build came from that repository (a `.git` ending is ignored). `"provenance": true` asks for the provenance only. plugbricks reads them in the registry, with the credentials and the
   authorities it uses for it, **at the digest the signature was verified for**, and only when the signature verifies; an image that is not an index (built without them, or copied by a mirror without them) fails.
   What this says is what the signer wrote: a workflow that signs what it built and records its repository, not a proof by a builder you trust on its own.
-- The check is of the tag as the registry gives it now. For more, put a digest in the manifest (`image@sha256:...`). With a mirror ([D51](../decisions.md)) the images are the mirrored ones: the mirror must
+- The check is of the tag as the registry gives it now. For more, put a digest in the manifest (`image@sha256:...`). With a mirror the images are the mirrored ones: the mirror must
   serve the signatures.
-- **Bricks of a registry** ([D62](./project.md#bricks-from-a-registry-a-company-s-catalogue)) are checked by the same rules: a rule names the repository (`harbor.example.com/bricks/*`), and the artifact is
+- **Bricks of a registry** ([how to add them](./project.md#bricks-from-a-registry-a-company-s-catalogue)) are checked by the same rules: a rule names the repository (`harbor.example.com/bricks/*`), and the artifact is
   checked by the digest pulled, when `add` or `upgrade` pulls it (refused before it is installed with `required`, a warning otherwise) and by `verify`. The platform team signs what it pushed:
   `cosign sign harbor.example.com/bricks/postgres@sha256:…`, the digest `brick push` prints. A brick of a folder has no artifact, and nothing is asked of it.
 
@@ -697,7 +697,7 @@ npx plugbricks upgrade orders-api
 npx plugbricks up
 ```
 
-`upgrade` ([D60](../decisions.md)) replaces the installed brick by the new version, where `add` would refuse it. The brick's volumes, its
+`upgrade` replaces the installed brick by the new version, where `add` would refuse it. The brick's volumes, its
 secrets and the port of its pages stay: they are named after it. It refuses a version that is not newer, a capability that another brick
 requires and that the new version no longer provides, a volume the new version drops or renames (its data would be left behind: `remove`
 keeps the volume and `add` puts it back), and a change that **breaks the clients of the router** (a field removed, an argument made required),
@@ -705,7 +705,7 @@ which `--allow-breaking` accepts when the break is meant. It changes the project
 
 ## Checking a pull request
 
-What does this change do to the clients of your router? `plugbricks check` answers without starting anything ([D60](../decisions.md)), and
+What does this change do to the clients of your router? `plugbricks check` answers without starting anything, and
 a CI can fail the pull request on it:
 
 ```bash

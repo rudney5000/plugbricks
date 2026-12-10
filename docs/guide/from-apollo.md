@@ -1,7 +1,7 @@
 # Coming from Apollo
 
 A team that runs Apollo Federation keeps its subgraphs: they are standard GraphQL services, and plugbricks can federate them where they
-run. `plugbricks import` brings them in, and you move them under plugbricks one at a time, or never ([D66](../decisions.md)).
+run. `plugbricks import` brings them in, and you move them under plugbricks one at a time, or never.
 
 ## Import the subgraphs
 
@@ -61,12 +61,12 @@ your clients ([Running a platform](./running.md#checking-a-pull-request)).
 
 | Apollo Router                                  | plugbricks                                                                                                                                      |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cors`                                         | The origins of the web bricks, and `router.allowedOrigins` ([D17](../decisions.md)); any other origin is refused.                               |
-| `authentication.router.jwt`                    | A brick that provides `oidc` (Keycloak): the router then requires a token of that issuer ([D19](../decisions.md)). Another provider is not supported yet. |
-| `headers` (propagation)                        | The token goes on to the platform's subgraphs, and to an external one only when its brick says `"forwardAuthorization": true` ([D20](../decisions.md)). |
-| `@authenticated`, `@requiresScopes`            | The same directives in the schema, with the scopes a consumer needs in `dependencies[].scopes` ([D42, D43, D44](../decisions.md)).              |
-| `telemetry` (OTLP)                             | `observability.otlp.endpoint` ([D58](../decisions.md)): the router's traces and metrics, and the traces of every service.                       |
-| `tls`, `listen`                                | `router.tls` on Docker Compose, `router.gateway` or `router.ingress` on Kubernetes ([D56](../decisions.md)).                                     |
+| `cors`                                         | The origins of the web bricks, and `router.allowedOrigins`; any other origin is refused.                               |
+| `authentication.router.jwt`                    | A brick that provides `oidc` (Keycloak): the router then requires a token of that issuer. Another provider is not supported yet. |
+| `headers` (propagation)                        | The token goes on to the platform's subgraphs, and to an external one only when its brick says `"forwardAuthorization": true`. |
+| `@authenticated`, `@requiresScopes`            | The same directives in the schema, with the scopes a consumer needs in `dependencies[].scopes`.              |
+| `telemetry` (OTLP)                             | `observability.otlp.endpoint`: the router's traces and metrics, and the traces of every service.                       |
+| `tls`, `listen`                                | `router.tls` on Docker Compose, `router.gateway` or `router.ingress` on Kubernetes.                                     |
 | the router's own address and port              | `router.port`, and `router.address` for the address clients use.                                                                                |
 
 **No equivalent:** Rhai scripts, coprocessors and Rust plugins; and what GraphOS provides: managed federation (a supergraph updated from Uplink:
@@ -76,7 +76,7 @@ comparison, without Studio), and persisted queries.
 ## Keeping your Apollo Router
 
 You may keep your router, and GraphOS in front of it, and use plugbricks for what is behind: the services with their databases, queues and secrets, Keycloak,
-`create`, `dev`, `doctor` ([D67](../decisions.md)). Say that the router is yours:
+`create`, `dev`, `doctor`. Say that the router is yours:
 
 ```json
 { "router": { "kind": "none" } }
@@ -94,7 +94,7 @@ npx plugbricks export rover supergraph.yaml     # the file Rover and GraphOS rea
 rover supergraph compose --config supergraph.yaml
 ```
 
-- **Every published subgraph checks the token itself** ([D20](../decisions.md)): its brick requires `oidc`, with a provider such as `keycloak`. One that would answer anyone is
+- **Every published subgraph checks the token itself**: its brick requires `oidc`, with a provider such as `keycloak`. One that would answer anyone is
   refused, since nothing stands in front of it; a gRPC subgraph is refused too, which Apollo's router does not call.
 - Only here: with plugbricks' own router nothing but the router is published. A subgraph that runs elsewhere is not published: `export rover` lists it at its own address.
 - Apollo composes, with its own tools: plugbricks composes with Cosmo's only as a check, and never runs or ships Apollo's composition. Web bricks get no `GRAPHQL_URL`: set it in the
