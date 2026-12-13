@@ -5,6 +5,14 @@ published together, at the same version. The `D` numbers below point to the main
 
 While the version is 0.x, a minor version may change the manifest, the CLI or the lock (D24): this file says when.
 
+## Unreleased
+
+- `plugbricks graph` draws the platform from the project: its bricks, the capabilities between them, the router, the clients,
+  the token check, what a subgraph extends and what a brick calls, and what runs elsewhere or is disabled; a Mermaid
+  flowchart (GitHub, GitLab and the site draw it), Graphviz DOT with `--format dot`, or `--json`; `--services` adds each
+  brick's services and volumes, `--env` reads an environment. The guide's picture of the example platform is its output,
+  held by a test (D70).
+
 ## 0.1.0 (2026-12-10)
 
 The first version: `npm create plugbricks <name>`.
