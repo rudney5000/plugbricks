@@ -66,6 +66,7 @@ import {
   type RuntimeDeps,
 } from "./runtime.js";
 import { isStandalone, packageFile, packageText } from "./standalone.js";
+import { banner, levelColored, progressColored, showsBanner, type Terminal } from "./terminal.js";
 import { externalOidcOf, identityLines } from "./external-oidc.js";
 
 export interface Io {
@@ -79,6 +80,8 @@ export interface Io {
    * Given only when someone can answer: a terminal on both ends (bin.ts). Without it, nothing waits for an answer.
    */
   ask?: (question: string) => string | undefined;
+  /** A person's terminal (bin.ts): the banner of the long commands, and the level of a line in colour. Absent: plain text. */
+  terminal?: Terminal;
 }
 
 const HELP = `Usage: plugbricks <command> [options]
@@ -260,7 +263,9 @@ function version(): string {
 const CHANGING_COMMANDS = new Set(["add", "upgrade", "import", "create", "remove", "enable", "disable", "generate", "up", "down"]);
 
 /** Runs one CLI invocation and returns the exit code. Never calls process.exit, so tests can run it in-process. */
-export function main(argv: string[], io: Io): number {
+export function main(argv: string[], plain: Io): number {
+  // In a terminal, the level of a line in colour; the words are the same, so what reads them reads the same text.
+  const io: Io = plain.terminal?.stderr ? { ...plain, stderr: (line) => plain.stderr(levelColored(line)) } : plain;
   try {
     let parsed;
     try {
@@ -316,6 +321,10 @@ export function main(argv: string[], io: Io): number {
       return 0;
     }
     const [command, ...args] = positionals;
+    // The banner, in a terminal, for the commands that run until they are stopped and for the help.
+    if (io.terminal?.banner && showsBanner(command, { help: values.help, follow: values.follow, json: values.json })) {
+      for (const line of banner(version(), io.terminal.stdout)) io.stdout(line);
+    }
     if (values.help || !command) {
       io.stdout(HELP);
       return values.help ? 0 : 2;
@@ -436,7 +445,12 @@ export function main(argv: string[], io: Io): number {
       namespace: values.namespace,
     };
     // With --json, standard output holds the JSON alone: the commands run are said on standard error.
-    const deps: RuntimeDeps = { ...io.runtime, k8s, log: (l) => (values.json ? io.stderr(l) : io.stdout(l)) };
+    const shown = (l: string, color: boolean | undefined) => (color ? progressColored(l) : l);
+    const deps: RuntimeDeps = {
+      ...io.runtime,
+      k8s,
+      log: (l) => (values.json ? plain.stderr(shown(l, io.terminal?.stderr)) : io.stdout(shown(l, io.terminal?.stdout))),
+    };
     // What the contract will drop (D64): said on standard error by every command of a project, before it runs.
     printIssues(io, projectDeprecations(root), "warning");
 

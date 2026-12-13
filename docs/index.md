@@ -23,3 +23,5 @@ features:
   - title: Not locked in
     details: Export plain Compose or Kubernetes files whenever you want to leave.
 ---
+
+![plugbricks in a terminal: plugbricks admin --dev starts with the name in big letters and the version, then the address of the admin; plugbricks remove postgres is refused, its error in red](./screenshots/terminal.png)
