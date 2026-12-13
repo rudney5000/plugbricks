@@ -19,13 +19,16 @@ if (!source || !output) {
 
 const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** The SGR codes plugbricks writes (src/terminal.ts), as classes; any other escape sequence is dropped. */
+const ESC = String.fromCharCode(0x1b);
+const ESCAPE_SEQUENCE = new RegExp(`(${ESC}\\[[0-9;]*[A-Za-z])`);
+const SGR = new RegExp(`^${ESC}\\[([0-9;]*)m$`);
 const CLASSES = { 1: "bold", 2: "dim", 31: "red", 32: "green", 33: "yellow", 36: "cyan" };
 function toHtml(line) {
   if (line.startsWith("$ ")) return `<span class="prompt">$</span> ${escape(line.slice(2))}`;
   let html = "";
   let open = false;
-  for (const part of line.split(/(\x1b\[[0-9;]*[A-Za-z])/)) {
-    const sgr = /^\x1b\[([0-9;]*)m$/.exec(part);
+  for (const part of line.split(ESCAPE_SEQUENCE)) {
+    const sgr = SGR.exec(part);
     if (sgr) {
       if (open) html += "</span>";
       const classes = sgr[1]
@@ -34,7 +37,7 @@ function toHtml(line) {
         .filter(Boolean);
       open = classes.length > 0;
       if (open) html += `<span class="${classes.join(" ")}">`;
-    } else if (!part.startsWith("\x1b")) html += escape(part);
+    } else if (!part.startsWith(ESC)) html += escape(part);
   }
   return open ? html + "</span>" : html;
 }
