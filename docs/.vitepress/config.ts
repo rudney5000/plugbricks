@@ -52,6 +52,7 @@ export default defineConfig({
           { text: "Existing services", link: "/guide/existing-services" },
           { text: "Coming from Apollo", link: "/guide/from-apollo" },
           { text: "Running a platform", link: "/guide/running" },
+          { text: "Drawing the platform", link: "/guide/graph" },
           { text: "The admin", link: "/guide/admin" },
           { text: "Known limits", link: "/guide/limits" },
           { text: "Versions and support", link: "/guide/contract" },
