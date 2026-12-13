@@ -26,6 +26,7 @@ import { check } from "./check.js";
 import { importSupergraph } from "./import.js";
 import { verifyProject } from "./verify.js";
 import { planProject } from "./plan.js";
+import { GRAPH_FORMATS, platformGraph, toDot, toMermaid } from "./graph.js";
 import { exportRover } from "./router-none.js";
 import { schemaDiff } from "./schema-diff.js";
 import { rotateSecret } from "./rotate.js";
@@ -109,6 +110,9 @@ Commands:
   enable <name>          Deploy an installed brick again (it was disabled)
   disable <name>         Stop deploying an installed brick; its volumes and secrets are kept
   status [--json]        Show installed bricks, capabilities and retained volumes
+  graph [--format mermaid|dot] [--services] [--json]
+                         Draw the platform: its bricks, what they provide and use, the router and the clients, as a
+                         Mermaid flowchart (default) or Graphviz DOT; --services also draws each brick's services and volumes
   logs <brick> [--service <name>] [--follow] [--tail <n>]
                          Show the logs of a brick's service (or of the router: logs router)
   exec <brick> [--service <name>] [-- <command>...]
@@ -178,6 +182,8 @@ Options:
   --identity <file>      With restore: the age key that decrypts an encrypted backup (made by backup-key or age-keygen)
   --with-secrets         With export: also write the secret values (.env or secret.yaml), ignored by a .gitignore
   --kind api|web         With create: a GraphQL subgraph or a web brick
+  --format mermaid|dot   With graph: the language of the picture (default mermaid)
+  --services             With graph: also each brick's services and their volumes
   --lang node|python|go  With create --kind api: the language of its service (default node)
   --image <ref>          With create: the image its manifest names (default <platform>/<name>:0.1.0), pinned
   --dir <path>           Run in <path> instead of the current directory
@@ -271,6 +277,8 @@ export function main(argv: string[], plain: Io): number {
           dir: { type: "string" },
           name: { type: "string" },
           json: { type: "boolean" },
+          format: { type: "string" },
+          services: { type: "boolean" },
           runtime: { type: "string" },
           context: { type: "string" },
           kubeconfig: { type: "string" },
@@ -333,7 +341,10 @@ export function main(argv: string[], plain: Io): number {
       }
     };
     if (values.name !== undefined) optionFor("name", "init");
-    if (values.json !== undefined) optionFor("json", "status", "secrets", "backup", "restore", "check", "schema", "verify", "brick");
+    if (values.json !== undefined)
+      optionFor("json", "status", "secrets", "backup", "restore", "check", "schema", "verify", "brick", "graph");
+    if (values.format !== undefined) optionFor("format", "graph");
+    if (values.services !== undefined) optionFor("services", "graph");
     if (values.runtime !== undefined)
       optionFor(
         "runtime",
@@ -388,6 +399,7 @@ export function main(argv: string[], plain: Io): number {
       "up",
       "down",
       "status",
+      "graph",
       "doctor",
       "logs",
       "exec",
@@ -1066,6 +1078,19 @@ export function main(argv: string[], plain: Io): number {
           } else printDeclared(io, s);
           printIssues(io, s.problems);
           return s.problems.length ? 1 : 0;
+        }
+        case "graph": {
+          only(0, "");
+          const format = values.format ?? "mermaid";
+          if (!(GRAPH_FORMATS as readonly string[]).includes(format)) {
+            throw usage("USAGE_INVALID_OPTION", "", { detail: `--format must be one of: ${GRAPH_FORMATS.join(", ")} (got "${format}")` });
+          }
+          if (values.json && values.format !== undefined) {
+            throw usage("USAGE_INVALID_OPTION", "", { detail: "--format and --json are two outputs: give one" });
+          }
+          const g = platformGraph(readProject(root), { services: values.services === true, environment });
+          io.stdout(values.json ? JSON.stringify(g, null, 2) : format === "dot" ? toDot(g) : toMermaid(g));
+          return 0;
         }
         case "generate": {
           only(0, "");
