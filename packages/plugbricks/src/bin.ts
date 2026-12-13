@@ -2,6 +2,7 @@
 import { readSync } from "node:fs";
 import { isatty } from "node:tty";
 import { main } from "./cli.js";
+import { terminalOf } from "./terminal.js";
 
 /**
  * One line typed in the terminal, read synchronously from file descriptor 0 (main is synchronous). undefined at the
@@ -43,4 +44,6 @@ process.exitCode = main(process.argv.slice(2), {
   stderr: (line) => process.stderr.write(line + "\n"),
   // Someone can answer only when both ends are a terminal: a CI, a pipe or the admin's child process never waits.
   ...(isatty(0) && isatty(1) ? { ask: askLine } : {}),
+  // A person's terminal: the banner of the long commands, and colours. A pipe, a file or a CI gets plain text.
+  terminal: terminalOf({ stdout: isatty(1), stderr: isatty(2) }),
 });

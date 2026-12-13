@@ -817,3 +817,17 @@ Exit codes of `status --runtime`: **0** every enabled service and the router are
   "problems": []
 }
 ```
+
+## In a terminal
+
+In a terminal, `plugbricks admin`, `dev`, `logs --follow` and the help start with the name of plugbricks in big letters and its
+version, and the level of a line is in colour: `error` in red, `warning` in yellow, the commands that plugbricks runs (`$ docker
+compose …`) in cyan. Only the colours change, never the words, so a script that reads `error CODE` reads the same text.
+
+![plugbricks in a terminal: plugbricks admin --dev starts with the name in big letters and the version, then the address of the admin; plugbricks remove postgres is refused, its error in red](../screenshots/terminal.png)
+
+A pipe, a file, a CI and `--json` get plain text, with no banner and no colour. `NO_COLOR=1` turns both off in a terminal too,
+and `PLUGBRICKS_NO_BANNER=1` the banner alone.
+
+The picture is taken with `node scripts/terminal-screenshot.mjs docs/screenshots/terminal-session.txt docs/screenshots/terminal.png`,
+from a session captured with `script -qc "plugbricks admin --dev" /dev/null`.

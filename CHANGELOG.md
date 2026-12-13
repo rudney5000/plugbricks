@@ -5,6 +5,12 @@ published together, at the same version. The `D` numbers below point to the main
 
 While the version is 0.x, a minor version may change the manifest, the CLI or the lock (D24): this file says when.
 
+## Unreleased
+
+- In a terminal, `admin`, `dev`, `logs --follow` and the help start with a banner (the name and the version), and the level of
+  a line is in colour (`error` red, `warning` yellow, the commands run in cyan); the words do not change. A pipe, a file, a CI
+  and `--json` get plain text; `NO_COLOR` turns colours and banner off, `PLUGBRICKS_NO_BANNER` the banner.
+
 ## 0.1.0 (2026-12-10)
 
 The first version: `npm create plugbricks <name>`.
