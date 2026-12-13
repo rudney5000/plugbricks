@@ -32,7 +32,15 @@ GitHub, GitLab and this site draw a ` ```mermaid ` block: paste the output into 
 ## The example platform
 
 The example platform of [Getting started](./getting-started.md): a database, an identity provider, two subgraphs and a web page.
-This picture is the output of `plugbricks graph` on it, checked by a test at every change.
+This is how GitHub or this site draws `plugbricks graph` on it:
+
+![The example platform drawn by plugbricks graph: the clients call the router and open the pages of orders-web and keycloak; the router calls the orders-api and shipping-api subgraphs and checks the tokens with keycloak; the subgraphs and keycloak use the database of postgres; shipping-api extends the Order of orders-api](../screenshots/graph-example.png)
+
+With `--services`, each brick holds its services, their ports, and the volumes they store into (here postgres's `data`):
+
+![The same platform with --services: each brick is a box with its app service and its port; postgres holds its db service and its data volume](../screenshots/graph-services.png)
+
+The text the command writes, which the pictures above are drawn from, is checked by a test at every change:
 
 <!-- graph:example -->
 
@@ -63,3 +71,6 @@ flowchart LR
 ```
 
 <!-- /graph:example -->
+
+The pictures are taken with `node scripts/graph-screenshot.mjs <graph.mmd> <picture.png>`: the Mermaid of the site draws the
+graph in a headless Chrome, at its own size.
