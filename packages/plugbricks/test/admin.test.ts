@@ -281,6 +281,18 @@ describe("the admin server", () => {
     expect(await (await fetch(`${base}/router`)).text()).toContain("admin ui");
   });
 
+  it("serves the graph of the platform and its Mermaid text, with the services on request (D70, stage 2)", async () => {
+    const { base } = await start();
+    type GraphView = { graph: { platform: string; nodes: { id: string }[] }; mermaid: string };
+    const view = (await (await fetch(`${base}/api/graph`)).json()) as GraphView;
+    expect(view.graph.platform).toBe("demo");
+    expect(view.graph.nodes.map((n) => n.id)).toEqual(["brick:postgres"]);
+    expect(view.mermaid).toBe('flowchart LR\n  brick_postgres[("postgres 1.0.0<br/>provides database")]');
+    const services = (await (await fetch(`${base}/api/graph?services=1`)).json()) as GraphView;
+    expect(services.graph.nodes.map((n) => n.id)).toEqual(["brick:postgres", "service:postgres/db", "volume:postgres/db/data"]);
+    expect((await fetch(`${base}/api/graph`, { method: "POST" })).status).toBe(405);
+  });
+
   it("still answers the table when the platform cannot be planned", async () => {
     const brokenRoot = join(pkg, ".test-work/admin-broken");
     rmSync(brokenRoot, { recursive: true, force: true });
@@ -492,6 +504,7 @@ describe("the admin server", () => {
     expect((await fetch(`${base}/api/session`)).status).toBe(401);
     expect((await fetch(`${base}/api/bricks`)).status).toBe(401);
     expect((await fetch(`${base}/api/audit`)).status).toBe(401);
+    expect((await fetch(`${base}/api/graph`)).status).toBe(401);
   });
 
   it("answers only requests addressed to its loopback name, from no other origin (DNS rebinding)", async () => {

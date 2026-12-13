@@ -4,6 +4,7 @@ import { ApiError, getSession } from "./api.js";
 import { Layout } from "./components/Layout.js";
 import { Audit } from "./pages/Audit.js";
 import { Bricks } from "./pages/Bricks.js";
+import { GraphPage } from "./pages/Graph.js";
 import { RouterPage } from "./pages/Router.js";
 import { SignIn } from "./pages/SignIn.js";
 import type { Session } from "./types.js";
@@ -42,6 +43,7 @@ export function App() {
       <Routes>
         <Route element={<Layout session={session} />}>
           <Route index element={<Bricks session={session} />} />
+          <Route path="graph" element={<GraphPage />} />
           <Route path="router" element={<RouterPage />} />
           <Route path="audit" element={<Audit />} />
           <Route path="*" element={<Navigate to="/" replace />} />

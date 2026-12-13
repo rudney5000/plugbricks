@@ -10,6 +10,7 @@ import { issue, type Issue } from "../issues.js";
 import { SEVERITY } from "../live.js";
 import { platformStatus, PlugbricksError, readProject, removeRefusals } from "../platform.js";
 import { loadInstalledBricks, planProject, type BrickManifest } from "../plan.js";
+import { platformGraph, toMermaid } from "../graph.js";
 import { RuntimeUnavailableError, statusRuntimeAsync, type AsyncExec, type K8sTarget, type Runtime, type RuntimeDeps } from "../runtime.js";
 
 export interface AdminOptions {
@@ -364,6 +365,19 @@ export function startAdmin(o: AdminOptions): AdminServer {
       }
       const action = actions.get(id);
       return action ? send(res, 200, action) : send(res, 404, { error: "NOT_FOUND" });
+    }
+
+    // The picture of the platform (D70, stage 2): the graph of `plugbricks graph`, and its Mermaid text to copy.
+    if (path === "/api/graph") {
+      if (req.method !== "GET") return sendText(res, 405, "method not allowed");
+      if (!requireSession(req, res)) return;
+      try {
+        const graph = platformGraph(readProject(o.root), { services: url.searchParams.get("services") === "1" });
+        return send(res, 200, { graph, mermaid: toMermaid(graph) });
+      } catch (e) {
+        if (e instanceof PlugbricksError) return send(res, 400, { error: "INVALID_PLATFORM", issues: e.issues });
+        throw e;
+      }
     }
 
     if (path === "/api/bricks" || path === "/api/audit") {

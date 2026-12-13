@@ -2,7 +2,7 @@
 
 `plugbricks admin` is a local web interface over a platform: its bricks, what each needs, the router and an audit log.
 `plugbricks admin --dev` serves it on
-`http://127.0.0.1:4100` (Bricks, Router, Audit). Without `--dev`, pass `--issuer` and `--client-id`
+`http://127.0.0.1:4100` (Bricks, Graph, Router, Audit). Without `--dev`, pass `--issuer` and `--client-id`
 and set `PLUGBRICKS_OIDC_CLIENT_SECRET` only for a confidential client (a public client uses PKCE
 alone); the account needs `plugbricks-viewer` (read) or `plugbricks-admin` (read and act), or the groups that
 [`admin.roles`](#for-a-team) names. A real
@@ -40,6 +40,15 @@ and from `disable` while the declaring brick is enabled; `add` warns when the de
 `Order` entity `shipping-api` extends.
 
 ![The removal dialog for orders-api, blocked with EXTENDS_IN_USE](../screenshots/admin-remove-blocked.png)
+
+**Graph**: the whole platform, as [`plugbricks graph`](./graph.md) draws it: the clients, the router, each brick and
+what joins them (the GraphQL calls, the pages, the capabilities, the token check, what a subgraph extends and what a
+brick calls). The dot on a brick is its state, the same as on the Bricks page; a dashed box runs nothing here (served
+elsewhere, or disabled). *Services and volumes* adds what each brick runs, and stays in the address
+(`/graph?services=1`) so a link opens the same picture. *Copy Mermaid* copies the same graph as text, to paste in a
+README or an issue. This picture is of the guide's example, installed and not deployed yet, so every dot is grey.
+
+![The Graph page: clients, router, orders-web, shipping-api, orders-api, keycloak and postgres, with the arrows between them](../screenshots/admin-graph.png)
 
 **Router**: the configuration, the subgraphs it calls and the composed schema, read-only.
 
