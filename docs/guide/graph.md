@@ -13,6 +13,8 @@ npx plugbricks graph --json             # the nodes and the edges, for another t
 
 GitHub, GitLab and this site draw a ` ```mermaid ` block: paste the output into a README or a pull request, between the fences.
 
+The [admin](./admin.md#its-pages) draws the same graph on its Graph page, with each brick's live state.
+
 ## What it shows
 
 - **The clients** (a browser, an application) and **the router** with its port: the clients call the router, and the router each

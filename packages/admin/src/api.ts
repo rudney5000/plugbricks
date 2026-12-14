@@ -1,3 +1,4 @@
+import type { GraphResponse } from "./platformGraph";
 import type { ActionInput, ActionRecord, AuditEntry, BricksResponse, Session } from "./types";
 
 export class ApiError extends Error {
@@ -29,6 +30,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const getSession = () => call<Session>("/api/session");
 export const getBricks = () => call<BricksResponse>("/api/bricks");
+export const getGraph = (services: boolean) => call<GraphResponse>(`/api/graph${services ? "?services=1" : ""}`);
 export const getAudit = () => call<{ entries: AuditEntry[] }>("/api/audit");
 export const getAction = (id: string) => call<ActionRecord>(`/api/actions/${encodeURIComponent(id)}`);
 

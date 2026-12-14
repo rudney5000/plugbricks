@@ -26,6 +26,9 @@ export function Layout({ session }: { session: Session }) {
           <NavLink to="/" end className={link}>
             Bricks
           </NavLink>
+          <NavLink to="/graph" className={link}>
+            Graph
+          </NavLink>
           <NavLink to="/router" className={link}>
             Router
           </NavLink>
