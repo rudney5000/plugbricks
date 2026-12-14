@@ -23,3 +23,6 @@ packages/create-plugbricks/template/** text=auto eol=lf
 *.tgz  binary
 *.gz   binary
 *.zip  binary
+
+# A recorded terminal session, the source of docs/screenshots/terminal.png: the space after a last prompt is part of it.
+docs/screenshots/terminal-session.txt text eol=lf whitespace=-blank-at-eol

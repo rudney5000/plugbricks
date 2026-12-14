@@ -1,0 +1,14 @@
+$ plugbricks admin --dev
+[36m       _             _          _      _[0m
+[36m _ __ | |_   _  __ _| |__  _ __(_) ___| | _____[0m
+[36m| '_ \| | | | |/ _` | '_ \| '__| |/ __| |/ / __|[0m
+[36m| |_) | | |_| | (_| | |_) | |  | | (__|   <\__ \[0m
+[36m| .__/|_|\__,_|\__, |_.__/|_|  |_|\___|_|\_\___/[0m
+[36m|_|            |___/[0m                       [2m0.1.0[0m
+
+plugbricks admin on http://127.0.0.1:4100 (dev mode: authentication is off)
+
+^C
+$ plugbricks remove postgres
+[1;31merror[0m CAPABILITY_IN_USE: cannot remove "postgres": capability "database" is still required by "keycloak", "orders-api", "shipping-api"
+$ 

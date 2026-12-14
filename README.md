@@ -14,6 +14,8 @@ GraphQL schemas of the APIs, and starts them behind one [Cosmo](https://cosmo-do
 - **Not locked in.** `plugbricks export` writes plain Docker Compose or Kubernetes files whenever you want to leave.
 - **One description, two runtimes.** The same `platform.json` runs on Docker Compose and on Kubernetes.
 
+![plugbricks in a terminal: plugbricks admin --dev starts with the name in big letters and the version, then the address of the admin; plugbricks remove postgres is refused, its error in red](docs/screenshots/terminal.png)
+
 ## Quick start
 
 You need Node 22.12 or newer, and Docker with Compose v2.

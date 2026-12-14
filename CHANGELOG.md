@@ -14,6 +14,9 @@ While the version is 0.x, a minor version may change the manifest, the CLI or th
   held by a test (D70).
 - The admin has a Graph page: the same graph, drawn in the page, each brick with its live state, with services and volumes
   on request and a button that copies the Mermaid text; `GET /api/graph` serves it (D70, stage 2).
+- In a terminal, `admin`, `dev`, `logs --follow` and the help start with a banner (the name and the version), and the level of
+  a line is in colour (`error` red, `warning` yellow, the commands run in cyan); the words do not change. A pipe, a file, a CI
+  and `--json` get plain text; `NO_COLOR` turns colours and banner off, `PLUGBRICKS_NO_BANNER` the banner.
 
 ## 0.1.0 (2026-12-10)
 
